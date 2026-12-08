@@ -1,0 +1,337 @@
+'use strict';
+
+/*************************************************************************
+ * 3. UYGULAMA DURUMU (STATE)
+ *************************************************************************/
+// Varsayılan parti renklerini sıfırlama için sakla
+const DEFAULT_PARTY_COLORS = Object.fromEntries(PARTIES.map((p) => [p.id, p.color]));
+
+// Başlangıç Cumhurbaşkanlığı şablonu (js/presidential.js tarafından sağlanır)
+const INITIAL_PRES_DATA =
+  typeof clonePresidentialPreset === 'function'
+    ? clonePresidentialPreset('preset2023')
+    : { candidates: [], transfers: {}, nextCandSeq: 1 };
+
+const state = {
+  electionView: 'parliament', // Harita & detay görünümü: 'parliament' | 'presidential'
+  presCandidates: INITIAL_PRES_DATA.candidates,
+  presTransfers: INITIAL_PRES_DATA.transfers,
+  nextPresCandSeq: INITIAL_PRES_DATA.nextCandSeq,
+  presStudioOpen: false,      // CB aday & parti->aday dağıtım matrisi isteğe bağlı açılır/kapanır
+  presRoundView: 1,           // 1 (1. Tur harita/tablo) | 2 (2. Tur harita/tablo)
+  presRunoffShares: {},       // pairKey -> { [candId]: pctToCanonicalFirst }
+  presRunoffNone: {},         // pairKey -> { [rowId]: 2. turda Hiçbiri % }
+  presNonVoterTransfers: { __none: 100 }, // Katılmayanlar satırı: candId/__none -> %
+  presRunoffOpen: false,      // CB 2. tur dağıtım matrisi isteğe bağlı açılır/kapanır
+  presMapMode: 'winner',      // 'winner' | 'candidate'
+  presMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
+  presDistMapMode: 'winner',  // 'winner' | 'candidate'
+  presDistMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
+  presSim: null,
+  activePartyIds: [...DEFAULT_ACTIVE_PARTY_IDS], // Aktif partiler ('diger' her zaman aktiftir)
+  // Oluşturulan partiler (her zaman aktif): taban = kaynak partilerin hesap bazlarından türetilir
+  // [{ id, name, short, color, base: ülke geneli taban %, sources: { [pid]: kaynak payı % } }]
+  customParties: [],
+  nextCustomPartySeq: 1,
+  addPartyDrawerOpen: false,
+  addPartySearch: '',
+  targetVotes: { ...PRESETS.base2023 },
+  selectedProvinceId: 34, // Varsayılan: İstanbul
+  seatSystem: 'dhondt',   // 'dhondt' | 'milliBakiye'
+  thresholdEnabled: true, // Seçim barajı açık/kapalı
+  thresholdPct: 7,        // Seçim barajı (%)
+  // Katılım: 2023 seçmenlerinin partiye göre sandığa gitme oranı (%) ve 2023'te oy vermeyenlerin katılımı (%)
+  turnoutParty: Object.fromEntries(['akp', 'chp', 'mhp', 'iyi', 'dem', 'yrp', 'zp', 'tip', 'bbp', 'diger'].map((id) => [id, 100])),
+  turnoutNonVoters: 0,
+  alliances: [],          // [{ id, name, color, members: ['akp', 'mhp', ...] }]
+  allianceMode: 'allianceSeats', // 'thresholdOnly' (2023) | 'allianceSeats' (2018 ortak havuz)
+  nextAllianceSeq: 1,
+  baseMerges: {},         // Taban Birleştirme: { [passivePid]: activeTargetPid } (oluşturulan partiler hariç)
+  nationalJointLists: [], // Ulusal Ortak Liste: [{ id, name, mainPartyId, members: [{ partyId, quota }] }]
+  nextNationalJointListSeq: 1,
+  regionalJointLists: [], // Bölgesel Ortak Liste: [{ id, name, members: [pid...], regions: [unitId...], perRegion: { [unitId]: { mainPartyId, slots: [pid...] } } }]
+  nextRegionalJointListSeq: 1,
+  jointListUiTab: 'national', // 'national' | 'regional'
+  // Oy katmanları: her katmanın kendi oy grupları ve geçiş ayarları vardır; katman sonuçları ağırlıklarına
+  // (weight, otomatik oranlanır) göre birleştirilir, belirsizlik birleşik sonuca uygulanır.
+  // groups: [{ id, name, color, members: [yeni/bu seçim], baseMembers: [baz/önceki seçim] }]
+  voteLayers: [
+    { id: 'vl_1', name: 'Katman 1', weight: 100, swingSharpRatio: 50, swingSharpRatioGroups: 50, swingSharpRatioClusters: 50, swingSharpRatioSections: 50, groups: [], clusters: [] },
+  ],
+  nextVoteLayerSeq: 2,
+  modelSettingsOpen: false, // Başlıktaki Model Ayarları ekranı açık mı (yalnızca görünüm)
+  nextVoteGroupSeq: 1,
+  uncertaintyNational: 0, // Ulusal belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik)
+  uncertaintyProvince: 0, // İl bazlı belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik)
+  uncertaintyDistrict: 0, // İlçe bazlı belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik · 81 İl / 973 İlçe)
+  mapLevel: 'province',   // 'province' (81 İl) | 'district' (973 İlçe Türkiye Geneli)
+  zoomedProvinceId: null, // Ana haritada tıklanarak yakınlaşılan il ID'si (yalnızca o ilin ilçeleri görünür)
+  showProvinceDistrictPanel: true, // Seçili ilin ilçe verileri ve tablosu panelini göster
+  selectedRegionId: null,          // Çoklu bölgeli illerde seçili seçim bölgesi ID'si (örn. '34-1')
+  selectedDistrictId: null,        // Seçili ilin aktif ilçe ID'si
+  districtMapMode: 'winner',       // 'winner' | 'flipped' | 'party' | 'alliance'
+  districtMapPartyId: 'akp',       // Tek parti ilçe görünümünde seçili parti
+  districtMapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
+  showDistrictLabels: true,        // Yakınlaşılan ilde ilçe adlarını göster
+  ipfEnabled: true,       // IPF (RAS) ulusal dengeleme
+  simSeed: 20230514,      // Deterministik PRNG tohumu
+  drawCount: 0,
+  mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'alliance'
+  mapPartyId: 'akp',      // Tek parti ana haritada seçili parti
+  mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
+  seatDotSize: 'md',      // 'off' | 'sm' | 'md' | 'lg'
+  showLabels: false,
+  mbTab: 'assigned',      // 'assigned' | 'deducted'
+  mbPartyFilter: 'all',
+  tableSearch: '',
+  tableFilter: 'all',
+  baseSeats: null,
+  sim: null,
+  simHasRun: false, // Simüle Et'e en az bir kez basıldı mı
+  simDirty: true,   // Ayarlar son hesaplamadan sonra değişti mi
+};
+
+
+// 973 ilçenin tamamında baz değeri eksik partileri 0,01 ile tamamla (2023 sonucu olmayan partiler)
+(function hydratePlaceholderPartyDistrictBases() {
+  const allDistData =
+    typeof PROVINCE_DISTRICTS_DATA !== 'undefined'
+      ? PROVINCE_DISTRICTS_DATA
+      : typeof window !== 'undefined'
+        ? window.PROVINCE_DISTRICTS_DATA
+        : null;
+  if (!allDistData || typeof PLACEHOLDER_PARTIES === 'undefined') return;
+  for (const pk of Object.keys(allDistData)) {
+    const cfg = allDistData[pk];
+    for (const d of cfg.districts || []) {
+      if (!d.base) continue;
+      for (const pp of PARTIES) {
+        if (d.base[pp.id] === undefined) {
+          d.base[pp.id] = 0.01;
+        }
+      }
+    }
+  }
+})();
+
+/*************************************************************************
+ * OLUŞTURULAN PARTİLER
+ * - PARTIES / PARTY_MAP'e (Diğer'den önce) kaydedilir, her zaman aktiftir, 2023 bazı 0'dır.
+ * - Hesap tabanı motorda (applyCustomPartyBases) kaynak partilerin o anki hesap bazlarından türetilir.
+ *************************************************************************/
+function getCustomParties() {
+  return Array.isArray(state.customParties) ? state.customParties : [];
+}
+
+function isCustomParty(pid) {
+  return !!(PARTY_MAP[pid] && PARTY_MAP[pid].isCustom);
+}
+
+/** state.customParties ile PARTIES / PARTY_MAP kaydını eşitler (ekle, güncelle, sil). */
+function syncCustomPartyRegistry() {
+  const list = getCustomParties();
+  const ids = new Set(list.map((c) => c.id));
+  for (let i = PARTIES.length - 1; i >= 0; i--) {
+    const p = PARTIES[i];
+    if (p.isCustom && !ids.has(p.id)) {
+      PARTIES.splice(i, 1);
+      delete PARTY_MAP[p.id];
+    }
+  }
+  for (const c of list) {
+    let p = PARTY_MAP[c.id];
+    if (!p) {
+      p = { id: c.id, isCustom: true, isPlaceholder: false, defaultActive: false };
+      const di = PARTIES.findIndex((x) => x.id === 'diger');
+      PARTIES.splice(di < 0 ? PARTIES.length : di, 0, p);
+      PARTY_MAP[c.id] = p;
+    }
+    p.name = c.name;
+    p.short = c.short;
+    p.color = c.color;
+    p.base = 0;
+  }
+}
+
+function isPartyActive(pid) {
+  if (pid === 'diger') return true;
+  if (isCustomParty(pid)) return true;
+  return Array.isArray(state.activePartyIds) && state.activePartyIds.includes(pid);
+}
+
+function activePartyIdSet() {
+  const set = new Set(state.activePartyIds || DEFAULT_ACTIVE_PARTY_IDS);
+  set.add('diger');
+  for (const c of getCustomParties()) set.add(c.id);
+  return set;
+}
+
+function getActivePartyIds() {
+  const set = activePartyIdSet();
+  return PARTIES.filter((p) => set.has(p.id)).map((p) => p.id);
+}
+
+function getActiveParties() {
+  const set = activePartyIdSet();
+  return PARTIES.filter((p) => set.has(p.id));
+}
+
+function getInactiveParties() {
+  const set = activePartyIdSet();
+  return PARTIES.filter((p) => !set.has(p.id));
+}
+
+/**
+ * Taban Birleştirme haritasını döndürür ({ [pasifPartiId]: aktifHedefPartiId }).
+ * Kural: Sonradan oluşturulan (isCustom) partiler ne kaynak ne hedef olabilir.
+ */
+function getBaseMergeMap(activeIdsInput = null) {
+  const activeSet = new Set(activeIdsInput || getActivePartyIds());
+  const njlSet = new Set();
+  for (const list of state.nationalJointLists || []) {
+    const main = list?.mainPartyId;
+    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main)) continue;
+    for (const m of list.members || []) {
+      if (m && m.partyId && m.partyId !== main && !activeSet.has(m.partyId)) {
+        njlSet.add(m.partyId);
+      }
+    }
+  }
+  const out = {};
+  for (const [srcPid, dstPid] of Object.entries(state.baseMerges || {})) {
+    if (njlSet.has(srcPid)) continue;
+    const srcP = PARTY_MAP[srcPid];
+    const dstP = PARTY_MAP[dstPid];
+    if (!srcP || !dstP) continue;
+    if (srcPid === 'diger' || dstPid === 'diger') continue;
+    if (srcP.isCustom || dstP.isCustom) continue;
+    if (activeSet.has(srcPid) || !activeSet.has(dstPid)) continue;
+    out[srcPid] = dstPid;
+  }
+  return out;
+}
+
+/**
+ * Ulusal Ortak Liste içindeki pasif partilerin ana partiye taban aktarım haritası.
+ * Taban Birleştirme'den farklı olarak oluşturulan (isCustom) ana partiler de kullanılabilir.
+ */
+function getPassiveNationalJointMergeMap(activeIdsInput = null) {
+  const activeSet = new Set(activeIdsInput || getActivePartyIds());
+  const out = {};
+  for (const list of state.nationalJointLists || []) {
+    const main = list?.mainPartyId;
+    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main)) continue;
+    for (const m of list.members || []) {
+      const pid = m && m.partyId;
+      if (!pid || pid === main || pid === 'diger' || !PARTY_MAP[pid]) continue;
+      if (!activeSet.has(pid) && !out[pid]) {
+        out[pid] = main;
+      }
+    }
+  }
+  return out;
+}
+
+function getEffectivePassiveMergeMap(activeIdsInput = null) {
+  return {
+    ...getBaseMergeMap(activeIdsInput),
+    ...getPassiveNationalJointMergeMap(activeIdsInput),
+  };
+}
+
+/**
+ * Ulusal Ortak Liste içindeki aktif ortak partilerin ({ [aktifOrtakId]: anaPartiId }) haritası.
+ */
+function getNationalJointListActivePartnerMap(activeIdsInput = null) {
+  const info = getNationalJointListActivePartnerInfo(activeIdsInput);
+  const out = {};
+  for (const [pid, v] of Object.entries(info)) out[pid] = v.mainPartyId;
+  return out;
+}
+
+/**
+ * Ulusal Ortak Liste içindeki aktif ortak partilerin ayrıntılı bilgisi:
+ * ({ [aktifOrtakId]: { listId, listName, mainPartyId } })
+ */
+function getNationalJointListActivePartnerInfo(activeIdsInput = null) {
+  const activeSet = new Set(activeIdsInput || getActivePartyIds());
+  const out = {};
+  for (const list of state.nationalJointLists || []) {
+    const main = list?.mainPartyId;
+    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main)) continue;
+    const members = (list.members || []).filter((m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger');
+    if (members.length < 2) continue;
+    const listName = list.name || 'Ulusal Ortak Liste';
+    for (const m of members) {
+      if (m.partyId !== main && activeSet.has(m.partyId) && !out[m.partyId]) {
+        out[m.partyId] = { listId: list.id, listName, mainPartyId: main };
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Herhangi bir il veya ilçe için aktif partilere göre etkin baz oy dağılımını hesaplar:
+ * - Ham bazda her parti kendi 2023 oyunu taşır (sonucu olmayan partiler 0,01); 'diger' yalnızca
+ *   hiçbir partiye eşlenmeyen oylardır (bağımsızlar, TKH, YP, GBP).
+ * - Taban Birleştirme veya Ulusal Ortak Liste'ye bağlı pasif ve aktif-ortak partilerin baz oyları
+ *   hedef aktif/ana partiye eklenir; diğer pasif partilerin baz oyları 'diger' havuzuna eklenir.
+ * - Satır toplamı %100'e ölçeklenir.
+ */
+function computeEffectiveRegionBase(rawBase, activeIdsInput = null) {
+  const activeIds = activeIdsInput || getActivePartyIds();
+  const activeSet = new Set(activeIds);
+  activeSet.add('diger');
+  const passiveMergeMap = getEffectivePassiveMergeMap(activeIds);
+  const njlActiveMap = getNationalJointListActivePartnerMap(activeIds);
+
+  const out = {};
+  for (const pid of activeIds) out[pid] = 0;
+  let digerPool = Math.max(0, Number(rawBase?.diger) || 0);
+
+  for (const p of PARTIES) {
+    if (p.id === 'diger') continue;
+    const raw = rawBase && rawBase[p.id] !== undefined ? Number(rawBase[p.id]) : p.isCustom ? 0 : 0.01;
+    const val = Math.max(0, Number.isFinite(raw) ? raw : 0);
+    const mergedTarget = njlActiveMap[p.id] || passiveMergeMap[p.id];
+    if (mergedTarget && activeSet.has(mergedTarget)) {
+      out[mergedTarget] = (out[mergedTarget] || 0) + val;
+    } else if (activeSet.has(p.id)) {
+      out[p.id] = (out[p.id] || 0) + val;
+    } else {
+      digerPool += val;
+    }
+  }
+
+  out.diger = Math.max(0.01, digerPool);
+
+  let sum = 0;
+  for (const pid of activeIds) sum += out[pid] || 0;
+  if (sum > 1e-9 && Math.abs(sum - 100) > 1e-6) {
+    const sc = 100 / sum;
+    for (const pid of activeIds) out[pid] = (out[pid] || 0) * sc;
+  }
+
+  return out;
+}
+
+function computeEffectiveNationalBase(activeIdsInput = null) {
+  const activeIds = activeIdsInput || getActivePartyIds();
+  const sums = Object.fromEntries(activeIds.map((pid) => [pid, 0]));
+  let totalVotes = 0;
+
+  for (const prov of PROVINCES) {
+    const eff = computeEffectiveRegionBase(prov.base, activeIds);
+    totalVotes += prov.votes;
+    for (const pid of activeIds) {
+      sums[pid] += ((eff[pid] || 0) / 100) * prov.votes;
+    }
+  }
+
+  const nat = {};
+  for (const pid of activeIds) {
+    nat[pid] = totalVotes > 0 ? (sums[pid] / totalVotes) * 100 : 0;
+  }
+  return nat;
+}

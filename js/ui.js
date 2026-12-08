@@ -1,0 +1,6590 @@
+'use strict';
+
+/*************************************************************************
+ * 9. PARTİ KONTROLLERİ, BELİRSİZLİK VE İTTİFAK YÖNETİMİ ARAYÜZÜ
+ *************************************************************************/
+function renderAddPartyDrawer() {
+  const drawer = document.getElementById('addPartyDrawer');
+  const countBadge = document.getElementById('inactivePartiesCountBadge');
+  const listEl = document.getElementById('inactivePartiesList');
+  const searchEl = document.getElementById('addPartySearchInput');
+
+  const inactive = getInactiveParties();
+  if (countBadge) countBadge.textContent = String(inactive.length);
+  if (!drawer || !listEl) return;
+
+  drawer.classList.toggle('hidden', !state.addPartyDrawerOpen);
+  if (searchEl && document.activeElement !== searchEl && searchEl.value !== (state.addPartySearch || '')) {
+    searchEl.value = state.addPartySearch || '';
+  }
+
+  if (!state.addPartyDrawerOpen) return;
+  renderCustomPartiesPanel();
+
+  const q = typeof normalizeTrName === 'function' ? normalizeTrName(state.addPartySearch || '') : String(state.addPartySearch || '').toLowerCase();
+  const filtered = inactive.filter((p) => {
+    if (!q) return true;
+    const nShort = typeof normalizeTrName === 'function' ? normalizeTrName(p.short) : p.short.toLowerCase();
+    const nName = typeof normalizeTrName === 'function' ? normalizeTrName(p.name) : p.name.toLowerCase();
+    return nShort.includes(q) || nName.includes(q) || p.id.includes(q);
+  });
+
+  if (inactive.length === 0) {
+    listEl.innerHTML = `<div class="text-[11px] text-emerald-900/75 py-1">Tüm partiler şu an aktif durumda.</div>`;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="text-[11px] text-slate-500 py-1">Aramanızla eşleşen pasif parti bulunamadı.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map((p) => {
+      const baseTxt = `%${p.base.toFixed(2)}`;
+      return `
+        <button
+          type="button"
+          data-activate-party="${p.id}"
+          title="${escapeHtml(p.name)} (Baz: ${baseTxt}) — Eklemek için tıklayın"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-600 hover:text-white text-slate-800 border border-emerald-200 hover:border-emerald-600 text-[10.5px] font-bold transition shadow-xs group"
+        >
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+          <span>${escapeHtml(p.short)}</span>
+          <span class="text-[9.5px] font-semibold text-slate-400 group-hover:text-emerald-100">${baseTxt}</span>
+          <span class="text-emerald-600 group-hover:text-white font-black">+</span>
+        </button>
+      `;
+    })
+    .join('');
+}
+
+/** Oluşturulan partiler paneli (Parti Ekle çekmecesinde): ad, kısa ad, renk, taban, kaynaklar. */
+function renderCustomPartiesPanel() {
+  const el = document.getElementById('customPartiesPanel');
+  if (!el) return;
+  const cps = getCustomParties();
+  // Kaynakların o anki ülke geneli hesap bazları (katılım dahil, oluşturulan partiler eklenmeden önce)
+  let natSrc = {};
+  let natCustom = {};
+  try {
+    const sm = computeTurnoutAdjustedData(getTurnoutSettings()).summary;
+    natSrc = sm.customNatSrc || {};
+    natCustom = sm.customNatBase || {};
+  } catch (err) {
+    natSrc = {};
+  }
+  const srcOptions = PARTIES.filter((p) => !p.isCustom);
+  const inp =
+    'px-1.5 py-0.5 rounded-md border border-emerald-200 bg-white text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500';
+  const cards = cps
+    .map((cp) => {
+      const srcIds = Object.keys(cp.sources || {}).filter((pid) => PARTY_MAP[pid]);
+      const total = srcIds.reduce((a, pid) => a + (Number(cp.sources[pid]) || 0), 0);
+      const w = getCustomPartySourceWeights(cp);
+      const rows = srcIds
+        .map((pid) => {
+          const p = PARTY_MAP[pid];
+          const pts = (Number(cp.base) || 0) * (w[pid] || 0);
+          const n = natSrc[pid] || 0;
+          const frac = n > 1e-9 ? (pts / n) * 100 : null;
+          return `<div class="text-[10.5px]">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+                <span class="font-bold text-slate-800 min-w-0 truncate" title="${escapeHtml(p.name)}${isPartyActive(pid) ? '' : ' (pasif)'}">${escapeHtml(p.short)}${isPartyActive(pid) ? '' : ' <span class="text-[8.5px] font-semibold text-slate-400">pasif</span>'}</span>
+                <span class="ml-auto inline-flex items-center gap-0.5 shrink-0">
+                  <input type="number" min="0" max="100" step="1" value="${fmtSharePct(Number(cp.sources[pid]) || 0)}" data-cp-id="${cp.id}" data-cp-field="src-pct" data-cp-src="${pid}" class="w-14 ${inp} text-right tabular-nums" aria-label="${escapeHtml(p.short)} kaynak payı (%)" />
+                  <span class="text-slate-500">%</span>
+                  <button type="button" data-cp-src-remove="${pid}" data-cp-id="${cp.id}" class="w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50" title="Kaynağı çıkar (payı kalanlara dağıtılır)">✕</button>
+                </span>
+              </div>
+              <div class="pl-3.5 text-[9.5px] text-slate-500 tabular-nums leading-snug">${pts.toFixed(2)} puan${
+                frac !== null ? ` = ${escapeHtml(p.short)} ülke geneli oyunun %${frac.toFixed(2)} kadarı (her il ve ilçede)` : ' · bu partinin ülke bazı 0'
+              }</div>
+            </div>`;
+        })
+        .join('');
+      const avail = srcOptions.filter((p) => !srcIds.includes(p.id));
+      const totalNote =
+        srcIds.length === 0
+          ? '<span class="text-amber-700 font-bold">Kaynak seçilmedi: Diğer kaynak sayılır.</span>'
+          : Math.abs(total - 100) > 0.05
+            ? `<span class="text-amber-700 font-bold">Toplam %${fmtSharePct(total)} → %100'e oranlanır.</span>`
+            : '<span class="text-emerald-800">Toplam %100</span>';
+      return `<div class="p-2 rounded-lg bg-white border border-emerald-200 space-y-1.5" data-cp-card="${cp.id}">
+          <div class="flex items-center gap-1.5">
+            <input type="color" value="${cp.color}" data-cp-id="${cp.id}" data-cp-field="color" class="color-dot-input w-3.5 h-3.5 shrink-0" aria-label="Renk" />
+            <input type="text" value="${escapeHtml(cp.short)}" maxlength="8" data-cp-id="${cp.id}" data-cp-field="short" class="w-16 ${inp} font-extrabold" aria-label="Kısa ad" />
+            <input type="text" value="${escapeHtml(cp.name)}" maxlength="48" data-cp-id="${cp.id}" data-cp-field="name" class="flex-1 min-w-0 ${inp}" aria-label="Parti adı" />
+            <button type="button" data-cp-delete="${cp.id}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Partiyi sil (hedefi Diğer'e aktarılır)">✕</button>
+          </div>
+          <div class="flex items-center justify-between gap-1.5 text-[10.5px] font-bold text-slate-700">
+            <span>Taban (ülke geneli, hesap)</span>
+            <span class="inline-flex items-center gap-0.5 shrink-0">
+              <input type="number" min="0.01" max="50" step="0.05" value="${Number(cp.base)}" data-cp-id="${cp.id}" data-cp-field="base" class="w-16 ${inp} text-right tabular-nums" aria-label="Taban (%)" />
+              <span class="text-slate-500">%</span><span class="w-4"></span>
+            </span>
+          </div>
+          <div class="text-[9.5px] text-slate-500 leading-snug">100'e dengeleme sonrası hesapta ülke geneli: <strong class="text-slate-700 tabular-nums">%${(natCustom[cp.id] || 0).toFixed(2)}</strong> · 2023 bazı 0 · hedef oy üstteki listeden (0'dan başlar)</div>
+          <div class="space-y-1">${rows}</div>
+          <div class="text-[9.5px]">${totalNote}</div>
+          ${
+            avail.length
+              ? `<select data-cp-id="${cp.id}" data-cp-field="src-add" class="w-full min-w-0 ${inp} border-dashed">
+                  <option value="">+ Kaynak parti ekle...</option>
+                  ${avail.map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}${isPartyActive(p.id) ? '' : ' (pasif)'}</option>`).join('')}
+                </select>`
+              : ''
+          }
+        </div>`;
+    })
+    .join('');
+  el.innerHTML = `
+    <div class="flex items-center justify-between gap-1.5">
+      <span class="text-[11px] font-extrabold text-emerald-950">Oluşturulan Partiler${cps.length ? ` (${cps.length})` : ''}</span>
+      <button type="button" data-cp-create="1" class="text-[10.5px] font-extrabold px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-xs">+ Parti Oluştur</button>
+    </div>
+    ${cards}
+    <p class="text-[9.5px] text-emerald-900/80 leading-snug">
+      Tabanı kaynak partilerden türetilir: kaynağın payı kadar puan, o kaynağın ülke geneli (katılım dahil hesap) oyunun aynı oranı olarak her il ve ilçede partiye yazılır. Kaynakların bazından düşülmez, satır sonra %100'e dengelenir (yeni partiler dahil herkes aynı oranda küçülür). Bu dengeleme yalnızca parti seviyesindedir: kümeler, bölmeler ve gruplar arası hesap yeni partiler yokmuş gibi bazlarla yapılır, yeni parti grupların yalnızca yeni kısmını etkiler. Hedef 0'dan başlar; ittifaklara eklenebilir, gruplara kaynaklarının yeni taraftaki üyeliğine göre otomatik girer (grupsuz kaynaktan gelen kısım o kaynağın tekil biriminde sayılır).
+    </p>`;
+}
+
+function buildPartyControlsOnce() {
+  const container = document.getElementById('partyControlsList');
+  if (!container) return;
+
+  const activeParties = getActiveParties();
+  const key = activeParties.map((p) => p.id).join(',');
+  if (container.getAttribute('data-active-parties-key') === key && container.children.length > 0) {
+    return;
+  }
+  container.setAttribute('data-active-parties-key', key);
+
+  const effNatBase = state.sim?.effectiveNationalBase || computeEffectiveNationalBase();
+  const njlPartnerInfo =
+    typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {};
+  const canDeactivateMore = activeParties.filter((p) => p.id !== 'diger').length > 1;
+
+  container.innerHTML = activeParties
+    .map((p) => {
+      const njlInfo = njlPartnerInfo[p.id] || null;
+      const isLocked = p.id === 'diger' || Boolean(njlInfo);
+      const bVal = effNatBase[p.id] ?? p.base;
+      const tVal = njlInfo ? 0 : Number(state.targetVotes[p.id] ?? bVal) || 0;
+      const mainShort = njlInfo && PARTY_MAP[njlInfo.mainPartyId] ? PARTY_MAP[njlInfo.mainPartyId].short : '';
+      const removeBtn =
+        p.id === 'diger'
+          ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-500 shrink-0" title="Otomatik hesaplanır: 100 − diğer partilerin toplamı. Pasif partiler de bu havuzda sayılır.">Oto</span>`
+          : `<button
+              type="button"
+              data-party-deactivate="${p.id}"
+              ${!canDeactivateMore ? 'disabled' : ''}
+              class="w-5 h-5 rounded-md flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition shrink-0 ${!canDeactivateMore ? 'opacity-30 cursor-not-allowed' : ''}"
+              title="${p.isCustom ? `Oluşturulan ${escapeHtml(p.short)} partisini sil (hedefi Diğer'e aktarılır)` : `${escapeHtml(p.short)} partisini çıkar (oyları Diğer havuzuna aktarılır)`}"
+              aria-label="${escapeHtml(p.short)} partisini ${p.isCustom ? 'sil' : 'çıkar'}"
+            >✕</button>`;
+
+      return `
+      <div class="p-2 rounded-xl border ${njlInfo ? 'border-fuchsia-200/80 bg-fuchsia-50/35' : 'border-slate-200/90 bg-slate-50/60 hover:bg-white'} transition space-y-1.5" data-party-row="${p.id}">
+        <div class="flex items-center justify-between gap-1.5">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <input
+              type="color"
+              data-party-color="${p.id}"
+              value="${p.color}"
+              class="color-dot-input w-3.5 h-3.5 shrink-0"
+              title="${escapeHtml(p.short)} rengini değiştir"
+              aria-label="${escapeHtml(p.short)} rengini değiştir"
+            />
+            <span class="text-xs font-extrabold text-slate-900 shrink-0 max-w-[5.5rem] truncate" title="${escapeHtml(p.name)}">${escapeHtml(p.short)}</span>
+            <span data-party-badge="${p.id}" class="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md hidden"></span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0 tabular-nums">
+            <span data-party-base-lbl="${p.id}" class="text-[10px] text-slate-400 hidden sm:inline lg:hidden 2xl:inline" ${p.isCustom ? 'title="Oluşturulan parti: 2023 bazı 0; hesap tabanı kaynak partilerden türetilir"' : ''}>${njlInfo ? `→ ${escapeHtml(mainShort)}` : p.isCustom ? 'Baz: yeni' : `Baz: %${bVal.toFixed(1)}`}</span>
+            <input
+              type="number"
+              min="0"
+              max="80"
+              step="0.1"
+              data-party-num="${p.id}"
+              value="${tVal.toFixed(1)}"
+              ${p.id === 'diger' ? 'readonly tabindex="-1" title="Otomatik: 100 − diğer partilerin toplamı"' : njlInfo ? `disabled readonly tabindex="-1" title="${escapeHtml(njlInfo.listName)} Ulusal Ortak Listesi'nde (${escapeHtml(mainShort)}) olduğu için oy girilemez"` : ''}
+              class="w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none ${isLocked ? 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed' : 'text-slate-900 bg-white border-slate-300 focus:ring-2 focus:ring-slate-900'}"
+            />
+            <span data-party-sim="${p.id}" class="text-[10px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded-md w-12 text-right" title="Simülasyonda çıkan ülke geneli oy oranı"></span>
+            ${removeBtn}
+          </div>
+        </div>
+      </div>
+    `;
+    })
+    .join('');
+
+  container.querySelectorAll('[data-party-num]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const pid = inp.getAttribute('data-party-num');
+      const njlMap = typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
+      if (pid === 'diger' || njlMap[pid]) return;
+      // Kutu yazım sırasında boşken (ör. sayıyı silip yenisini yazarken) partiyi 0'a çekme
+      const raw = String(inp.value).replace(',', '.').trim();
+      if (raw === '') return;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      state.targetVotes[pid] = Math.max(0, Math.min(100, num));
+      recomputeAndRender(pid);
+    });
+    inp.addEventListener('change', () => {
+      const pid = inp.getAttribute('data-party-num');
+      const njlMap = typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
+      if (njlMap[pid]) {
+        inp.value = '0.0';
+        return;
+      }
+      inp.value = (Number(state.targetVotes[pid]) || 0).toFixed(1);
+    });
+  });
+
+  container.querySelectorAll('[data-party-color]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      setPartyColor(inp.getAttribute('data-party-color'), inp.value, false);
+    });
+    inp.addEventListener('change', () => {
+      setPartyColor(inp.getAttribute('data-party-color'), inp.value, true);
+    });
+  });
+
+  container.querySelectorAll('[data-party-deactivate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      deactivateParty(btn.getAttribute('data-party-deactivate'));
+    });
+  });
+}
+
+function updatePartyControlsUI(activeInputPartyId = null) {
+  const sim = state.sim;
+  if (!sim) return;
+
+  buildPartyControlsOnce();
+  renderAddPartyDrawer();
+
+  const total = sim.totalTarget;
+  const badge = document.getElementById('totalVoteBadge');
+  const diff100 = Math.abs(total - 100);
+  badge.textContent = `Toplam: %${total.toFixed(1)}`;
+  badge.className =
+    diff100 <= 0.15
+      ? 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums'
+      : 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 tabular-nums';
+  const overEl = document.getElementById('totalOverWarning');
+  if (overEl) {
+    const over = total > 100.05;
+    overEl.classList.toggle('hidden', !over);
+    if (over) {
+      const ex = ((10 * 100) / total).toFixed(2).replace('.', ',');
+      overEl.textContent = `Girilen oranların toplamı %${total.toFixed(1).replace('.', ',')}. 100'ü aştığı için Diğer %0 oldu ve bütün hedefler aynı oranda küçültülerek toplam %100'e indirildi (ör. %10 girilen bir parti %${ex} olarak hesaplanır).`;
+    }
+  }
+  const thrWarn = document.getElementById('thresholdIgnoredWarning');
+  if (thrWarn) thrWarn.classList.toggle('hidden', !sim.thresholdIgnored);
+
+  const eligibleSet = new Set(sim.eligibleParties);
+  const activeParties = getActiveParties();
+  const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
+  const effMergedMap = typeof getEffectivePassiveMergeMap === 'function' ? getEffectivePassiveMergeMap() : {};
+  const njlPartnerInfo =
+    typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {};
+
+  for (const p of activeParties) {
+    const rowEl = document.querySelector(`[data-party-row="${p.id}"]`);
+    const numEl = document.querySelector(`[data-party-num="${p.id}"]`);
+    const simEl = document.querySelector(`[data-party-sim="${p.id}"]`);
+    const baseEl = document.querySelector(`[data-party-base-lbl="${p.id}"]`);
+    const bEl = document.querySelector(`[data-party-badge="${p.id}"]`);
+    const colorEl = document.querySelector(`[data-party-color="${p.id}"]`);
+
+    const njlInfo = njlPartnerInfo[p.id] || null;
+    const njlMainParty = njlInfo ? PARTY_MAP[njlInfo.mainPartyId] : null;
+
+    if (colorEl && colorEl.value.toLowerCase() !== p.color.toLowerCase()) {
+      colorEl.value = p.color;
+    }
+    if (rowEl) {
+      rowEl.className = njlInfo
+        ? 'p-2 rounded-xl border border-fuchsia-200/80 bg-fuchsia-50/35 transition space-y-1.5'
+        : 'p-2 rounded-xl border border-slate-200/90 bg-slate-50/60 hover:bg-white transition space-y-1.5';
+    }
+    if (numEl) {
+      if (njlInfo) {
+        numEl.disabled = true;
+        numEl.readOnly = true;
+        numEl.tabIndex = -1;
+        numEl.value = '0.0';
+        numEl.className = 'w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed';
+        numEl.title = `${njlInfo.listName} Ulusal Ortak Listesi'nde (${njlMainParty?.short || njlInfo.mainPartyId} çatısı altında) olduğu için oy girilemez; tabanı ana partiye entegre edilir.`;
+      } else if (p.id !== 'diger') {
+        numEl.disabled = false;
+        numEl.readOnly = false;
+        numEl.tabIndex = 0;
+        numEl.className = 'w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none text-slate-900 bg-white border-slate-300 focus:ring-2 focus:ring-slate-900';
+        if (activeInputPartyId !== p.id) {
+          numEl.value = (state.targetVotes[p.id] || 0).toFixed(1);
+        }
+        numEl.title = `2023 bazı: %${(effNatBase[p.id] ?? p.base).toFixed(1)}`;
+      } else if (activeInputPartyId !== p.id) {
+        numEl.value = (state.targetVotes[p.id] || 0).toFixed(1);
+      }
+    }
+    if (baseEl) {
+      if (njlInfo && njlMainParty) {
+        baseEl.textContent = `→ ${njlMainParty.short}`;
+        baseEl.title = `Tabanı ${njlInfo.listName} ana partisi ${njlMainParty.name}'e entegre edildi`;
+      } else {
+        baseEl.textContent = p.isCustom ? 'Baz: yeni' : `Baz: %${(effNatBase[p.id] ?? p.base).toFixed(1)}`;
+        baseEl.title = p.isCustom ? 'Oluşturulan parti: 2023 bazı 0; hesap tabanı kaynak partilerden türetilir' : '';
+      }
+    }
+    if (simEl) {
+      const w = sim.weightedNational[p.id] || 0;
+      simEl.textContent = `%${w.toFixed(1)}`;
+      simEl.title = njlInfo && njlMainParty
+        ? `Oyu ${njlInfo.listName} ana partisi ${njlMainParty.short} içinde birleşir`
+        : 'Simülasyonda çıkan ülke geneli oy oranı';
+    }
+    if (bEl) {
+      const allId = sim.memberToAlliance[p.id];
+      const allObj = allId ? state.alliances.find((a) => a.id === allId) : null;
+      const mergedIntoThis = Object.entries(effMergedMap).filter(([, tid]) => tid === p.id).map(([sid]) => sid);
+      const njlAsMain = (state.nationalJointLists || []).find((l) => l.mainPartyId === p.id && (l.members || []).length > 1);
+      if (p.id === 'diger') {
+        const inactiveCnt = getInactiveParties().filter((ip) => !effMergedMap[ip.id]).length;
+        if (inactiveCnt > 0) {
+          bEl.classList.remove('hidden');
+          bEl.textContent = `+${inactiveCnt} Pasif`;
+          bEl.title = '';
+          bEl.className = 'whitespace-nowrap text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-slate-200/80 text-slate-600 border border-slate-300';
+        } else {
+          bEl.classList.add('hidden');
+        }
+      } else if (njlInfo && njlMainParty) {
+        bEl.classList.remove('hidden');
+        bEl.textContent = `${njlInfo.listName} → ${njlMainParty.short}`;
+        bEl.title = `Ulusal Ortak Liste: ${njlInfo.listName} · Ana Parti: ${njlMainParty.name} (oy girilemez, tabanı entegre)`;
+        bEl.className = 'whitespace-nowrap text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-fuchsia-100 text-fuchsia-950 border border-fuchsia-300 max-w-[145px] truncate';
+      } else if (state.thresholdEnabled && !eligibleSet.has(p.id)) {
+        bEl.classList.remove('hidden');
+        bEl.textContent = 'Baraj Altı';
+        bEl.title = '';
+        bEl.className = 'whitespace-nowrap text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200';
+      } else if (njlAsMain) {
+        bEl.classList.remove('hidden');
+        bEl.textContent = `${njlAsMain.name || 'OL'} (Ana · ${njlAsMain.members.length})`;
+        bEl.title = `${njlAsMain.name || 'Ulusal Ortak Liste'} ana partisi`;
+        bEl.className = 'whitespace-nowrap text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-fuchsia-100 text-fuchsia-950 border border-fuchsia-300 max-w-[145px] truncate';
+      } else if (allObj) {
+        bEl.classList.remove('hidden');
+        bEl.textContent = allObj.name;
+        bEl.title = '';
+        bEl.className = 'whitespace-nowrap text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 max-w-[100px] truncate';
+      } else if (mergedIntoThis.length > 0) {
+        bEl.classList.remove('hidden');
+        bEl.textContent = `+${mergedIntoThis.length} Taban`;
+        bEl.title = '';
+        bEl.className = 'whitespace-nowrap text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-900 border border-teal-200 max-w-[100px] truncate';
+      } else {
+        bEl.classList.add('hidden');
+      }
+    }
+  }
+
+  updateSwingBlendUI();
+  updateTurnoutUI();
+  updateUncertaintyUI();
+  renderVoteGroupsUI();
+  renderAlliancesUI();
+  if (typeof renderBaseMergesUI === 'function') renderBaseMergesUI();
+  if (typeof renderJointListsUI === 'function') renderJointListsUI();
+}
+
+function formatUncertaintyLabel(val) {
+  const n = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+  if (n === 0) return '0 · Sabit';
+  if (n === 100) return '100 · Mutlak Rastgele';
+  if (n <= 20) return `${n} · Düşük`;
+  if (n <= 50) return `${n} · Orta`;
+  if (n <= 85) return `${n} · Yüksek`;
+  return `${n} · Kaotik`;
+}
+
+/*************************************************************************
+ * 9A. KATILIM AYARLARI ARAYÜZÜ
+ *************************************************************************/
+/** Katılım panelinde YEP'in (id: chp) ayarı "CHP" olarak gösterilir; başka yerde ad değişmez. */
+function turnoutLabel(pid) {
+  return pid === 'chp' ? 'CHP' : PARTY_MAP[pid].short;
+}
+
+function buildTurnoutControlsOnce() {
+  const container = document.getElementById('turnoutControlsList');
+  if (!container || container.children.length > 0) return;
+  const ids = [...TURNOUT_PARTY_IDS, 'diger'];
+  container.innerHTML = ids
+    .map((pid) => {
+      const p = PARTY_MAP[pid];
+      return `
+      <label class="flex items-center justify-between gap-1.5 p-1.5 rounded-lg bg-white/80 border border-cyan-200/80" data-turnout-row="${pid}">
+        <span class="inline-flex items-center gap-1.5 min-w-0">
+          <span data-turnout-dot="${pid}" class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+          <span data-turnout-name="${pid}" class="font-extrabold text-slate-900 truncate">${escapeHtml(turnoutLabel(pid))}</span>
+          <span data-turnout-passive="${pid}" class="hidden text-[9px] font-bold px-1 rounded bg-slate-200/80 text-slate-500" title="Pasif: oyu Diğer'de sayılır, katılımı bu ayarla belirlenir">pasif</span>
+        </span>
+        <span class="inline-flex items-center gap-0.5 tabular-nums shrink-0">
+          <span class="text-slate-400">%</span>
+          <input type="number" min="0" max="100" step="1" inputmode="decimal" data-turnout-party="${pid}" value="100"
+            class="w-12 px-1 py-0.5 text-right text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-cyan-600" />
+        </span>
+      </label>`;
+    })
+    .join('');
+
+  const parse = (el) => {
+    const raw = String(el.value).replace(',', '.').trim();
+    if (raw === '') return null;
+    const v = Number(raw);
+    return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null;
+  };
+  container.querySelectorAll('[data-turnout-party]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const v = parse(inp);
+      if (v === null) return;
+      state.turnoutParty[inp.getAttribute('data-turnout-party')] = v;
+      recomputeAndRender();
+    });
+    inp.addEventListener('change', () => {
+      inp.value = String(state.turnoutParty[inp.getAttribute('data-turnout-party')] ?? 100);
+    });
+  });
+  const nv = document.getElementById('turnoutNonVotersInput');
+  if (nv) {
+    nv.addEventListener('input', () => {
+      const v = parse(nv);
+      if (v === null) return;
+      state.turnoutNonVoters = v;
+      recomputeAndRender();
+    });
+    nv.addEventListener('change', () => {
+      nv.value = String(state.turnoutNonVoters ?? 0);
+    });
+  }
+}
+
+function updateTurnoutUI() {
+  const sim = state.sim;
+  if (!sim) return;
+  buildTurnoutControlsOnce();
+  const focused = document.activeElement;
+  for (const pid of [...TURNOUT_PARTY_IDS, 'diger']) {
+    const inp = document.querySelector(`[data-turnout-party="${pid}"]`);
+    if (inp && inp !== focused) inp.value = String(state.turnoutParty[pid] ?? 100);
+    const dot = document.querySelector(`[data-turnout-dot="${pid}"]`);
+    if (dot) dot.style.background = PARTY_MAP[pid].color;
+    const nameEl = document.querySelector(`[data-turnout-name="${pid}"]`);
+    if (nameEl) nameEl.textContent = turnoutLabel(pid);
+    const pas = document.querySelector(`[data-turnout-passive="${pid}"]`);
+    if (pas) pas.classList.toggle('hidden', pid === 'diger' || isPartyActive(pid));
+  }
+  const nv = document.getElementById('turnoutNonVotersInput');
+  if (nv && nv !== focused) nv.value = String(state.turnoutNonVoters ?? 0);
+
+  const bar = document.getElementById('turnoutSummaryBar');
+  const t = sim.turnoutSummary;
+  if (!bar || !t) return;
+  const fmt = (v) => (v === null || v === undefined ? '—' : `%${v.toFixed(2)}`);
+  const fmtN = (v) => Math.round(v).toLocaleString('tr-TR');
+  const delta = (a, b) => {
+    if (a === null || b === null) return '';
+    const d = b - a;
+    const cls = Math.abs(d) < 0.005 ? 'text-slate-500' : d > 0 ? 'text-emerald-700' : 'text-rose-700';
+    return `<span class="${cls}">(${d >= 0 ? '+' : ''}${d.toFixed(2)})</span>`;
+  };
+  const pr = sim.provinceResults[state.selectedProvinceId];
+  const provLine = pr && pr.turnoutBase !== undefined
+    ? `<div class="flex justify-between gap-2"><span>${escapeHtml(pr.province.name)}:</span><span>${fmt(pr.turnoutBase)} → ${fmt(pr.turnoutNew)} ${delta(pr.turnoutBase, pr.turnoutNew)}</span></div>`
+    : '';
+  const dSel = state.selectedDistrictId ? sim.districtDemos?.[state.selectedProvinceId]?.districtResults?.[state.selectedDistrictId] : null;
+  const distLine = dSel && dSel.turnoutBase !== undefined
+    ? `<div class="flex justify-between gap-2"><span>${escapeHtml(dSel.district.name)} (ilçe):</span><span>${fmt(dSel.turnoutBase)} → ${fmt(dSel.turnoutNew)} ${delta(dSel.turnoutBase, dSel.turnoutNew)}</span></div>`
+    : '';
+  bar.innerHTML = `
+    <div class="flex justify-between gap-2"><span>Türkiye (yurt içi):</span><span>${fmt(t.turnoutBase)} → ${fmt(t.turnoutNew)} ${delta(t.turnoutBase, t.turnoutNew)}</span></div>
+    ${provLine}
+    ${distLine}
+    <div class="flex justify-between gap-2 text-[10px] font-medium text-cyan-900/70"><span>Geçerli oy:</span><span>${fmtN(t.validBase)} → ${fmtN(t.validNew)}</span></div>
+  `;
+}
+
+function updateUncertaintyUI() {
+  const sim = state.sim;
+  if (!sim) return;
+
+  document.getElementById('uncertaintyNationalSlider').value = state.uncertaintyNational;
+  document.getElementById('uncertaintyProvinceSlider').value = state.uncertaintyProvince;
+  document.getElementById('uncertaintyDistrictSlider').value = state.uncertaintyDistrict;
+  document.getElementById('uncertaintyNationalLabel').textContent = formatUncertaintyLabel(state.uncertaintyNational);
+  document.getElementById('uncertaintyProvinceLabel').textContent = formatUncertaintyLabel(state.uncertaintyProvince);
+  document.getElementById('uncertaintyDistrictLabel').textContent = formatUncertaintyLabel(state.uncertaintyDistrict);
+  document.getElementById('ipfToggle').checked = state.ipfEnabled;
+
+  const bar = document.getElementById('uncertaintyStatsBar');
+  const modeText = sim.isStochastic
+    ? `Stokastik (#${state.drawCount || 1} · Tohum: ${state.simSeed})`
+    : 'Deterministik (Belirsizlik: 0/100)';
+  const ipfText = sim.ipfApplied
+    ? sim.hasMultiMemberVoteGroup || sim.ipfStage2Iterations > 0
+      ? `IPF (2 Aşama): ${sim.ipfStage1Iterations}+${sim.ipfStage2Iterations} adım (maks hata %${sim.ipfMaxErrPct.toFixed(3)})`
+      : `IPF: ${sim.ipfIterations} adım (maks hata %${sim.ipfMaxErrPct.toFixed(3)})`
+    : 'IPF: Kapalı';
+  bar.innerHTML = `
+    <span>${modeText}</span>
+    <span>${ipfText} · ${sim.elapsedMs.toFixed(1)} ms</span>
+  `;
+}
+
+/*************************************************************************
+ * 9B. OY DAĞITIM GRUPLARI ARAYÜZÜ (EKLE / SİL / PARTİ ATA / ŞABLON)
+ *************************************************************************/
+function getVoteLayerById(layerId) {
+  return (state.voteLayers || []).find((l) => l.id === layerId) || null;
+}
+
+function ensureVoteGroupBaseMembers(layer) {
+  for (const g of layer.groups || []) {
+    if (!Array.isArray(g.members)) g.members = [];
+    if (!Array.isArray(g.baseMembers)) g.baseMembers = [...g.members];
+  }
+}
+
+function getVoteGroupSideList(grp, side) {
+  return side === 'base' ? (Array.isArray(grp.baseMembers) ? grp.baseMembers : grp.members || []) : grp.members || [];
+}
+
+// Grup baz gösterimi: 'calc' = hesapta kullanılan baz (varsayılan), '2023' = 2023 sonuçları.
+// Model Ayarları kartları ve il paneli dökümü için ayrı seçilir (yalnızca gösterim; sonucu değiştirmez).
+let voteGroupBaseViewCard = 'calc';
+let voteGroupBaseViewPanel = 'calc';
+
+/** "Baz: Hesap | 2023" seçici (target: 'card' | 'panel'). */
+function renderVoteGroupBaseViewToggle(target, value) {
+  const btn = (v, label, title) => `<button
+      type="button"
+      data-vg-baseview="${target}"
+      data-value="${v}"
+      aria-pressed="${value === v ? 'true' : 'false'}"
+      class="px-1.5 py-0.5 text-[10px] font-bold transition ${
+        value === v ? 'bg-teal-700 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'
+      }"
+      title="${title}"
+    >${label}</button>`;
+  return `<span class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
+      Baz:
+      <span class="inline-flex rounded-md border border-slate-300 overflow-hidden">${btn(
+        'calc',
+        'Hesap',
+        'Grup bazlarını hesaplamada kullanılan veriyle göster (yeni il/ilçe verileri + katılım ayarları)'
+      )}${btn('2023', '2023', 'Grup bazlarını 2023 seçim sonuçlarıyla göster')}</span>
+    </span>`;
+}
+
+let voteGroupBaseViewBound = false;
+function bindVoteGroupBaseViewToggles() {
+  if (voteGroupBaseViewBound) return;
+  voteGroupBaseViewBound = true;
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest && e.target.closest('[data-vg-baseview]');
+    if (!el) return;
+    const v = el.getAttribute('data-value') === '2023' ? '2023' : 'calc';
+    if (el.getAttribute('data-vg-baseview') === 'card') {
+      voteGroupBaseViewCard = v;
+      renderVoteGroupsUI();
+    } else {
+      voteGroupBaseViewPanel = v;
+      if (typeof renderProvinceDetail === 'function') renderProvinceDetail();
+    }
+  });
+}
+
+/** Bölerek üyelik modu açık katmanlar (yalnızca arayüz tercihi; sonucu değiştirmez). */
+const splitVoteLayerIds = new Set();
+
+function voteGroupShareField(side) {
+  return side === 'base' ? 'baseShares' : 'memberShares';
+}
+
+/** Partinin gruptaki payı (%; girilmemişse 100). */
+function getVoteGroupUiShare(grp, side, pid) {
+  const map = grp[voteGroupShareField(side)];
+  const v = map && map[pid] !== undefined ? Number(map[pid]) : 100;
+  return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 100;
+}
+
+function setVoteGroupUiShare(grp, side, pid, val) {
+  const f = voteGroupShareField(side);
+  if (val >= 100 - 1e-9) {
+    if (grp[f]) {
+      delete grp[f][pid];
+      if (Object.keys(grp[f]).length === 0) delete grp[f];
+    }
+    return;
+  }
+  if (!grp[f]) grp[f] = {};
+  grp[f][pid] = Math.round(val * 10) / 10;
+}
+
+/** Partinin bir katmanda bir taraftaki grup üyelikleri ve pay toplamı. */
+function getPartySideSplit(layer, side, pid) {
+  const list = (layer.groups || []).filter((g) => getVoteGroupSideList(g, side).includes(pid));
+  const total = list.reduce((a, g) => a + getVoteGroupUiShare(g, side, pid), 0);
+  return { groups: list, count: list.length, total };
+}
+
+const fmtSharePct = (v) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+
+/** Bir katmanın Yumuşak ↔ Keskin kaydırıcıları (Partiler arası / Gruplar arası). */
+function voteSwingKey(target) {
+  return target === 'section'
+    ? 'swingSharpRatioSections'
+    : target === 'cluster'
+      ? 'swingSharpRatioClusters'
+      : target === 'group'
+        ? 'swingSharpRatioGroups'
+        : 'swingSharpRatio';
+}
+
+function renderLayerSwingBlock(layer, target) {
+  const key = voteSwingKey(target);
+  const sharp = clampSwingPct(layer[key] ?? (target === 'cluster' || target === 'section' ? 50 : layer.swingSharpRatio));
+  const title = target === 'section' ? 'Bölmeler arası' : target === 'cluster' ? 'Kümeler arası' : target === 'group' ? 'Gruplar arası' : 'Partiler arası';
+  const desc =
+    target === 'section'
+      ? 'Bir kümenin bölmeleri arasında (2. aşama); Yumuşak geçiş yönlüdür (Sol ↔ Merkez ↔ Sağ zinciri). Yalnızca bir kümede gruplu birden fazla bölme varken kullanılır'
+      : target === 'cluster'
+      ? 'Kümeler ve kümeye konmayan gruplar arasında (1. aşama); Yumuşak geçiş yönlüdür (Sol ↔ Merkez ↔ Sağ zinciri, kümesizler Merkez). Yalnızca bir kümede birden fazla grup varken kullanılır'
+      : target === 'group'
+        ? 'Bu katmanın oy grupları ve grupsuz partiler arasında (kümeler varsa küme içinde); yalnızca grup varken kullanılır'
+        : 'Grup yokken partiler arasında ve grupların içinde, partiler arasında';
+  const presetBtn = (val, label) => {
+    const active = sharp === val;
+    return `<button type="button" data-vl-swing-preset="${val}" data-vl-swing="${target}" data-layer-id="${layer.id}" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+      active ? 'bg-sky-600 text-white border-sky-600 shadow-xs' : 'bg-white hover:bg-sky-100 text-sky-900 border-sky-200'
+    }">${label}</button>`;
+  };
+  return `
+    <div class="p-2.5 rounded-lg bg-white/70 border border-sky-200 space-y-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-1.5">
+        <div class="min-w-0">
+          <div class="text-[11px] font-extrabold text-sky-950">${title}</div>
+          <div class="text-[9.5px] text-sky-900/70 leading-snug">${desc}</div>
+        </div>
+        <div class="flex items-center gap-1">
+          ${presetBtn(0, 'Yumuşak')}${presetBtn(50, '50/50')}${presetBtn(100, 'Keskin')}
+        </div>
+      </div>
+      <div class="flex items-center justify-between font-bold tabular-nums text-[11px]">
+        <span data-vl-soft-label="${target}" data-layer-id="${layer.id}" class="text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Yumuşak: %${100 - sharp}</span>
+        <span data-vl-sharp-label="${target}" data-layer-id="${layer.id}" class="text-sky-900 bg-white border border-sky-200 px-2 py-0.5 rounded-md">Keskin: %${sharp}</span>
+      </div>
+      <input type="range" min="0" max="100" step="1" value="${sharp}" data-vl-swing="${target}" data-layer-id="${layer.id}" aria-label="${title} Yumuşak ↔ Keskin oranı" class="w-full h-1.5 bg-sky-200 rounded-lg cursor-pointer" />
+    </div>
+  `;
+}
+
+/** Kaydırıcı sürüklenirken yalnızca etiketleri günceller (kartlar yeniden çizilmez). */
+function updateSwingBlendUI() {
+  for (const layer of state.voteLayers || []) {
+    for (const target of ['party', 'group', 'cluster', 'section']) {
+      const key = voteSwingKey(target);
+      const sharp = clampSwingPct(layer[key] ?? (target === 'cluster' || target === 'section' ? 50 : layer.swingSharpRatio));
+      const sel = `[data-layer-id="${layer.id}"]`;
+      const soft = document.querySelector(`[data-vl-soft-label="${target}"]${sel}`);
+      if (soft) soft.textContent = `Yumuşak: %${100 - sharp}`;
+      const sh = document.querySelector(`[data-vl-sharp-label="${target}"]${sel}`);
+      if (sh) sh.textContent = `Keskin: %${sharp}`;
+    }
+  }
+}
+
+/** Bir katmanın oy grubu kartları. */
+function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase, natSim, baseView = 'calc') {
+  const groups = layer.groups || [];
+  if (groups.length === 0) {
+    return `
+      <div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-teal-300 text-[11px] text-slate-600 leading-snug sm:col-span-2 2xl:col-span-3">
+        Bu katmanda oy grubu yok: tüm partiler tek başına hesaplanıyor. <strong>Blok Şablonu</strong> ile hızlıca deneyebilirsiniz.
+      </div>
+    `;
+  }
+  const lid = layer.id;
+  // Canlı ayarlarla grup bazı/hedefi (simülasyon oyları = son hesaplamanın ülke sonucu)
+  // Hesap bazı görünümünde ulusal grup bazları illerin hesap bazlarıyla hesaplanır
+  const njlPartners = new Set(
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+  );
+  const simActiveParties = activeParties.filter((p) => !njlPartners.has(p.id));
+  const calcGroups = injectCustomPartiesIntoGroups(groups);
+  const ctx =
+    baseView === 'calc'
+      ? withCalcProvinceBases(() => buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBaseLevel || effNatBase), true)
+      : buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBase);
+  const autoCustom = computeCustomPartyGroupShares(groups);
+  const pillParties = simActiveParties.filter((p) => !p.isCustom);
+  const baseTag = `<span class="text-[8.5px] font-bold text-slate-400">${baseView === 'calc' ? 'hesap' : '2023'}</span>`;
+  const ctxById = Object.fromEntries(ctx.allGroups.map((g) => [g.id, g]));
+  const clusters = layer.clusters || [];
+  const clusterOfGroup = {};
+  for (const c of clusters) for (const gid of c.groupIds || []) if (!clusterOfGroup[gid]) clusterOfGroup[gid] = c;
+
+  // Oluşturulan partiler: kaynaklarına göre otomatik (parçalı) yeni üyelik, elle değiştirilemez
+  const autoCustomPills = (grp) =>
+    Object.entries(autoCustom[grp.id] || {})
+      .filter(([cid, sh]) => PARTY_MAP[cid] && sh > 0.005)
+      .map(([cid, sh]) => {
+        const p = PARTY_MAP[cid];
+        const cp = getCustomParties().find((c) => c.id === cid);
+        const srcTxt = cp
+          ? Object.entries(getCustomPartySourceWeights(cp))
+              .map(([pid, f]) => `${PARTY_MAP[pid] ? PARTY_MAP[pid].short : pid} %${fmtSharePct(f * 100)}`)
+              .join(', ')
+          : '';
+        return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border border-dashed border-teal-700 bg-teal-50 text-teal-950" title="${escapeHtml(
+          p.name
+        )} (oluşturulan parti): kaynaklarının (${escapeHtml(srcTxt)}) bu gruptaki yeni üyeliğine göre otomatik eklenir; oyunun %${fmtSharePct(sh)}'i bu grupta. Elle eklenip çıkarılamaz.">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+            <span>${escapeHtml(p.short)}</span>${sh < 99.95 ? `<span class="tabular-nums">%${fmtSharePct(sh)}</span>` : ''}<span class="text-[8.5px] opacity-70">oto</span>
+          </span>`;
+      })
+      .join('');
+
+  const splitOn = splitVoteLayerIds.has(lid);
+  // Pasif partiler yalnızca Baz tarafında (2023 baz oyu Diğer'den ayrılır; bu seçimde hedefleri yoktur)
+  const sidePills = (grp, side, partyList = pillParties, inactive = false) => {
+    const list = getVoteGroupSideList(grp, side);
+    const g = ctxById[grp.id];
+    const half = new Set(g ? g.halfBaseMembers || [] : []);
+    const restWhere = 'tekil grupta';
+    return partyList
+      .map((p) => {
+        const inThis = list.includes(p.id);
+        const split = getPartySideSplit(layer, side, p.id);
+        const share = inThis ? getVoteGroupUiShare(grp, side, p.id) : 100;
+        const showShare = inThis && (splitOn || split.count > 1 || share < 100);
+        const inOther = !inThis && groups.some((o) => o.id !== grp.id && getVoteGroupSideList(o, side).includes(p.id));
+        const isHalf = side === 'base' && inThis && half.has(p.id);
+        const onCls = inactive
+          ? 'bg-slate-100 text-slate-700 border-slate-500 border-dashed'
+          : side === 'base'
+            ? 'bg-slate-700 text-white border-slate-700 shadow-xs'
+            : 'bg-teal-900 text-white border-teal-900 shadow-xs';
+        const sideText = side === 'base' ? 'baz' : 'yeni';
+        const shareBox = showShare
+          ? `<input
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                value="${fmtSharePct(share)}"
+                data-vg-share="${grp.id}"
+                data-layer-id="${lid}"
+                data-vg-side="${side}"
+                data-party-id="${p.id}"
+                class="w-10 px-0.5 py-0 -ml-px rounded-r-md border text-[10px] font-bold tabular-nums text-right focus:outline-none focus:ring-1 focus:ring-teal-500 ${
+                  side === 'base' ? 'border-slate-700 text-slate-800' : 'border-teal-900 text-teal-950'
+                }"
+                title="${escapeHtml(p.short)} ${sideText} oyunun bu gruptaki payı (%). Toplam: %${fmtSharePct(split.total)}${
+                  split.total < 99.95 ? ` · kalan %${fmtSharePct(100 - split.total)} ${restWhere}` : ''
+                }. 0 girilirse gruptan çıkar."
+                aria-label="${escapeHtml(p.short)} ${sideText} payı"
+              />`
+          : '';
+        return `${showShare ? '<span class="inline-flex items-stretch">' : ''}
+            <button
+              type="button"
+              data-vg-toggle="${grp.id}"
+              data-layer-id="${lid}"
+              data-vg-side="${side}"
+              data-party-id="${p.id}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 ${showShare ? 'rounded-l-md' : 'rounded-md'} text-[10px] font-bold border transition ${
+                inThis
+                  ? onCls
+                  : inOther
+                    ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
+              }"
+              title="${
+                inactive && inThis
+                  ? side === 'base'
+                    ? `${escapeHtml(p.name)} (Pasif): 2023 oyu Diğer'den ayrılıp bu grubun bazına sayılır (gruplara verilmeyen payı kendi tekilinde); bu seçimde hedefi yoktur. Çıkarmak için tıklayın.`
+                    : `${escapeHtml(p.name)} (Pasif): şu an hesaba katılmaz; aktifleştirildiğinde bu grubun yeni üyesi olur. Çıkarmak için tıklayın.`
+                  : isHalf
+                  ? 'Yenide (kısmen) grupsuz: baz oyunun bir kısmı kendi tekil grubunda sayılır. Çıkarmak için tıklayın.'
+                  : inThis
+                    ? `Grubun ${sideText} üyeliğinden çıkar`
+                    : inOther
+                      ? splitOn
+                        ? `Bölerek bu grubun ${sideText} üyeliğine de ekle (diğer gruptaki payı korunur)`
+                        : `Başka grubun ${sideText} üyeliğinden buraya taşı (bölmek için ✂ Bölerek üyelik)`
+                      : `Grubun ${sideText} üyeliğine ekle`
+              }"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${escapeHtml(p.short)}</span>${isHalf && !showShare ? '<span class="text-[8.5px] opacity-80">½</span>' : ''}${
+                inactive ? '<span class="text-[8.5px] opacity-70">pasif</span>' : ''
+              }
+            </button>${shareBox}${showShare ? '</span>' : ''}
+          `;
+      })
+      .join('');
+  };
+
+  return groups
+    .map((grp) => {
+      const g = ctxById[grp.id];
+      const inactiveMembers = getVoteGroupSideList(grp, 'base').filter((m) => !isPartyActive(m) && PARTY_MAP[m]);
+      const activeBase = getVoteGroupSideList(grp, 'base').filter((m) => PARTY_MAP[m]);
+      const activeNew = (grp.members || []).filter((m) => PARTY_MAP[m]);
+      const basePct = g ? g.base : 0;
+      const simPct = g ? g.target : 0;
+      const diffPct = simPct - basePct;
+      const diffSign = diffPct > 0.005 ? '+' : '';
+      const hasAny = g && (g.members.length > 0 || g.baseMembers.length > 0);
+      const badgeCls =
+        g && (g.isMulti || !g.simple) ? 'bg-teal-50 text-teal-900 border-teal-200' : 'bg-slate-50 text-slate-500 border-slate-200';
+      const badgeText = !hasAny
+        ? inactiveMembers.length > 0
+          ? `${inactiveMembers.length} Pasif`
+          : 'Üye seçin'
+        : `%${basePct.toFixed(1)} → %${simPct.toFixed(1)} (${diffSign}${diffPct.toFixed(1)})`;
+      const isSame =
+        !Array.isArray(grp.baseMembers) ||
+        (activeBase.length === activeNew.length &&
+          activeBase.every(
+            (m) => activeNew.includes(m) && getVoteGroupUiShare(grp, 'base', m) === getVoteGroupUiShare(grp, 'new', m)
+          ));
+
+      // Pasif partiler: Baz'da 2023 oyu grubun bazına sayılır; Yeni'de yalnızca üyelik kaydıdır (aktifleşince geçerli olur)
+      const mergedPassiveMap = typeof getEffectivePassiveMergeMap === 'function' ? getEffectivePassiveMergeMap() : {};
+      const inactiveSideList = (side) => inactiveParties.filter((p) => !mergedPassiveMap[p.id] && getVoteGroupSideList(grp, side).includes(p.id));
+      const baseInactiveList = inactiveSideList('base');
+      const newInactiveList = inactiveSideList('new');
+      const inactivePillsFor = (side) => {
+        const list = side === 'base' ? baseInactiveList : newInactiveList;
+        return list.length ? sidePills(grp, side, list, true) : '';
+      };
+      const inactiveSelectFor = (side) => {
+        const avail = inactiveParties.filter((p) => !mergedPassiveMap[p.id] && !getVoteGroupSideList(grp, side).includes(p.id));
+        if (avail.length === 0) return '';
+        return `<select
+               data-vg-add-inactive="${grp.id}"
+               data-layer-id="${lid}"
+               data-vg-side="${side}"
+               class="w-full min-w-0 px-2 py-0.5 rounded-md border border-dashed border-slate-300 bg-slate-50 text-[10px] font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-500"
+               title="${
+                 side === 'base'
+                   ? 'Pasif partinin 2023 oyunu bu grubun bazına ekle (bu seçimde hedefi yoktur)'
+                   : 'Pasif partiyi bu grubun yeni üyesi olarak kaydet (pasifken hesaba katılmaz; aktifleştirildiğinde geçerli olur)'
+               }"
+             >
+               <option value="">+ Pasif parti (${side === 'base' ? 'baz' : 'yeni'}) ekle (${avail.length})...</option>
+               ${avail
+                 .map((p) => {
+                   const otherGrp = groups.find((o) => o.id !== grp.id && getVoteGroupSideList(o, side).includes(p.id));
+                   return `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}${otherGrp ? ` (${escapeHtml(otherGrp.name)})` : ''}</option>`;
+                 })
+                 .join('')}
+             </select>`;
+      };
+
+      const notes = [];
+      if (baseInactiveList.length > 0) {
+        notes.push(
+          `Pasif <strong>${baseInactiveList.map((p) => escapeHtml(p.short)).join(', ')}</strong> (baz): 2023 oyu Diğer'den ayrılıp bu grubun bazına sayılır; bu seçimde hedefi yoktur (Diğer'in yeni oyunu gruplara vermek için Diğer'i bölün). Gruplara verilmeyen payı kendi tekilinde sayılır; Diğer'in grupsuz yeni oyu pasif tekillere bazlarına göre dağılır.`
+        );
+      }
+      if (newInactiveList.length > 0) {
+        notes.push(
+          `Pasif <strong>${newInactiveList.map((p) => escapeHtml(p.short)).join(', ')}</strong> (yeni): pasifken hesaba katılmaz; aktifleştirildiğinde bu grubun yeni üyesi olur.`
+        );
+      }
+      // Bölünmüş üyeler: taraf başına pay toplamı ve tekil grupta kalan pay
+      for (const side of ['new', 'base']) {
+        const parts = getVoteGroupSideList(grp, side)
+          .filter((pid) => PARTY_MAP[pid] && (side === 'base' || isPartyActive(pid)))
+          .map((pid) => ({ pid, sp: getPartySideSplit(layer, side, pid), sh: getVoteGroupUiShare(grp, side, pid) }))
+          .filter((x) => x.sp.count > 1 || x.sh < 100);
+        if (parts.length === 0) continue;
+        notes.push(
+          `Bölünmüş (${side === 'base' ? 'baz' : 'yeni'}): ${parts
+            .map(({ pid, sp, sh }) => {
+              const rest =
+                sp.total > 100.05
+                  ? `toplam %${fmtSharePct(sp.total)} → %100'e oranlanır`
+                  : sp.total < 99.95
+                    ? `toplam %${fmtSharePct(sp.total)}, kalan %${fmtSharePct(100 - sp.total)} tekil grupta`
+                    : 'toplam %100';
+              return `<strong>${escapeHtml(PARTY_MAP[pid].short)}</strong> bu grupta %${fmtSharePct(sh)} (${rest})`;
+            })
+            .join('; ')}.`
+        );
+      }
+      for (const m of (g && g.halfBaseMembers) || []) {
+        const info = (ctx.partInfo && ctx.partInfo[m]) || {};
+        const rN = (info.rN ?? 1) * 100;
+        const single = (info.sBase ?? 0.5) * 100;
+        const inGrp = (g.baseWeights[m] || 0) * 100;
+        const entered = getVoteGroupUiShare(grp, 'base', m);
+        notes.push(
+          rN >= 99.95 && entered >= 100
+            ? `<strong>${escapeHtml(PARTY_MAP[m].short)}</strong> yenide grupsuz: baz oyunun yarısı bu grupta, yarısı kendi tekil grubunda sayılır.`
+            : `<strong>${escapeHtml(PARTY_MAP[m].short)}</strong> yenide %${fmtSharePct(rN)} tekil kalıyor: baz oyunun %${fmtSharePct(single)}'i (yeni tekil payın yarısı) tekil grubunda sayılır; bu gruptaki baz payı %${fmtSharePct(entered)} → %${fmtSharePct(inGrp)}.`
+        );
+      }
+      if (g) {
+        const memberPids = [...new Set(g.members.map((m) => (g.memberParty && g.memberParty[m]) || m))].filter(
+          (pid) => isPartyActive(pid)
+        );
+        const remnants = memberPids.filter((pid) => {
+          const info = ctx.partInfo && ctx.partInfo[pid];
+          return info && info.rN <= 1e-9 && info.sBase > 1e-9;
+        });
+        if (remnants.length > 0) {
+          notes.push(
+            `<strong>${remnants
+              .map((m) => {
+                const sb = ctx.partInfo[m].sBase;
+                return `${escapeHtml(PARTY_MAP[m].short)}${sb < 0.9995 ? ` (%${fmtSharePct(sb * 100)})` : ''}`;
+              })
+              .join(', ')}</strong> bazda (kısmen) grupsuz: bu baz oyu gruplar arası hesapta kendi başına (hedefi 0) sayılır, oyu yeni gruplarının hedefine katılır.`
+          );
+        }
+        if (g.members.length === 0 && g.baseMembers.length > 0) {
+          notes.push('Yeni tarafta üye yok: grubun baz oyunun tamamı diğer gruplara dağılır.');
+        }
+      }
+      const notesHtml = notes.length
+        ? `<div class="space-y-0.5 text-[9.5px] text-teal-900/75 leading-snug">${notes.map((n) => `<div>${n}</div>`).join('')}</div>`
+        : '';
+
+      return `
+        <div class="p-2.5 rounded-lg bg-white border border-teal-200/90 space-y-2 shadow-xs" ${
+          clusterOfGroup[grp.id] ? `style="box-shadow: inset 3px 0 0 ${clusterOfGroup[grp.id].color}"` : ''
+        }>
+          <div class="flex items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 min-w-0 flex-1">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${grp.color}"></span>
+              <input
+                type="text"
+                value="${escapeHtml(grp.name)}"
+                data-vg-rename="${grp.id}"
+                data-layer-id="${lid}"
+                maxlength="28"
+                class="w-full min-w-0 text-[11px] font-extrabold text-slate-900 bg-transparent border-b border-transparent focus:border-teal-500 focus:outline-none truncate"
+                aria-label="Oy grubu adı"
+              />
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border tabular-nums ${badgeCls}" title="Grup bazı (baz üyeleri; ${
+                baseView === 'calc' ? 'hesapta kullanılan veri' : '2023 sonuçları'
+              }) → simülasyon (yeni üyeleri)">${badgeText}</span>
+              <button
+                type="button"
+                data-vg-delete="${grp.id}"
+                data-layer-id="${lid}"
+                class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition"
+                title="Grubu sil"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          ${
+            clusters.length > 0
+              ? `<label class="flex items-center gap-1.5 text-[10px] font-bold text-slate-600">
+                  Küme
+                  <select
+                    data-vg-cluster="${grp.id}"
+                    data-layer-id="${lid}"
+                    class="flex-1 min-w-0 px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                  >
+                    <option value="">Kümesiz (tek başına)</option>
+                    ${clusters
+                      .map(
+                        (c) =>
+                          `<option value="${c.id}" ${clusterOfGroup[grp.id] && clusterOfGroup[grp.id].id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+                      )
+                      .join('')}
+                  </select>
+                </label>${
+                  clusterOfGroup[grp.id] && getVoteClusterSections(clusterOfGroup[grp.id]).length > 1
+                    ? `<label class="flex items-center gap-1.5 text-[10px] font-bold text-slate-600">
+                  Bölme
+                  <select
+                    data-vg-section="${grp.id}"
+                    data-layer-id="${lid}"
+                    class="flex-1 min-w-0 px-1.5 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                  >
+                    ${getVoteClusterSections(clusterOfGroup[grp.id])
+                      .map(
+                        (sec) =>
+                          `<option value="${sec.id}" ${voteGroupSectionId(clusterOfGroup[grp.id], grp.id) === sec.id ? 'selected' : ''}>${escapeHtml(sec.name)}</option>`
+                      )
+                      .join('')}
+                  </select>
+                </label>`
+                    : ''
+                }`
+              : ''
+          }
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[9.5px] font-extrabold uppercase tracking-wide text-slate-500">Baz · önceki seçim</span>
+              <span class="text-[9.5px] tabular-nums text-slate-400">${baseTag} %${basePct.toFixed(1)}</span>
+            </div>
+            <div class="flex flex-wrap gap-1">${sidePills(grp, 'base')}${inactivePillsFor('base')}</div>
+            ${inactiveSelectFor('base')}
+          </div>
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[9.5px] font-extrabold uppercase tracking-wide text-teal-800">Yeni · bu seçim</span>
+              <span class="flex items-center gap-1.5">
+                ${
+                  isSame
+                    ? '<span class="text-[9px] text-slate-400">bazla aynı</span>'
+                    : `<button type="button" data-vg-copy-base="${grp.id}" data-layer-id="${lid}" class="text-[9px] font-bold text-teal-700 hover:text-teal-900 underline decoration-dotted" title="Yeni üyeleri baz üyeleriyle aynı yap">Bazı kopyala</button>`
+                }
+                <span class="text-[9.5px] tabular-nums text-teal-700">%${simPct.toFixed(1)}</span>
+              </span>
+            </div>
+            <div class="flex flex-wrap gap-1">${sidePills(grp, 'new')}${inactivePillsFor('new')}${autoCustomPills(grp)}</div>
+            ${inactiveSelectFor('new')}
+          </div>
+          ${notesHtml}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+// Daraltılmış katman kartları (yalnızca görünüm; sayfa açık kaldıkça hatırlanır, sonucu etkilemez)
+const collapsedVoteLayerIds = new Set();
+
+/** Kapalı kartın özet satırı: geçiş oranları ve gruplar. */
+function voteLayerSummaryText(layer) {
+  const sp = clampSwingPct(layer.swingSharpRatio);
+  const sg = clampSwingPct(layer.swingSharpRatioGroups ?? layer.swingSharpRatio);
+  const blend = (v) => (v === 0 ? '%100 Yumuşak' : v === 100 ? '%100 Keskin' : `%${100 - v} Yumuşak / %${v} Keskin`);
+  const groups = (layer.groups || []).filter((g) => (g.members || []).length > 0 || (g.baseMembers || []).length > 0);
+  const groupText =
+    groups.length === 0
+      ? 'Grup yok'
+      : `${groups.length} grup: ${groups
+          .map(
+            (g, i, arr) =>
+              `<span class="inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background:${g.color}"></span>${escapeHtml(g.name)}${i < arr.length - 1 ? ',' : ''}</span>`
+          )
+          .join(' ')}`;
+  const clusters = (layer.clusters || []).filter((c) => (c.groupIds || []).length > 0);
+  const sc = clampSwingPct(layer.swingSharpRatioClusters ?? 50);
+  const clusterText = clusters.length
+    ? `<span class="inline-flex flex-wrap items-center gap-1">Kümeler arası: <strong>${blend(sc)}</strong> · ${clusters
+        .map(
+          (c, i, arr) =>
+            `<span class="inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-sm" style="background:${c.color}"></span>${escapeHtml(c.name)} (${c.groupIds.length})${i < arr.length - 1 ? ',' : ''}</span>`
+        )
+        .join(' ')}</span>`
+    : '';
+  const hasSec = clusters.some((c) => getVoteClusterSections(c).length > 1);
+  const sectionText = hasSec ? `<span>Bölmeler arası: <strong>${blend(clampSwingPct(layer.swingSharpRatioSections ?? 50))}</strong></span>` : '';
+  return `<span>Partiler arası: <strong>${blend(sp)}</strong></span>${
+    groups.length > 0 ? `<span>Gruplar arası: <strong>${blend(sg)}</strong></span>` : ''
+  }${clusterText}${sectionText}<span class="inline-flex flex-wrap items-center gap-1">${groupText}</span>`;
+}
+
+function moveVoteLayer(layerId, toIndex) {
+  const from = state.voteLayers.findIndex((l) => l.id === layerId);
+  if (from < 0) return;
+  const to = Math.max(0, Math.min(state.voteLayers.length - 1, toIndex));
+  if (to === from) return;
+  const [layer] = state.voteLayers.splice(from, 1);
+  state.voteLayers.splice(to, 0, layer);
+  // Sıra sonucu değiştirmez (birleşim ağırlıklıdır): yalnızca kartlar yeniden çizilir
+  renderVoteGroupsUI();
+}
+
+function setAllVoteLayersCollapsed(collapsed) {
+  collapsedVoteLayerIds.clear();
+  if (collapsed) for (const l of state.voteLayers || []) collapsedVoteLayerIds.add(l.id);
+  renderVoteGroupsUI();
+}
+
+let effNatBaseLevel = null; // grup kartları için grup seviyesi ülke bazları (renderVoteGroupsUI içinde güncellenir)
+
+/** Model Ayarları: oy katmanı kartları (alt alta). Her kartta ad, ağırlık, geçiş ayarları ve oy grupları. */
+function renderVoteGroupsUI() {
+  const container = document.getElementById('voteLayersContainer');
+  if (!container) return;
+  if (!Array.isArray(state.voteLayers) || state.voteLayers.length === 0) {
+    state.voteLayers = getNormalizedVoteLayers(null).map(({ share, ...l }) => l);
+  }
+  // Kartlar state gruplarıyla çizilir; oluşturulan partilerin otomatik üyelikleri hesapta (ctx) eklenir
+  const layers = getNormalizedVoteLayers(state.voteLayers, false);
+  const activeParties = getActiveParties();
+  const inactiveParties = getInactiveParties();
+  const sim = state.sim;
+  const baseView = voteGroupBaseViewCard;
+  const effNatBase2023 = (sim && sim.effectiveNationalBase) || computeEffectiveNationalBase();
+  const effNatBase = baseView === 'calc' ? withCalcProvinceBases(() => computeEffectiveNationalBase()) : effNatBase2023;
+  // Grup seviyesi (oluşturulan partiler yokmuş gibi) ülke geneli bazlar
+  effNatBaseLevel = baseView === 'calc' ? withCalcProvinceBases(() => computeEffectiveNationalBase(), true) : effNatBase2023;
+  const natSim = (sim && sim.weightedNational) || effNatBase;
+  bindVoteGroupBaseViewToggles();
+  const baseCtl = document.getElementById('voteGroupBaseViewCtl');
+  if (baseCtl) baseCtl.innerHTML = renderVoteGroupBaseViewToggle('card', baseView);
+  const multi = layers.length > 1;
+
+  const summary = document.getElementById('voteLayersSummary');
+  if (summary) {
+    summary.innerHTML = layers
+      .map(
+        (l, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-700 tabular-nums">
+          <span class="w-1.5 h-1.5 rounded-full" style="background:${VOTE_GROUP_COLORS[i % VOTE_GROUP_COLORS.length]}"></span>${escapeHtml(l.name)}: %${(l.share * 100).toFixed(1)}</span>`
+      )
+      .join('');
+  }
+
+  // Görünümden kalkmış katmanların daraltma kaydını temizle
+  for (const id of [...collapsedVoteLayerIds]) if (!layers.some((l) => l.id === id)) collapsedVoteLayerIds.delete(id);
+  const toggleAllBtn = document.getElementById('toggleAllVoteLayersBtn');
+  if (toggleAllBtn) {
+    const allCollapsed = layers.every((l) => collapsedVoteLayerIds.has(l.id));
+    toggleAllBtn.textContent = allCollapsed ? 'Tümünü aç' : 'Tümünü daralt';
+    toggleAllBtn.setAttribute('data-collapse-all', allCollapsed ? '0' : '1');
+  }
+
+  const moveBtnCls =
+    'w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 transition disabled:opacity-30 disabled:cursor-not-allowed';
+
+  container.innerHTML = layers
+    .map((layer, i) => {
+      const accent = VOTE_GROUP_COLORS[i % VOTE_GROUP_COLORS.length];
+      const weightVal = Number.isFinite(Number(layer.weight)) ? Number(layer.weight) : 0;
+      const sharePct = layer.share * 100;
+      const collapsed = collapsedVoteLayerIds.has(layer.id);
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden transition" data-layer-card="${layer.id}" data-layer-index="${i}">
+          <div class="h-1" style="background:${accent}"></div>
+          <div class="${collapsed ? 'px-4 py-2.5 space-y-1.5' : 'p-4 space-y-3'}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <span
+                  draggable="true"
+                  data-vl-drag="${layer.id}"
+                  class="cursor-grab active:cursor-grabbing select-none text-slate-400 hover:text-slate-700 text-base leading-none px-0.5"
+                  title="Sürükleyerek sırasını değiştir"
+                  aria-hidden="true"
+                >⠿</span>
+                <button
+                  type="button"
+                  data-vl-collapse="${layer.id}"
+                  class="w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold text-slate-600 hover:bg-slate-100 transition shrink-0"
+                  title="${collapsed ? 'Katmanı aç' : 'Katmanı daralt'}"
+                  aria-expanded="${collapsed ? 'false' : 'true'}"
+                >${collapsed ? '▸' : '▾'}</button>
+                <span class="text-[10px] font-extrabold uppercase tracking-wide text-slate-400 shrink-0">Katman ${i + 1}</span>
+                <input
+                  type="text"
+                  value="${escapeHtml(layer.name)}"
+                  data-vl-rename="${layer.id}"
+                  maxlength="32"
+                  class="min-w-0 flex-1 text-sm font-extrabold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-200 focus:border-sky-500 focus:outline-none"
+                  aria-label="Katman adı"
+                />
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                  Ağırlık
+                  <input
+                    type="number"
+                    min="0"
+                    max="1000"
+                    step="1"
+                    value="${weightVal}"
+                    data-vl-weight="${layer.id}"
+                    class="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 text-right tabular-nums text-[11px] font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    aria-label="Katman ağırlığı"
+                  />
+                </label>
+                <span class="px-1.5 py-0.5 rounded-md text-[10.5px] font-extrabold tabular-nums border ${
+                  sharePct > 0.05 ? 'bg-sky-50 text-sky-900 border-sky-200' : 'bg-slate-50 text-slate-400 border-slate-200'
+                }" title="Ağırlıklar otomatik olarak %100'e oranlanır">Sonuca etkisi: %${sharePct.toFixed(1)}</span>
+                <span class="inline-flex items-center gap-0.5">
+                  <button type="button" data-vl-move="${layer.id}" data-vl-move-to="${i - 1}" class="${moveBtnCls}" title="Yukarı taşı" aria-label="Yukarı taşı" ${i === 0 ? 'disabled' : ''}>↑</button>
+                  <button type="button" data-vl-move="${layer.id}" data-vl-move-to="${i + 1}" class="${moveBtnCls}" title="Aşağı taşı" aria-label="Aşağı taşı" ${i === layers.length - 1 ? 'disabled' : ''}>↓</button>
+                </span>
+                <button type="button" data-vl-duplicate="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition" title="Bu katmanın kopyasını ekle">Kopyala</button>
+                ${
+                  multi
+                    ? `<button type="button" data-vl-delete="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 transition" title="Katmanı sil">Sil</button>`
+                    : ''
+                }
+              </div>
+            </div>
+
+            ${
+              collapsed
+                ? `<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-600 pl-1">${voteLayerSummaryText(layer)}</div>`
+                : ''
+            }
+            <div class="grid gap-3 lg:grid-cols-3 items-start ${collapsed ? 'hidden' : ''}">
+              <div class="space-y-3 lg:col-span-1 min-w-0">
+              <div class="p-3 rounded-xl border border-sky-200 bg-sky-50/45 space-y-2">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-sky-600"></span>
+                  <span class="text-xs font-extrabold text-sky-950">Oy Geçişi (Yumuşak ↔ Keskin)</span>
+                </div>
+                ${renderLayerSwingBlock(layer, 'party')}
+                ${renderLayerSwingBlock(layer, 'group')}
+                ${(layer.clusters || []).length > 0 ? renderLayerSwingBlock(layer, 'cluster') : ''}
+                ${(layer.clusters || []).some((c) => getVoteClusterSections(c).length > 1) ? renderLayerSwingBlock(layer, 'section') : ''}
+                <div class="flex justify-between text-[9.5px] text-sky-900/70">
+                  <span>%100 Yumuşak (Kayıp-Paylaşım)</span>
+                  <span>%100 Keskin (Katsayılı)</span>
+                </div>
+              </div>
+              ${collapsed ? '' : renderVoteLayerMapBox(layer)}
+              </div>
+
+              <div class="p-3 rounded-xl border border-teal-200 bg-teal-50/50 space-y-2.5 lg:col-span-2">
+                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-teal-600"></span>
+                    <span class="text-xs font-extrabold text-teal-950">Oy Dağıtım Grupları</span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      data-vl-split="${layer.id}"
+                      aria-pressed="${splitVoteLayerIds.has(layer.id) ? 'true' : 'false'}"
+                      class="px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                        splitVoteLayerIds.has(layer.id)
+                          ? 'bg-teal-700 text-white border-teal-700 hover:bg-teal-800'
+                          : 'bg-white text-teal-900 border-teal-300 hover:bg-teal-100'
+                      }"
+                      title="Açıkken başka gruptaki partiye tıklamak onu taşımaz, bu gruba da ekler; partinin her gruptaki payı % kutusuyla ayarlanır (baz ve yeni ayrı). Toplam %100'den azsa kalan pay partinin tekil grubunda kalır."
+                    >✂ Bölerek üyelik</button>
+                    <button type="button" data-vl-preset="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 transition">Blok Şablonu</button>
+                    <button type="button" data-vl-clear="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 transition">Temizle</button>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxlength="28"
+                    data-vl-newgroup="${layer.id}"
+                    placeholder="Yeni grup adı (örn. Milliyetçi Blok)..."
+                    class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-white text-[11px] font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                  <button type="button" data-vl-addgroup="${layer.id}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-teal-600 hover:bg-teal-700 text-white transition shrink-0 shadow-xs">+ Ekle</button>
+                </div>
+                ${renderLayerClustersBar(layer)}
+                <div class="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3 items-start">
+                  ${renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase, natSim, baseView)}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+  mountVoteLayerMaps();
+}
+
+/*************************************************************************
+ * KATMAN KARTI · İL BAZLARI HARİTASI
+ * Açık katman kartında seçilen kümenin / bölmenin / grubun il bazları (Hesap ya da 2023, kart
+ * anahtarına göre) renk tonuyla gösterilir. Harita şablonu bir kez kurulur, kartlara kopyalanır.
+ *************************************************************************/
+const voteLayerMapSel = new Map();
+let voteLayerMapTemplate = null;
+let voteLayerMapCache = new Map();
+
+/** Katmanın haritada seçilebilen birimleri: kümeler, bölmeler (birden fazlaysa), gruplar. */
+function voteLayerMapUnits(layer) {
+  const groups = (layer.groups || []).filter((g) => (g.baseMembers || g.members || []).length > 0 || (g.members || []).length > 0);
+  const gIds = new Set(groups.map((g) => g.id));
+  const units = [];
+  for (const c of layer.clusters || []) {
+    const gids = (c.groupIds || []).filter((gid) => gIds.has(gid));
+    if (gids.length === 0) continue;
+    units.push({ key: `c:${c.id}`, label: `Küme · ${c.name}`, color: c.color, groupIds: gids });
+    const secs = getVoteClusterSections(c);
+    if (secs.length > 1) {
+      for (const sec of secs) {
+        const sg = gids.filter((gid) => voteGroupSectionId(c, gid) === sec.id);
+        if (sg.length > 0) units.push({ key: `s:${sec.id}`, label: `Bölme · ${c.name} / ${sec.name}`, color: c.color, groupIds: sg });
+      }
+    }
+  }
+  for (const g of groups) units.push({ key: `g:${g.id}`, label: `Grup · ${g.name}`, color: g.color, groupIds: [g.id] });
+  return units;
+}
+
+function renderVoteLayerMapBox(layer) {
+  const units = voteLayerMapUnits(layer);
+  if (units.length === 0) return '';
+  let sel = voteLayerMapSel.get(layer.id);
+  if (!units.some((u) => u.key === sel)) sel = units[0].key;
+  voteLayerMapSel.set(layer.id, sel);
+  return `
+    <div class="p-3 rounded-xl border border-teal-200 bg-white/80 space-y-1.5" data-vl-mapbox="${layer.id}">
+      <div class="flex items-center justify-between gap-1.5">
+        <span class="text-xs font-extrabold text-teal-950">İl Bazları Haritası</span>
+        <span class="text-[9.5px] font-bold text-slate-500">${voteGroupBaseViewCard === 'calc' ? 'Hesap bazı' : '2023 bazı'}</span>
+      </div>
+      <select data-vl-mapsel="${layer.id}" aria-label="Haritada gösterilecek birim" class="w-full px-1.5 py-1 rounded-md border border-slate-200 bg-white text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-500">
+        ${units.map((u) => `<option value="${escapeHtml(u.key)}" ${u.key === sel ? 'selected' : ''}>${escapeHtml(u.label)}</option>`).join('')}
+      </select>
+      <div data-vl-map="${layer.id}" class="w-full aspect-[22/10] rounded-lg bg-slate-50 border border-slate-200 overflow-hidden"></div>
+      <div data-vl-maplegend="${layer.id}" class="flex items-center justify-between gap-1 text-[9.5px] font-semibold text-slate-600 tabular-nums"></div>
+      <div data-vl-mapinfo="${layer.id}" class="text-[9.5px] text-slate-500 leading-snug min-h-[1.2em]">İlin üzerine gelin.</div>
+    </div>`;
+}
+
+function getVoteLayerMapTemplate() {
+  if (voteLayerMapTemplate) return voteLayerMapTemplate;
+  if (typeof TURKEY_SVG_PROVINCES === 'undefined') return null;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', typeof TURKEY_SVG_VIEWBOX === 'string' ? TURKEY_SVG_VIEWBOX : '-15 -15 1470 660');
+  svg.setAttribute('class', 'w-full h-full block');
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  for (const [pid, obj] of Object.entries(TURKEY_SVG_PROVINCES)) {
+    if (!obj || !obj.d) continue;
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', obj.d);
+    path.setAttribute('data-prov', pid);
+    path.setAttribute('stroke', '#ffffff');
+    path.setAttribute('stroke-width', '1.2');
+    path.setAttribute('fill', '#e2e8f0');
+    svg.appendChild(path);
+  }
+  voteLayerMapTemplate = svg;
+  return svg;
+}
+
+/** Katmanın il grup bazları (önbellekli: katman yapısı, aktif partiler, ittifaklar, katılım, baz görünümü). */
+function getVoteLayerMapBases(layer) {
+  const mode = voteGroupBaseViewCard;
+  const key = JSON.stringify([
+    mode,
+    layer.groups,
+    layer.clusters,
+    getActivePartyIds(),
+    state.alliances,
+    state.turnoutParty,
+    state.turnoutNonVoters,
+    getCustomParties(),
+  ]);
+  const hit = voteLayerMapCache.get(layer.id);
+  if (hit && hit.key === key) return hit.data;
+  const data = computeLayerProvinceGroupBases(layer, mode);
+  voteLayerMapCache.set(layer.id, { key, data });
+  return data;
+}
+
+function mountVoteLayerMaps() {
+  for (const id of [...voteLayerMapCache.keys()]) if (!(state.voteLayers || []).some((l) => l.id === id)) voteLayerMapCache.delete(id);
+  for (const host of document.querySelectorAll('[data-vl-map]')) {
+    const layer = getVoteLayerById(host.getAttribute('data-vl-map'));
+    const tpl = getVoteLayerMapTemplate();
+    if (!layer || !tpl) continue;
+    const svg = tpl.cloneNode(true);
+    host.replaceChildren(svg);
+    updateVoteLayerMap(layer);
+  }
+}
+
+function updateVoteLayerMap(layer) {
+  const host = document.querySelector(`[data-vl-map="${layer.id}"]`);
+  if (!host || !host.firstChild) return;
+  const units = voteLayerMapUnits(layer);
+  const unit = units.find((u) => u.key === voteLayerMapSel.get(layer.id)) || units[0];
+  if (!unit) return;
+  let data;
+  try {
+    data = getVoteLayerMapBases(layer);
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  const vals = {};
+  let mn = Infinity;
+  let mx = -Infinity;
+  for (const prov of PROVINCES) {
+    const row = data.byProv[prov.id] || {};
+    const v = unit.groupIds.reduce((a, gid) => a + (row[gid] || 0), 0);
+    vals[prov.id] = v;
+    mn = Math.min(mn, v);
+    mx = Math.max(mx, v);
+  }
+  const nat = unit.groupIds.reduce((a, gid) => a + ((data.nat && data.nat[gid]) || 0), 0);
+  const span = mx - mn > 1e-9 ? mx - mn : 1;
+  for (const path of host.querySelectorAll('path[data-prov]')) {
+    const pid = Number(path.getAttribute('data-prov'));
+    const v = vals[pid];
+    if (v === undefined) continue;
+    path.setAttribute('fill', unit.color || '#0f766e');
+    path.setAttribute('fill-opacity', (0.08 + 0.92 * ((v - mn) / span)).toFixed(3));
+    path.setAttribute('data-val', v.toFixed(1));
+  }
+  const legend = document.querySelector(`[data-vl-maplegend="${layer.id}"]`);
+  if (legend) {
+    legend.innerHTML = `<span>%${mn.toFixed(1)}</span>
+      <span class="flex-1 h-1.5 mx-1.5 rounded-full" style="background:linear-gradient(90deg, ${unit.color}14, ${unit.color})"></span>
+      <span>%${mx.toFixed(1)}</span>
+      <span class="ml-2 text-slate-500">Türkiye %${nat.toFixed(1)}</span>`;
+  }
+}
+
+/** Harita olayları: birim seçimi ve il üzerine gelince değer. */
+function bindVoteLayerMapEvents(container) {
+  container.addEventListener('change', (e) => {
+    const el = e.target;
+    if (!el.matches || !el.matches('[data-vl-mapsel]')) return;
+    const layer = getVoteLayerById(el.getAttribute('data-vl-mapsel'));
+    if (!layer) return;
+    voteLayerMapSel.set(layer.id, el.value);
+    updateVoteLayerMap(layer);
+  });
+  container.addEventListener('mouseover', (e) => {
+    const path = e.target.closest && e.target.closest('[data-vl-map] path[data-prov]');
+    if (!path) return;
+    const host = path.closest('[data-vl-map]');
+    const lid = host.getAttribute('data-vl-map');
+    const info = document.querySelector(`[data-vl-mapinfo="${lid}"]`);
+    const prov = PROVINCE_MAP[Number(path.getAttribute('data-prov'))];
+    if (info && prov) info.innerHTML = `<strong class="text-slate-800">${escapeHtml(prov.name)}</strong>: %${path.getAttribute('data-val') || '0.0'}`;
+    for (const p of host.querySelectorAll('path[stroke="#0f172a"]')) {
+      p.setAttribute('stroke', '#ffffff');
+      p.setAttribute('stroke-width', '1.2');
+    }
+    path.setAttribute('stroke', '#0f172a');
+    path.setAttribute('stroke-width', '2.4');
+    path.parentNode.appendChild(path);
+  });
+}
+
+function addVoteLayer(sourceLayerId = null) {
+  const src = sourceLayerId ? getVoteLayerById(sourceLayerId) : null;
+  const seq = state.nextVoteLayerSeq || state.voteLayers.length + 1;
+  const layer = src
+    ? {
+        ...JSON.parse(JSON.stringify(src)),
+        id: `vl_${seq}_${Date.now()}`,
+        name: `${src.name} (kopya)`.slice(0, 32),
+      }
+    : {
+        id: `vl_${seq}_${Date.now()}`,
+        name: `Katman ${seq}`,
+        weight: 100,
+        swingSharpRatio: 50,
+        swingSharpRatioGroups: 50,
+        swingSharpRatioClusters: 50,
+        swingSharpRatioSections: 50,
+        groups: [],
+        clusters: [],
+      };
+  if (src) {
+    // Kopyadaki grupların kimlikleri yenilenir (katmanlar bağımsızdır)
+    const idMap = {};
+    layer.groups = layer.groups.map((g, i) => {
+      const id = `vg_custom_${state.nextVoteGroupSeq + i}_${Date.now()}`;
+      idMap[g.id] = id;
+      return { ...g, id };
+    });
+    state.nextVoteGroupSeq += layer.groups.length;
+    layer.clusters = (layer.clusters || []).map((c, i) => {
+      const id = `vc_${i + 1}_${Date.now()}`;
+      const secMap = {};
+      const sections = getVoteClusterSections(c).map((sec, j) => {
+        secMap[sec.id] = `${id}__s${j + 1}`;
+        return { id: secMap[sec.id], name: sec.name };
+      });
+      const groupSection = {};
+      for (const [gid, sid] of Object.entries(c.groupSection || {})) if (idMap[gid] && secMap[sid]) groupSection[idMap[gid]] = secMap[sid];
+      return { ...c, id, groupIds: (c.groupIds || []).map((gid) => idMap[gid]).filter(Boolean), sections, groupSection };
+    });
+  }
+  state.voteLayers.push(layer);
+  state.nextVoteLayerSeq = seq + 1;
+  recomputeAndRender();
+}
+
+function deleteVoteLayer(layerId) {
+  if (state.voteLayers.length <= 1) return;
+  state.voteLayers = state.voteLayers.filter((l) => l.id !== layerId);
+  recomputeAndRender();
+}
+
+const VOTE_CLUSTER_COLORS = ['#0F766E', '#7C3AED', '#B45309'];
+
+/** Kümenin bölmelerini (yoksa varsayılan Bölme 1) ve grup → bölme eşlemesini garanti eder. */
+function ensureVoteClusterSections(c) {
+  if (!Array.isArray(c.sections) || c.sections.length === 0) c.sections = getVoteClusterSections(c).map((x) => ({ ...x }));
+  if (!c.groupSection || typeof c.groupSection !== 'object') c.groupSection = {};
+  return c.sections;
+}
+
+/** Grubun kümedeki bölmesi (seçilmemişse / geçersizse ilk bölme). */
+function voteGroupSectionId(c, gid) {
+  const secs = getVoteClusterSections(c);
+  const sid = c.groupSection && c.groupSection[gid];
+  return secs.some((x) => x.id === sid) ? sid : secs[0].id;
+}
+
+/** Katmanın küme çubuğu: kümeler (ad, grup sayısı, sil), her kümenin bölmeleri ve "+ Küme" (en fazla 3). */
+function renderLayerClustersBar(layer) {
+  const clusters = layer.clusters || [];
+  const groupIds = new Set((layer.groups || []).map((g) => g.id));
+  const canAdd = clusters.length < MAX_VOTE_CLUSTERS && (layer.groups || []).length > 0;
+  const nC = Math.min(3, clusters.length);
+  const posBadge = (name) =>
+    `<span class="px-1 rounded text-[8.5px] font-extrabold uppercase tracking-wide ${
+      name === 'Sol' ? 'bg-rose-50 text-rose-700 border border-rose-200' : name === 'Sağ' ? 'bg-sky-50 text-sky-800 border border-sky-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
+    }" title="Yumuşak geçiş zincirindeki konum (sıraya göre)">${name}</span>`;
+  const moveBtn = (attr, id, dir, extra, enabled, title) =>
+    `<button type="button" ${attr}="${id}" data-dir="${dir}" ${extra} class="w-3.5 h-3.5 rounded flex items-center justify-center text-[9px] ${
+      enabled ? 'text-slate-500 hover:text-teal-800 hover:bg-teal-50' : 'text-slate-300 cursor-not-allowed'
+    }" ${enabled ? '' : 'disabled'} title="${title}">${dir < 0 ? '◀' : '▶'}</button>`;
+  const boxes = clusters
+    .map((c, ci) => {
+      const cPos = VOTE_POS_NAMES[VOTE_CLUSTER_POS[nC][ci]] || 'Sağ';
+      const gids = (c.groupIds || []).filter((gid) => groupIds.has(gid));
+      const n = gids.length;
+      const secs = getVoteClusterSections(c);
+      const canAddSec = secs.length < MAX_VOTE_SECTIONS;
+      const nS = Math.min(3, secs.length);
+      const secChips = secs
+        .map((sec, j) => {
+          const sn = gids.filter((gid) => voteGroupSectionId(c, gid) === sec.id).length;
+          const sExtra = `data-cluster-id="${c.id}" data-layer-id="${layer.id}"`;
+          return `<span class="inline-flex items-center gap-1 pl-0.5 pr-0.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[9.5px] font-semibold" data-vs-chip="${sec.id}">
+              ${nS > 1 ? moveBtn('data-vs-move', sec.id, -1, sExtra, j > 0, 'Bölmeyi sola taşı') : ''}
+              ${posBadge(VOTE_POS_NAMES[VOTE_SECTION_POS[nS][j]] || 'Sağ')}
+              <input
+                type="text"
+                value="${escapeHtml(sec.name)}"
+                data-vs-rename="${sec.id}"
+                data-cluster-id="${c.id}"
+                data-layer-id="${layer.id}"
+                maxlength="20"
+                class="w-16 min-w-0 bg-transparent border-b border-transparent focus:border-teal-500 focus:outline-none text-slate-800"
+                aria-label="Bölme adı"
+              />
+              <span class="text-[9px] ${sn > 0 ? 'text-teal-800' : 'text-slate-400'}">${sn} grup</span>
+              ${
+                j > 0
+                  ? `<button type="button" data-vs-delete="${sec.id}" data-cluster-id="${c.id}" data-layer-id="${layer.id}" class="w-3.5 h-3.5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50" title="Bölmeyi sil (grupları ${escapeHtml(secs[0].name)}'e geçer)">✕</button>`
+                  : ''
+              }
+              ${nS > 1 ? moveBtn('data-vs-move', sec.id, 1, sExtra, j < nS - 1, 'Bölmeyi sağa taşı') : ''}
+            </span>`;
+        })
+        .join('');
+      return `<div class="flex flex-col gap-1 p-1.5 rounded-md border bg-white" style="border-color:${c.color}" data-vc-box="${c.id}">
+          <div class="flex items-center gap-1 text-[10px] font-bold">
+            ${nC > 1 ? moveBtn('data-vc-move', c.id, -1, `data-layer-id="${layer.id}"`, ci > 0, 'Kümeyi sola taşı') : ''}
+            ${posBadge(cPos)}
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.color}"></span>
+            <input
+              type="text"
+              value="${escapeHtml(c.name)}"
+              data-vc-rename="${c.id}"
+              data-layer-id="${layer.id}"
+              maxlength="20"
+              class="w-20 min-w-0 bg-transparent border-b border-transparent focus:border-teal-500 focus:outline-none text-slate-900"
+              aria-label="Küme adı"
+            />
+            <span class="text-[9px] font-semibold ${n > 1 ? 'text-teal-800' : 'text-slate-400'}" title="${
+              n > 1 ? 'Bu kümedeki grup sayısı' : 'Etkili olması için en az 2 grup gerekir'
+            }">${n} grup</span>
+            <button type="button" data-vc-delete="${c.id}" data-layer-id="${layer.id}" class="ml-auto w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50" title="Kümeyi sil (gruplar kümesiz kalır)">✕</button>
+            ${nC > 1 ? moveBtn('data-vc-move', c.id, 1, `data-layer-id="${layer.id}"`, ci < nC - 1, 'Kümeyi sağa taşı') : ''}
+          </div>
+          <div class="flex flex-wrap items-center gap-1">
+            <span class="text-[9px] font-extrabold uppercase tracking-wide text-slate-500" title="Bölmeler küme ile grup arasındaki seviyedir: kümenin oyu önce bölmeler arasında, sonra bölmenin içinde gruplar arasında dağıtılır. Bölmesi seçilmeyen gruplar ilk bölmededir.">Bölmeler</span>
+            ${secChips}
+            <button
+              type="button"
+              data-vs-add="${c.id}"
+              data-layer-id="${layer.id}"
+              class="px-1.5 py-0.5 rounded text-[9.5px] font-bold border transition ${
+                canAddSec ? 'bg-white hover:bg-teal-100 text-teal-900 border-teal-300' : 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+              }"
+              ${canAddSec ? '' : 'disabled'}
+              title="${canAddSec ? 'Bu kümeye yeni bölme ekle' : 'Bir kümede en fazla 3 bölme'}"
+            >+ Bölme (${secs.length}/${MAX_VOTE_SECTIONS})</button>
+          </div>
+        </div>`;
+    })
+    .join('');
+  return `<div class="flex flex-wrap items-start gap-1.5 p-2 rounded-lg bg-white/70 border border-dashed border-teal-300">
+      <span class="self-center text-[10px] font-extrabold uppercase tracking-wide text-teal-900" title="Kümeler grupların üst seviyesidir: önce kümeler arası, sonra küme içinde bölmeler arası, sonra bölme içinde gruplar arası, sonra grup içinde partiler arası hesaplanır. Kümeye konmayan gruplar ve grupsuz partiler kendi başlarına sayılır. Konum (Sol / Merkez / Sağ) sıraya göredir ve Yumuşak geçişin yönünü belirler; ◀ ▶ ile sıra değiştirilir. Kümesizler Yumuşak geçişte Merkez kümenin Merkez bölmesi sayılır.">Kümeler</span>
+      ${boxes || '<span class="self-center text-[10px] text-slate-500">Yok — grupları en fazla 3 kümede toplayabilirsiniz (3 aşamalı hesap); kümeler en fazla 3 bölmeye ayrılabilir.</span>'}
+      <button
+        type="button"
+        data-vc-add="${layer.id}"
+        class="ml-auto self-center px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+          canAdd ? 'bg-white hover:bg-teal-100 text-teal-900 border-teal-300' : 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+        }"
+        ${canAdd ? '' : 'disabled'}
+        title="${clusters.length >= MAX_VOTE_CLUSTERS ? 'En fazla 3 küme' : (layer.groups || []).length === 0 ? 'Önce grup ekleyin' : 'Yeni küme ekle'}"
+      >+ Küme (${clusters.length}/${MAX_VOTE_CLUSTERS})</button>
+    </div>`;
+}
+
+/** Kümenin sırasını değiştirir (konum: Sol / Merkez / Sağ sıraya göre). */
+function moveVoteCluster(layerId, clusterId, dir) {
+  const layer = getVoteLayerById(layerId);
+  if (!layer || !Array.isArray(layer.clusters)) return;
+  const i = layer.clusters.findIndex((c) => c.id === clusterId);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= layer.clusters.length) return;
+  [layer.clusters[i], layer.clusters[j]] = [layer.clusters[j], layer.clusters[i]];
+  recomputeAndRender();
+}
+
+/** Bölmenin sırasını değiştirir; grupların bölmeleri korunur (ilk bölme değişse bile). */
+function moveVoteSection(layerId, clusterId, sectionId, dir) {
+  const layer = getVoteLayerById(layerId);
+  const c = layer ? (layer.clusters || []).find((x) => x.id === clusterId) : null;
+  if (!c) return;
+  const secs = ensureVoteClusterSections(c);
+  const i = secs.findIndex((x) => x.id === sectionId);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= secs.length) return;
+  for (const gid of c.groupIds || []) c.groupSection[gid] = voteGroupSectionId(c, gid);
+  [secs[i], secs[j]] = [secs[j], secs[i]];
+  for (const gid of Object.keys(c.groupSection)) if (c.groupSection[gid] === secs[0].id) delete c.groupSection[gid];
+  recomputeAndRender();
+}
+
+/** Kümeye yeni bölme ekler (en fazla 3); boş bölme sonucu değiştirmez. */
+function addVoteSection(layerId, clusterId) {
+  const layer = getVoteLayerById(layerId);
+  const c = layer ? (layer.clusters || []).find((x) => x.id === clusterId) : null;
+  if (!c) return;
+  const secs = ensureVoteClusterSections(c);
+  if (secs.length >= MAX_VOTE_SECTIONS) return;
+  const used = new Set(secs.map((x) => x.id));
+  let k = secs.length + 1;
+  while (used.has(`${c.id}__s${k}`)) k++;
+  const names = new Set(secs.map((x) => x.name));
+  let m = secs.length + 1;
+  while (names.has(`Bölme ${m}`)) m++;
+  secs.push({ id: `${c.id}__s${k}`, name: `Bölme ${m}` });
+  renderVoteGroupsUI();
+}
+
+/** Bölmeyi siler (ilk bölme silinemez); grupları ilk bölmeye geçer. */
+function deleteVoteSection(layerId, clusterId, sectionId) {
+  const layer = getVoteLayerById(layerId);
+  const c = layer ? (layer.clusters || []).find((x) => x.id === clusterId) : null;
+  if (!c) return;
+  const secs = ensureVoteClusterSections(c);
+  if (secs.length <= 1 || secs[0].id === sectionId) return;
+  c.sections = secs.filter((x) => x.id !== sectionId);
+  let moved = false;
+  for (const gid of Object.keys(c.groupSection)) {
+    if (c.groupSection[gid] === sectionId) {
+      delete c.groupSection[gid];
+      if ((c.groupIds || []).includes(gid)) moved = true;
+    }
+  }
+  if (moved) recomputeAndRender();
+  else renderVoteGroupsUI();
+}
+
+/** Grubu kümesinin bir bölmesine koyar. */
+function setVoteGroupSection(layerId, groupId, sectionId) {
+  const layer = getVoteLayerById(layerId);
+  const c = layer ? (layer.clusters || []).find((x) => (x.groupIds || []).includes(groupId)) : null;
+  if (!c) return;
+  const secs = ensureVoteClusterSections(c);
+  if (!secs.some((x) => x.id === sectionId) || secs[0].id === sectionId) delete c.groupSection[groupId];
+  else c.groupSection[groupId] = sectionId;
+  recomputeAndRender();
+}
+
+function addVoteCluster(layerId) {
+  const layer = getVoteLayerById(layerId);
+  if (!layer) return;
+  if (!Array.isArray(layer.clusters)) layer.clusters = [];
+  if (layer.clusters.length >= MAX_VOTE_CLUSTERS) return;
+  const used = new Set(layer.clusters.map((c) => c.color));
+  const color = VOTE_CLUSTER_COLORS.find((c) => !used.has(c)) || VOTE_CLUSTER_COLORS[0];
+  const n = layer.clusters.length + 1;
+  const id = `vc_${n}_${Date.now()}`;
+  layer.clusters.push({ id, name: `Küme ${n}`, color, groupIds: [], sections: [{ id: `${id}__s1`, name: 'Bölme 1' }], groupSection: {} });
+  // Küme eklemek sonucu değiştirmez (boş küme); yalnızca kartlar yeniden çizilir
+  renderVoteGroupsUI();
+}
+
+function setVoteGroupCluster(layerId, groupId, clusterId) {
+  const layer = getVoteLayerById(layerId);
+  if (!layer || !Array.isArray(layer.clusters)) return;
+  for (const c of layer.clusters) {
+    c.groupIds = (c.groupIds || []).filter((gid) => gid !== groupId);
+    if (c.groupSection) delete c.groupSection[groupId];
+  }
+  const target = layer.clusters.find((c) => c.id === clusterId);
+  if (target) target.groupIds.push(groupId);
+  recomputeAndRender();
+}
+
+/** Silinen / değişen grupların kimliklerini kümelerden temizler. */
+function pruneVoteClusters(layer) {
+  if (!layer || !Array.isArray(layer.clusters)) return;
+  const ids = new Set((layer.groups || []).map((g) => g.id));
+  for (const c of layer.clusters) {
+    c.groupIds = (c.groupIds || []).filter((gid) => ids.has(gid));
+    if (c.groupSection) {
+      const secIds = new Set(getVoteClusterSections(c).map((x) => x.id));
+      for (const gid of Object.keys(c.groupSection)) if (!c.groupIds.includes(gid) || !secIds.has(c.groupSection[gid])) delete c.groupSection[gid];
+    }
+  }
+}
+
+function addVoteGroup(layerId, customName = '') {
+  const layer = getVoteLayerById(layerId);
+  if (!layer) return;
+  const idx = layer.groups.length;
+  const color = VOTE_GROUP_COLORS[(state.nextVoteGroupSeq - 1 + idx) % VOTE_GROUP_COLORS.length];
+  const name = customName.trim() || `Grup ${state.nextVoteGroupSeq}`;
+  layer.groups.push({
+    id: `vg_custom_${state.nextVoteGroupSeq}_${Date.now()}`,
+    name,
+    color,
+    members: [],
+    baseMembers: [],
+  });
+  state.nextVoteGroupSeq += 1;
+  recomputeAndRender();
+}
+
+/**
+ * Partiyi bir katmandaki grubun baz ('base'), yeni ('new') ya da iki ('both') üyeliğine ekler/çıkarır.
+ * Normalde parti tıklanan gruba taşınır; "Bölerek üyelik" açıkken diğer gruplarda kalır ve bu gruba bir payla eklenir
+ * (her tarafta paylar ayrı; katmanlar birbirinden bağımsızdır). Çıkarma yalnızca tıklanan gruptan yapılır.
+ */
+function togglePartyInVoteGroup(layerId, groupId, partyId, side = 'both') {
+  const layer = getVoteLayerById(layerId);
+  if (!layer) return;
+  const targetGrp = layer.groups.find((g) => g.id === groupId);
+  if (!targetGrp) return;
+  ensureVoteGroupBaseMembers(layer);
+
+  const fields = side === 'base' ? ['baseMembers'] : side === 'new' ? ['members'] : ['members', 'baseMembers'];
+  const sideOf = (f) => (f === 'baseMembers' ? 'base' : 'new');
+  const alreadyIn = fields.some((f) => targetGrp[f].includes(partyId));
+
+  // Bölerek üyelik: parti diğer gruplarda kalır, bu gruba boşta kalan payla (yoksa en büyük payın yarısıyla) eklenir
+  if (!alreadyIn && side !== 'both' && splitVoteLayerIds.has(layerId)) {
+    const f = fields[0];
+    const sd = sideOf(f);
+    const sp = getPartySideSplit(layer, sd, partyId);
+    if (sp.count > 0) {
+      let share = 100 - sp.total;
+      if (share < 1) {
+        const largest = sp.groups.reduce((a, g) =>
+          getVoteGroupUiShare(g, sd, partyId) > getVoteGroupUiShare(a, sd, partyId) ? g : a
+        );
+        const x = getVoteGroupUiShare(largest, sd, partyId);
+        share = Math.round(x * 5) / 10;
+        setVoteGroupUiShare(largest, sd, partyId, x - share);
+      }
+      targetGrp[f].push(partyId);
+      setVoteGroupUiShare(targetGrp, sd, partyId, share);
+      recomputeAndRender();
+      return;
+    }
+  }
+
+  for (const f of fields) {
+    const sd = sideOf(f);
+    if (alreadyIn && side !== 'both') {
+      // Çıkarma yalnızca bu gruptan (bölünmüş partinin diğer gruplardaki payları korunur)
+      targetGrp[f] = targetGrp[f].filter((m) => m !== partyId);
+      setVoteGroupUiShare(targetGrp, sd, partyId, 100);
+      continue;
+    }
+    for (const g of layer.groups) {
+      g[f] = g[f].filter((m) => m !== partyId);
+      setVoteGroupUiShare(g, sd, partyId, 100);
+    }
+    if (!alreadyIn) targetGrp[f].push(partyId);
+  }
+  recomputeAndRender();
+}
+
+/** % kutusu: partinin gruptaki payını ayarlar (0 → gruptan çıkar). */
+function setPartyShareInVoteGroup(layerId, groupId, partyId, side, value) {
+  const layer = getVoteLayerById(layerId);
+  const grp = layer ? layer.groups.find((g) => g.id === groupId) : null;
+  if (!grp) return;
+  ensureVoteGroupBaseMembers(layer);
+  const n = Number(String(value).replace(',', '.'));
+  if (!Number.isFinite(n)) {
+    renderVoteGroupsUI();
+    return;
+  }
+  const v = Math.max(0, Math.min(100, n));
+  if (v <= 0) {
+    const f = side === 'base' ? 'baseMembers' : 'members';
+    grp[f] = grp[f].filter((m) => m !== partyId);
+    setVoteGroupUiShare(grp, side, partyId, 100);
+  } else {
+    setVoteGroupUiShare(grp, side, partyId, v);
+  }
+  recomputeAndRender();
+}
+
+function copyVoteGroupBaseToNew(layerId, groupId) {
+  const layer = getVoteLayerById(layerId);
+  if (!layer) return;
+  const targetGrp = layer.groups.find((g) => g.id === groupId);
+  if (!targetGrp) return;
+  ensureVoteGroupBaseMembers(layer);
+  const base = [...targetGrp.baseMembers];
+  // Bazda tam (%100) üye olan partiler diğer grupların yeni üyeliğinden çıkar; bölünmüşler orada kalır
+  const full = base.filter((m) => getVoteGroupUiShare(targetGrp, 'base', m) >= 100);
+  for (const g of layer.groups) {
+    if (g.id === groupId) continue;
+    g.members = g.members.filter((m) => !full.includes(m));
+    for (const m of full) setVoteGroupUiShare(g, 'new', m, 100);
+  }
+  targetGrp.members = base;
+  const bs = Object.fromEntries(Object.entries(targetGrp.baseShares || {}).filter(([m]) => base.includes(m)));
+  if (Object.keys(bs).length > 0) targetGrp.memberShares = bs;
+  else delete targetGrp.memberShares;
+  recomputeAndRender();
+}
+
+function applyVoteGroupPresetBlocks(layerId) {
+  const layer = getVoteLayerById(layerId);
+  if (!layer) return;
+  layer.groups = VOTE_GROUP_PRESET_BLOCKS.map((g) => ({
+    ...g,
+    id: `${g.id}_${layer.id}`,
+    members: [...g.members],
+    baseMembers: [...g.members],
+  }));
+  pruneVoteClusters(layer);
+  recomputeAndRender();
+  showToast(`${layer.name}: siyasi blok şablonu (Muhafazakar, Milliyetçi, Sol/Sosyal Demokrat) yüklendi; baz ve yeni üyelikler aynı.`);
+}
+
+/** Model Ayarları katman kartlarının olayları (kapsayıcıya bir kez bağlanır). */
+function bindVoteLayerEvents() {
+  const container = document.getElementById('voteLayersContainer');
+  if (!container || container.dataset.bound === '1') return;
+  container.dataset.bound = '1';
+  const lidOf = (el) => el.getAttribute('data-layer-id');
+  const swingKey = voteSwingKey;
+  bindVoteLayerMapEvents(container);
+
+  container.addEventListener('click', (e) => {
+    const el = e.target.closest(
+      '[data-vg-toggle],[data-vc-add],[data-vc-delete],[data-vs-add],[data-vs-delete],[data-vc-move],[data-vs-move],[data-vl-split],[data-vg-copy-base],[data-vg-delete],[data-vl-swing-preset],[data-vl-preset],[data-vl-clear],[data-vl-addgroup],[data-vl-duplicate],[data-vl-delete],[data-vl-collapse],[data-vl-move]'
+    );
+    if (!el || !container.contains(el)) return;
+    if (el.hasAttribute('data-vg-toggle')) {
+      togglePartyInVoteGroup(lidOf(el), el.getAttribute('data-vg-toggle'), el.getAttribute('data-party-id'), el.getAttribute('data-vg-side') || 'both');
+    } else if (el.hasAttribute('data-vc-add')) {
+      addVoteCluster(el.getAttribute('data-vc-add'));
+    } else if (el.hasAttribute('data-vc-move')) {
+      moveVoteCluster(lidOf(el), el.getAttribute('data-vc-move'), Number(el.getAttribute('data-dir')));
+    } else if (el.hasAttribute('data-vs-move')) {
+      moveVoteSection(lidOf(el), el.getAttribute('data-cluster-id'), el.getAttribute('data-vs-move'), Number(el.getAttribute('data-dir')));
+    } else if (el.hasAttribute('data-vs-add')) {
+      addVoteSection(lidOf(el), el.getAttribute('data-vs-add'));
+    } else if (el.hasAttribute('data-vs-delete')) {
+      deleteVoteSection(lidOf(el), el.getAttribute('data-cluster-id'), el.getAttribute('data-vs-delete'));
+    } else if (el.hasAttribute('data-vc-delete')) {
+      const layer = getVoteLayerById(lidOf(el));
+      if (layer) {
+        const c = (layer.clusters || []).find((x) => x.id === el.getAttribute('data-vc-delete'));
+        layer.clusters = (layer.clusters || []).filter((x) => x.id !== el.getAttribute('data-vc-delete'));
+        // Gruplu küme silinince sonuç değişir; boş küme silmek yalnızca görünümü değiştirir
+        if (c && (c.groupIds || []).length > 0) recomputeAndRender();
+        else renderVoteGroupsUI();
+      }
+    } else if (el.hasAttribute('data-vl-split')) {
+      const id = el.getAttribute('data-vl-split');
+      if (splitVoteLayerIds.has(id)) splitVoteLayerIds.delete(id);
+      else splitVoteLayerIds.add(id);
+      renderVoteGroupsUI();
+    } else if (el.hasAttribute('data-vg-copy-base')) {
+      copyVoteGroupBaseToNew(lidOf(el), el.getAttribute('data-vg-copy-base'));
+    } else if (el.hasAttribute('data-vg-delete')) {
+      const layer = getVoteLayerById(lidOf(el));
+      if (layer) {
+        layer.groups = layer.groups.filter((g) => g.id !== el.getAttribute('data-vg-delete'));
+        pruneVoteClusters(layer);
+        recomputeAndRender();
+      }
+    } else if (el.hasAttribute('data-vl-swing-preset')) {
+      const layer = getVoteLayerById(lidOf(el));
+      if (layer) {
+        layer[swingKey(el.getAttribute('data-vl-swing'))] = clampSwingPct(el.getAttribute('data-vl-swing-preset'));
+        recomputeAndRender();
+      }
+    } else if (el.hasAttribute('data-vl-preset')) {
+      applyVoteGroupPresetBlocks(el.getAttribute('data-vl-preset'));
+    } else if (el.hasAttribute('data-vl-clear')) {
+      const layer = getVoteLayerById(el.getAttribute('data-vl-clear'));
+      if (layer) {
+        layer.groups = [];
+        pruneVoteClusters(layer);
+        recomputeAndRender();
+      }
+    } else if (el.hasAttribute('data-vl-addgroup')) {
+      const lid = el.getAttribute('data-vl-addgroup');
+      const inp = container.querySelector(`[data-vl-newgroup="${lid}"]`);
+      addVoteGroup(lid, inp ? inp.value : '');
+    } else if (el.hasAttribute('data-vl-duplicate')) {
+      addVoteLayer(el.getAttribute('data-vl-duplicate'));
+    } else if (el.hasAttribute('data-vl-delete')) {
+      deleteVoteLayer(el.getAttribute('data-vl-delete'));
+    } else if (el.hasAttribute('data-vl-collapse')) {
+      const id = el.getAttribute('data-vl-collapse');
+      if (collapsedVoteLayerIds.has(id)) collapsedVoteLayerIds.delete(id);
+      else collapsedVoteLayerIds.add(id);
+      renderVoteGroupsUI();
+    } else if (el.hasAttribute('data-vl-move')) {
+      moveVoteLayer(el.getAttribute('data-vl-move'), Number(el.getAttribute('data-vl-move-to')));
+    }
+  });
+
+  // Sürükle-bırak: ⠿ tutamacından tutulan kart, bırakıldığı kartın üstüne / altına taşınır
+  let dragLayerId = null;
+  const clearDropMarks = () => {
+    container.querySelectorAll('[data-layer-card]').forEach((c) => {
+      c.style.boxShadow = '';
+      c.style.opacity = '';
+    });
+  };
+  const dropPos = (card, e) => {
+    const r = card.getBoundingClientRect();
+    return e.clientY < r.top + r.height / 2 ? 'before' : 'after';
+  };
+  container.addEventListener('dragstart', (e) => {
+    const handle = e.target.closest && e.target.closest('[data-vl-drag]');
+    if (!handle) return;
+    dragLayerId = handle.getAttribute('data-vl-drag');
+    const card = handle.closest('[data-layer-card]');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', dragLayerId);
+      if (card && e.dataTransfer.setDragImage) e.dataTransfer.setDragImage(card, 24, 24);
+    }
+    if (card) card.style.opacity = '0.5';
+  });
+  container.addEventListener('dragover', (e) => {
+    if (!dragLayerId) return;
+    const card = e.target.closest && e.target.closest('[data-layer-card]');
+    if (!card) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    container.querySelectorAll('[data-layer-card]').forEach((c) => {
+      if (c !== card) c.style.boxShadow = '';
+    });
+    if (card.getAttribute('data-layer-card') !== dragLayerId) {
+      card.style.boxShadow = dropPos(card, e) === 'before' ? '0 -3px 0 0 #0284C7' : '0 3px 0 0 #0284C7';
+    }
+  });
+  container.addEventListener('drop', (e) => {
+    if (!dragLayerId) return;
+    const card = e.target.closest && e.target.closest('[data-layer-card]');
+    e.preventDefault();
+    const srcId = dragLayerId;
+    dragLayerId = null;
+    clearDropMarks();
+    if (!card) return;
+    const targetId = card.getAttribute('data-layer-card');
+    if (targetId === srcId) return;
+    const from = state.voteLayers.findIndex((l) => l.id === srcId);
+    let to = state.voteLayers.findIndex((l) => l.id === targetId);
+    if (from < 0 || to < 0) return;
+    if (dropPos(card, e) === 'after') to += 1;
+    if (from < to) to -= 1;
+    moveVoteLayer(srcId, to);
+  });
+  container.addEventListener('dragend', () => {
+    dragLayerId = null;
+    clearDropMarks();
+  });
+
+  // Kaydırıcı sürüklenirken kartlar yeniden çizilmez; bırakınca (change) ayarlar güncellenir
+  container.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.matches('input[type="range"][data-vl-swing]')) {
+      const layer = getVoteLayerById(lidOf(el));
+      if (!layer) return;
+      layer[swingKey(el.getAttribute('data-vl-swing'))] = clampSwingPct(el.value);
+      updateSwingBlendUI();
+      state.simDirty = true;
+      if (typeof updateSimStatusUI === 'function') updateSimStatusUI();
+    }
+  });
+
+  container.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.matches('input[type="range"][data-vl-swing]')) {
+      recomputeAndRender();
+    } else if (el.matches('[data-vl-weight]')) {
+      const layer = getVoteLayerById(el.getAttribute('data-vl-weight'));
+      if (!layer) return;
+      const n = Number(el.value);
+      layer.weight = Number.isFinite(n) && n > 0 ? Math.min(1000, n) : 0;
+      recomputeAndRender();
+    } else if (el.matches('[data-vl-rename]')) {
+      const layer = getVoteLayerById(el.getAttribute('data-vl-rename'));
+      if (!layer) return;
+      layer.name = el.value.trim().slice(0, 32) || layer.name;
+      recomputeAndRender();
+    } else if (el.matches('[data-vg-rename]')) {
+      const layer = getVoteLayerById(lidOf(el));
+      const grp = layer ? layer.groups.find((g) => g.id === el.getAttribute('data-vg-rename')) : null;
+      if (!grp) return;
+      grp.name = el.value.trim() || grp.name;
+      recomputeAndRender();
+    } else if (el.matches('[data-vg-cluster]')) {
+      setVoteGroupCluster(lidOf(el), el.getAttribute('data-vg-cluster'), el.value);
+    } else if (el.matches('[data-vg-section]')) {
+      setVoteGroupSection(lidOf(el), el.getAttribute('data-vg-section'), el.value);
+    } else if (el.matches('[data-vs-rename]')) {
+      const layer = getVoteLayerById(lidOf(el));
+      const c = layer ? (layer.clusters || []).find((x) => x.id === el.getAttribute('data-cluster-id')) : null;
+      if (!c) return;
+      const sec = ensureVoteClusterSections(c).find((x) => x.id === el.getAttribute('data-vs-rename'));
+      if (!sec) return;
+      sec.name = el.value.trim().slice(0, 20) || sec.name;
+      recomputeAndRender();
+    } else if (el.matches('[data-vc-rename]')) {
+      const layer = getVoteLayerById(lidOf(el));
+      const c = layer ? (layer.clusters || []).find((x) => x.id === el.getAttribute('data-vc-rename')) : null;
+      if (!c) return;
+      c.name = el.value.trim().slice(0, 20) || c.name;
+      recomputeAndRender();
+    } else if (el.matches('[data-vg-share]')) {
+      setPartyShareInVoteGroup(lidOf(el), el.getAttribute('data-vg-share'), el.getAttribute('data-party-id'), el.getAttribute('data-vg-side'), el.value);
+    } else if (el.matches('[data-vg-add-inactive]')) {
+      if (el.value) togglePartyInVoteGroup(lidOf(el), el.getAttribute('data-vg-add-inactive'), el.value, el.getAttribute('data-vg-side') || 'base');
+    }
+  });
+
+  container.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (e.key === 'Enter' && el.matches('[data-vg-share]')) {
+      e.preventDefault();
+      el.blur();
+    } else if (e.key === 'Enter' && el.matches('[data-vl-newgroup]')) {
+      e.preventDefault();
+      addVoteGroup(el.getAttribute('data-vl-newgroup'), el.value);
+    }
+  });
+}
+
+/*************************************************************************
+ * 10. İTTİFAK YÖNETİMİ ARAYÜZÜ (EKLE / SİL / PARTİ ATA / MOD SEÇ)
+ *************************************************************************/
+function renderAlliancesUI() {
+  const container = document.getElementById('alliancesListContainer');
+  if (!container || !state.sim) return;
+
+  document.querySelectorAll('.alliance-mode-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-alliance-mode') === state.allianceMode;
+    btn.className = active
+      ? 'alliance-mode-btn px-2 py-1 rounded-md font-bold bg-amber-600 text-white shadow-xs transition text-center'
+      : 'alliance-mode-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-amber-50 transition text-center';
+  });
+
+  if (state.alliances.length === 0) {
+    container.innerHTML = `
+      <div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-amber-300 text-[11px] text-slate-600 leading-snug">
+        Henüz ittifak oluşturulmadı. Yukarıdan <strong>2023 İttifakları</strong>'nı tek tıkla yükleyebilir veya kendi ittifakınızı ekleyebilirsiniz.
+      </div>
+    `;
+    return;
+  }
+
+  const njlPartners = new Set(
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+  );
+  const assignableParties = getActiveParties().filter((p) => p.id !== 'diger' && !njlPartners.has(p.id));
+  const sim = state.sim;
+
+  container.innerHTML = state.alliances
+    .map((all) => {
+      const activeAllMembers = all.members.filter((m) => isPartyActive(m));
+      const totalPct = activeAllMembers.reduce((acc, m) => acc + (sim.weightedNational[m] || 0), 0);
+      const totalMV = activeAllMembers.reduce((acc, m) => acc + (sim.seatsTotal[m] || 0), 0);
+      const passed = !state.thresholdEnabled || totalPct >= getThresholdPct();
+      const badgeCls = passed
+        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+        : 'bg-rose-50 text-rose-800 border-rose-200';
+      const badgeText = !state.thresholdEnabled
+        ? `%${totalPct.toFixed(2)} · ${totalMV} MV`
+        : passed
+          ? `%${totalPct.toFixed(2)} ✓ · ${totalMV} MV`
+          : `%${totalPct.toFixed(2)} (Baraj Altı)`;
+
+      const partyPills = assignableParties
+        .map((p) => {
+          const inThis = all.members.includes(p.id);
+          const inOther = !inThis && state.alliances.some((o) => o.id !== all.id && o.members.includes(p.id));
+          return `
+            <button
+              type="button"
+              data-all-toggle="${all.id}"
+              data-party-id="${p.id}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                inThis
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : inOther
+                    ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
+              }"
+              title="${inThis ? 'İttifaktan çıkar' : inOther ? 'Başka ittifaktan buraya taşı' : 'İttifaka ekle'}"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${p.short}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="p-2.5 rounded-lg bg-white border border-amber-200/90 space-y-2 shadow-xs">
+          <div class="flex items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 min-w-0 flex-1">
+              <input
+                type="color"
+                value="${all.color}"
+                data-all-color="${all.id}"
+                class="color-dot-input w-3.5 h-3.5 shrink-0"
+                title="İttifak rengini değiştir"
+                aria-label="${escapeHtml(all.name)} rengini değiştir"
+              />
+              <input
+                type="text"
+                value="${escapeHtml(all.name)}"
+                data-all-rename="${all.id}"
+                maxlength="28"
+                class="w-full min-w-0 text-[11px] font-extrabold text-slate-900 bg-transparent border-b border-transparent focus:border-amber-500 focus:outline-none truncate"
+                aria-label="İttifak adı"
+              />
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border tabular-nums ${badgeCls}">${badgeText}</span>
+              <button
+                type="button"
+                data-all-delete="${all.id}"
+                class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition"
+                title="İttifakı sil"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-1">${partyPills}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.querySelectorAll('[data-all-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      togglePartyInAlliance(btn.getAttribute('data-all-toggle'), btn.getAttribute('data-party-id'));
+    });
+  });
+
+  container.querySelectorAll('[data-all-delete]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const allId = btn.getAttribute('data-all-delete');
+      state.alliances = state.alliances.filter((a) => a.id !== allId);
+      recomputeAndRender();
+    });
+  });
+
+  container.querySelectorAll('[data-all-rename]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const allId = inp.getAttribute('data-all-rename');
+      const targetAll = state.alliances.find((a) => a.id === allId);
+      if (targetAll) {
+        targetAll.name = inp.value.trim() || targetAll.name;
+        recomputeAndRender();
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-all-color]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      setAllianceColor(inp.getAttribute('data-all-color'), inp.value, false);
+    });
+    inp.addEventListener('change', () => {
+      setAllianceColor(inp.getAttribute('data-all-color'), inp.value, true);
+    });
+  });
+}
+
+function addAlliance(customName = '') {
+  const idx = state.alliances.length;
+  const color = ALLIANCE_COLORS[(state.nextAllianceSeq - 1 + idx) % ALLIANCE_COLORS.length];
+  const name = customName.trim() || `İttifak ${state.nextAllianceSeq}`;
+  state.alliances.push({
+    id: `all_custom_${state.nextAllianceSeq}_${Date.now()}`,
+    name,
+    color,
+    members: [],
+  });
+  state.nextAllianceSeq += 1;
+  recomputeAndRender();
+}
+
+function togglePartyInAlliance(allianceId, partyId) {
+  const targetAll = state.alliances.find((a) => a.id === allianceId);
+  if (!targetAll) return;
+
+  const alreadyIn = targetAll.members.includes(partyId);
+  for (const a of state.alliances) {
+    a.members = a.members.filter((m) => m !== partyId);
+  }
+  if (!alreadyIn) {
+    targetAll.members.push(partyId);
+  }
+  recomputeAndRender();
+}
+
+function applyAlliancePreset2023() {
+  state.alliances = ALLIANCE_PRESET_2023.map((a) => ({
+    ...a,
+    members: [...a.members],
+  }));
+  recomputeAndRender();
+  showToast('2023 ittifak şablonu (Cumhur, Millet, Emek ve Özgürlük) yüklendi.');
+}
+
+/*************************************************************************
+ * 10B. TABAN BİRLEŞTİRME VE ORTAK LİSTE (ULUSAL / BÖLGESEL) ARAYÜZÜ
+ *************************************************************************/
+function getAllConstituencyMetaList() {
+  const list = [];
+  for (const prov of PROVINCES) {
+    const regs = typeof getProvinceElectoralRegions === 'function' ? getProvinceElectoralRegions(prov.id) : null;
+    if (regs && regs.length > 1) {
+      for (const r of regs) {
+        list.push({
+          id: r.id,
+          provId: prov.id,
+          plate: prov.plate,
+          name: r.name,
+          mv: r.mv,
+          isMultiRegion: true,
+        });
+      }
+    } else {
+      list.push({
+        id: String(prov.id),
+        provId: prov.id,
+        plate: prov.plate,
+        name: prov.name,
+        mv: prov.mv,
+        isMultiRegion: false,
+      });
+    }
+  }
+  return list;
+}
+
+function renderBaseMergesUI() {
+  const srcSel = document.getElementById('baseMergeSourceSelect');
+  const tgtSel = document.getElementById('baseMergeTargetSelect');
+  const listEl = document.getElementById('baseMergeListContainer');
+  if (!srcSel || !tgtSel || !listEl) return;
+
+  const activeSet = new Set(getActivePartyIds());
+  const bmMap = typeof getBaseMergeMap === 'function' ? getBaseMergeMap() : {};
+  const passiveNjlMap = typeof getPassiveNationalJointMergeMap === 'function' ? getPassiveNationalJointMergeMap() : {};
+
+  // Pasif + custom olmayan + halihazırda eşlenmemiş partiler
+  const availSources = PARTIES.filter(
+    (p) => p.id !== 'diger' && !p.isCustom && !activeSet.has(p.id) && !bmMap[p.id] && !passiveNjlMap[p.id]
+  );
+  // Aktif + custom olmayan hedefler
+  const availTargets = getActiveParties().filter((p) => p.id !== 'diger' && !p.isCustom);
+
+  const prevSrc = srcSel.value;
+  srcSel.innerHTML = [
+    `<option value="">Pasif parti seçin (${availSources.length})...</option>`,
+    ...availSources.map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)} (%${p.base.toFixed(2)})</option>`),
+  ].join('');
+  if (availSources.some((p) => p.id === prevSrc)) srcSel.value = prevSrc;
+
+  const prevTgt = tgtSel.value;
+  tgtSel.innerHTML = [
+    `<option value="">Hedef aktif parti seçin...</option>`,
+    ...availTargets.map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}</option>`),
+  ].join('');
+  if (availTargets.some((p) => p.id === prevTgt)) tgtSel.value = prevTgt;
+
+  const entries = Object.entries(bmMap);
+  if (entries.length === 0) {
+    listEl.innerHTML = `<div class="p-2 rounded-lg bg-white/80 border border-dashed border-teal-300 text-[10.5px] text-slate-600 leading-snug">Henüz taban birleştirme eklenmedi. Pasif partiler seçilmedikçe otomatik <strong>Diğer</strong>'e gider.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = entries
+    .map(([srcId, tgtId]) => {
+      const sp = PARTY_MAP[srcId];
+      const tp = PARTY_MAP[tgtId];
+      if (!sp || !tp) return '';
+      return `
+        <div class="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg bg-white border border-teal-200 text-[10.5px] shadow-xs">
+          <div class="flex items-center gap-1 min-w-0">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${sp.color}"></span>
+            <span class="font-extrabold text-slate-900 truncate">${escapeHtml(sp.short)}</span>
+            <span class="text-[9.5px] text-slate-400 tabular-nums">(%${sp.base.toFixed(2)})</span>
+            <span class="text-teal-700 font-black">→</span>
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${tp.color}"></span>
+            <span class="font-extrabold text-teal-950 truncate">${escapeHtml(tp.short)}</span>
+          </div>
+          <button type="button" data-bm-remove="${srcId}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Taban birleştirmeyi kaldır">✕</button>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderJointListsUI() {
+  const container = document.getElementById('jointListsContainer');
+  const descEl = document.getElementById('jointListTabDesc');
+  if (!container) return;
+
+  const tab = state.jointListUiTab === 'regional' ? 'regional' : 'national';
+  document.querySelectorAll('.jl-tab-btn').forEach((btn) => {
+    const isAct = btn.getAttribute('data-jl-tab') === tab;
+    btn.className = isAct
+      ? 'jl-tab-btn px-2 py-1 rounded-md font-bold bg-fuchsia-700 text-white shadow-xs transition text-center'
+      : 'jl-tab-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-fuchsia-50 transition text-center';
+  });
+
+  if (descEl) {
+    descEl.innerHTML =
+      tab === 'national'
+        ? 'Partileri ana partide birleştirir (yeni partiler dahil). Kontenjanlar <strong>HESAP</strong> bazıyla 87 bölgeye otomatik dağıtılır.'
+        : 'Seçili bölgelerde oylar ve vekil hesabı ana partide birleşir (sadece aktif partiler, yeni partiler dahil). Ülke geneli ve diğer bölgeler normal hesapta korunur.';
+  }
+
+  if (tab === 'national') {
+    renderNationalJointListsTab(container);
+  } else {
+    renderRegionalJointListsTab(container);
+  }
+}
+
+function renderNationalJointListsTab(container) {
+  const lists = Array.isArray(state.nationalJointLists) ? state.nationalJointLists : [];
+  if (lists.length === 0) {
+    container.innerHTML = `<div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-fuchsia-300 text-[11px] text-slate-600 leading-snug">Henüz Ulusal Ortak Liste yok. <strong>+ Liste Ekle</strong> ile partileri kontenjan vererek tek listede birleştirin.</div>`;
+    return;
+  }
+
+  const activeMains = getActiveParties().filter((p) => p.id !== 'diger');
+  const allCandidates = PARTIES.filter((p) => p.id !== 'diger');
+  let livePlans = {};
+  try {
+    livePlans = typeof computeNationalJointListPlans === 'function' ? computeNationalJointListPlans() : {};
+  } catch (err) {
+    livePlans = {};
+  }
+  const simElected = state.sim && !state.simDirty ? state.sim.jointListElectedSummary || {} : {};
+
+  container.innerHTML = lists
+    .map((list) => {
+      const mainPid = PARTY_MAP[list.mainPartyId] && isPartyActive(list.mainPartyId) ? list.mainPartyId : activeMains[0]?.id || '';
+      const members = Array.isArray(list.members) ? list.members : [];
+      const memberIds = members.map((m) => m.partyId);
+      const totalQuota = members.reduce((a, m) => a + Math.max(0, Number(m.quota) || 0), 0);
+      const plan = livePlans[list.id] || null;
+      const simSum = simElected[list.id] || null;
+
+      const usedElsewhere = new Set();
+      for (const o of lists) {
+        if (o.id === list.id) continue;
+        for (const m of o.members || []) usedElsewhere.add(m.partyId);
+      }
+
+      const mainOpts = activeMains
+        .map((p) => `<option value="${p.id}" ${p.id === mainPid ? 'selected' : ''}>${escapeHtml(p.short)} — ${escapeHtml(p.name)}${p.isCustom ? ' (Yeni)' : ''}</option>`)
+        .join('');
+
+      const memberPills = allCandidates
+        .map((p) => {
+          const isMain = p.id === mainPid;
+          const inList = memberIds.includes(p.id);
+          const inOther = !inList && usedElsewhere.has(p.id);
+          const tag = p.isCustom ? 'y' : !isPartyActive(p.id) ? 'p' : '';
+          return `
+            <button
+              type="button"
+              data-njl-toggle-member="${list.id}"
+              data-party-id="${p.id}"
+              ${isMain ? 'disabled' : ''}
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                isMain
+                  ? 'bg-fuchsia-800 text-white border-fuchsia-800 cursor-default'
+                  : inList
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : inOther
+                      ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-fuchsia-400'
+              }"
+              title="${isMain ? 'Ana parti' : inList ? 'Listeden çıkar' : 'Listeye ekle'}"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${escapeHtml(p.short)}</span>
+              ${tag ? `<span class="text-[8.5px] opacity-75">(${tag})</span>` : ''}
+            </button>
+          `;
+        })
+        .join('');
+
+      const quotaRows = members
+        .map((m) => {
+          const p = PARTY_MAP[m.partyId];
+          if (!p) return '';
+          const qVal = Math.max(0, Number(m.quota) || 0);
+          const qPct = plan ? plan.quotaPctByParty[m.partyId] || 0 : totalQuota > 0 ? (qVal / totalQuota) * 100 : 0;
+          const bPct = plan ? plan.basePctByParty[m.partyId] || 0 : 0;
+          const natC = plan ? plan.natCalcBase[m.partyId] || 0 : 0;
+          const fac = plan ? plan.factorByParty[m.partyId] || 1 : 1;
+          const wonCnt = simSum ? simSum.electedByParty[m.partyId] || 0 : null;
+          return `
+            <div class="p-1.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-1">
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+                  <span class="text-[10.5px] font-extrabold text-slate-900 truncate">${escapeHtml(p.short)}</span>
+                  ${m.partyId === mainPid ? '<span class="px-1 rounded bg-fuchsia-100 text-fuchsia-900 text-[8.5px] font-extrabold">ANA</span>' : ''}
+                  ${p.isCustom ? '<span class="px-1 rounded bg-emerald-100 text-emerald-900 text-[8.5px] font-bold">Yeni</span>' : !isPartyActive(m.partyId) ? '<span class="px-1 rounded bg-slate-200 text-slate-600 text-[8.5px] font-bold">Pasif</span>' : ''}
+                </div>
+                <div class="flex items-center gap-1 shrink-0 tabular-nums">
+                  <input
+                    type="number"
+                    min="0"
+                    max="600"
+                    step="1"
+                    value="${qVal}"
+                    data-njl-quota="${list.id}"
+                    data-party-id="${m.partyId}"
+                    class="w-14 px-1.5 py-0.5 text-right text-[10.5px] font-bold bg-white border border-fuchsia-200 rounded-md focus:outline-none focus:ring-1 focus:ring-fuchsia-600"
+                    aria-label="${escapeHtml(p.short)} kontenjan"
+                  />
+                  <span class="text-[9.5px] text-slate-500 font-semibold">MV</span>
+                </div>
+              </div>
+              ${
+                plan
+                  ? `<div class="flex flex-wrap items-center justify-between gap-1 text-[9.5px] text-slate-600 tabular-nums">
+                       <span>Oran: <strong>%${qPct.toFixed(1)}</strong> · Baz: <strong>%${bPct.toFixed(1)}</strong> <span class="text-slate-400">(HESAP %${natC.toFixed(2)})</span></span>
+                       <span class="font-mono font-bold text-fuchsia-900" title="Oran / İç Baz Oranı">${fac.toFixed(2)}×${wonCnt !== null ? ` · <span class="text-emerald-700">${wonCnt} MV</span>` : ''}</span>
+                     </div>`
+                  : ''
+              }
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="p-2.5 rounded-lg bg-white border border-fuchsia-200 space-y-2 shadow-xs">
+          <div class="flex items-center justify-between gap-1.5">
+            <input
+              type="text"
+              value="${escapeHtml(list.name || 'Ulusal Ortak Liste')}"
+              data-njl-rename="${list.id}"
+              maxlength="32"
+              class="flex-1 min-w-0 text-[11px] font-extrabold text-slate-900 bg-transparent border-b border-transparent focus:border-fuchsia-600 focus:outline-none truncate"
+              aria-label="Ulusal ortak liste adı"
+            />
+            <button type="button" data-njl-delete="${list.id}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Listeyi sil">✕</button>
+          </div>
+
+          <label class="block space-y-0.5">
+            <span class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ana Parti (Oy &amp; Seçim Çatısı)</span>
+            <select data-njl-main="${list.id}" class="w-full px-2 py-1 rounded-md border border-fuchsia-200 bg-fuchsia-50/40 text-[10.5px] font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-fuchsia-600">
+              ${mainOpts}
+            </select>
+          </label>
+
+          <div class="space-y-1">
+            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Liste Partileri (Aktif, Pasif, Yeni)</div>
+            <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scroll p-0.5">${memberPills}</div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[9.5px] font-bold text-slate-600">Kontenjanlar <span class="px-1 py-0.2 rounded tabular-nums ${totalQuota === 600 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">${totalQuota} / 600</span></span>
+              <button type="button" data-njl-normalize="${list.id}" class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-900 border border-fuchsia-200 transition" title="Kontenjanları oransal olarak 600 MV'ye tamamla">600'e Oranla</button>
+            </div>
+            <div class="space-y-1">${quotaRows}</div>
+          </div>
+
+          ${
+            plan
+              ? `<button type="button" data-njl-inspect="${list.id}" class="w-full py-1.5 rounded-lg text-[10.5px] font-extrabold bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-950 border border-fuchsia-200 transition">
+                   87 Bölge Liste Sırası &amp; Katsayı Önizleme →
+                 </button>`
+              : `<div class="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">Dağıtım için ana partiye ek olarak en az 1 ortak parti seçin.</div>`
+          }
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderRegionalJointListsTab(container) {
+  const lists = Array.isArray(state.regionalJointLists) ? state.regionalJointLists : [];
+  if (lists.length === 0) {
+    container.innerHTML = `<div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-fuchsia-300 text-[11px] text-slate-600 leading-snug">Henüz Bölgesel Ortak Liste yok. <strong>+ Liste Ekle</strong> ile seçili seçim çevrelerinde ortak liste kurun.</div>`;
+    return;
+  }
+
+  const njlPartners = new Set(Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {}));
+  // Kural: Bölgesel ortak listede sadece aktif partiler olabilir, oluşturulan (isCustom) partiler kullanılabilir
+  const eligibleParties = getActiveParties().filter((p) => p.id !== 'diger' && !njlPartners.has(p.id));
+  const allConsts = getAllConstituencyMetaList();
+  const constById = Object.fromEntries(allConsts.map((c) => [c.id, c]));
+
+  const usedRegionsElsewhere = new Set();
+  for (const rj of lists) {
+    for (const rid of rj.regions || []) usedRegionsElsewhere.add(rid);
+  }
+
+  container.innerHTML = lists
+    .map((rj) => {
+      const members = (rj.members || []).filter((pid) => eligibleParties.some((p) => p.id === pid));
+      const regions = (rj.regions || []).filter((rid) => constById[rid]);
+
+      const memberPills = eligibleParties
+        .map((p) => {
+          const inList = members.includes(p.id);
+          return `
+            <button
+              type="button"
+              data-rj-toggle-member="${rj.id}"
+              data-party-id="${p.id}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                inList
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-fuchsia-400'
+              }"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${escapeHtml(p.short)}</span>
+              ${p.isCustom ? '<span class="text-[8.5px] opacity-75">(y)</span>' : ''}
+            </button>
+          `;
+        })
+        .join('');
+
+      const availRegions = allConsts.filter((c) => !regions.includes(c.id) && !usedRegionsElsewhere.has(c.id));
+      const regSelectOpts = [
+        `<option value="">+ Seçim bölgesi ekle (${availRegions.length})...</option>`,
+        ...availRegions.map((c) => `<option value="${c.id}">${escapeHtml(c.plate)} · ${escapeHtml(c.name)} (${c.mv} MV)</option>`),
+      ].join('');
+
+      const regConfigsHtml = regions
+        .map((rid) => {
+          const c = constById[rid];
+          if (!c) return '';
+          const cfg = (rj.perRegion && rj.perRegion[rid]) || {};
+          const rMain = members.includes(cfg.mainPartyId) ? cfg.mainPartyId : members[0] || '';
+          const slots = [];
+          const rawSlots = Array.isArray(cfg.slots) ? cfg.slots : [];
+          for (let i = 0; i < c.mv; i++) {
+            const sp = rawSlots[i];
+            slots.push(members.includes(sp) ? sp : rMain);
+          }
+
+          const quotaByMem = Object.fromEntries(members.map((m) => [m, 0]));
+          for (const sp of slots) {
+            if (quotaByMem[sp] !== undefined) quotaByMem[sp] += 1;
+          }
+
+          const mainSelOpts = members
+            .map((pid) => `<option value="${pid}" ${pid === rMain ? 'selected' : ''}>${escapeHtml(PARTY_MAP[pid]?.short || pid)}</option>`)
+            .join('');
+
+          const quotaInputsHtml = members
+            .map((pid) => {
+              const p = PARTY_MAP[pid];
+              if (!p) return '';
+              return `
+                <label class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px]">
+                  <span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span>
+                  <span class="font-bold text-slate-800">${escapeHtml(p.short)}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="${c.mv}"
+                    step="1"
+                    value="${quotaByMem[pid] || 0}"
+                    data-rj-reg-quota="${rj.id}"
+                    data-region-id="${rid}"
+                    data-party-id="${pid}"
+                    class="w-10 px-1 py-0 text-right font-bold bg-slate-50 border border-slate-300 rounded text-[10px] tabular-nums"
+                  />
+                </label>
+              `;
+            })
+            .join('');
+
+          const slotButtonsHtml = slots
+            .map((sp, idx) => {
+              const p = PARTY_MAP[sp];
+              if (!p) return '';
+              return `
+                <button
+                  type="button"
+                  data-rj-slot="${rj.id}"
+                  data-region-id="${rid}"
+                  data-slot-idx="${idx}"
+                  title="Tıklayarak ${idx + 1}. sıra partisini değiştir"
+                  class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:border-fuchsia-400 text-[9.5px] font-bold text-slate-800 tabular-nums transition"
+                >
+                  <span class="text-slate-400 font-mono">${idx + 1}.</span>
+                  <span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span>
+                  <span>${escapeHtml(p.short)}</span>
+                </button>
+              `;
+            })
+            .join('');
+
+          return `
+            <div class="p-2 rounded-lg bg-fuchsia-50/45 border border-fuchsia-200/80 space-y-1.5">
+              <div class="flex items-center justify-between gap-1.5">
+                <span class="text-[10.5px] font-extrabold text-slate-900 truncate">${escapeHtml(c.name)} <span class="text-slate-500 font-semibold">(${c.mv} MV)</span></span>
+                <button type="button" data-rj-remove-region="${rj.id}" data-region-id="${rid}" class="w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Bölgeyi çıkar">✕</button>
+              </div>
+              ${
+                members.length >= 2
+                  ? `<div class="flex items-center justify-between gap-1.5 text-[10px]">
+                       <span class="font-bold text-slate-600 shrink-0">Ana Parti:</span>
+                       <select data-rj-reg-main="${rj.id}" data-region-id="${rid}" class="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-fuchsia-200 bg-white font-bold text-slate-900">
+                         ${mainSelOpts}
+                       </select>
+                     </div>
+                     <div class="space-y-1">
+                       <div class="text-[9.5px] font-bold text-slate-500">Kontenjanlar (Toplam ${c.mv} MV):</div>
+                       <div class="flex flex-wrap gap-1">${quotaInputsHtml}</div>
+                     </div>
+                     <div class="space-y-1">
+                       <div class="text-[9.5px] font-bold text-slate-500">Liste Sırası (tıklayıp değiştir):</div>
+                       <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scroll">${slotButtonsHtml}</div>
+                     </div>`
+                  : `<div class="text-[9.5px] text-amber-800">En az 2 aktif parti seçin.</div>`
+              }
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="p-2.5 rounded-lg bg-white border border-fuchsia-200 space-y-2 shadow-xs">
+          <div class="flex items-center justify-between gap-1.5">
+            <input
+              type="text"
+              value="${escapeHtml(rj.name || 'Bölgesel Ortak Liste')}"
+              data-rj-rename="${rj.id}"
+              maxlength="32"
+              class="flex-1 min-w-0 text-[11px] font-extrabold text-slate-900 bg-transparent border-b border-transparent focus:border-fuchsia-600 focus:outline-none truncate"
+              aria-label="Bölgesel ortak liste adı"
+            />
+            <button type="button" data-rj-delete="${rj.id}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Listeyi sil">✕</button>
+          </div>
+
+          <div class="space-y-1">
+            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Partiler (Yalnızca Aktif · Yeni Dahil)</div>
+            <div class="flex flex-wrap gap-1">${memberPills}</div>
+          </div>
+
+          <div class="space-y-1.5">
+            <select data-rj-add-region="${rj.id}" class="w-full px-2 py-1 rounded-md border border-fuchsia-200 bg-fuchsia-50/40 text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-fuchsia-600">
+              ${regSelectOpts}
+            </select>
+            ${
+              regions.length > 0
+                ? `<div class="space-y-1.5">${regConfigsHtml}</div>`
+                : `<div class="text-[10px] text-slate-500">Ortak liste uygulanacak seçim bölgesini seçin.</div>`
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+let activeInspectorListId = null;
+
+function openJointListInspectorModal(listId) {
+  const modal = document.getElementById('jointListInspectorModal');
+  const titleEl = document.getElementById('jlModalTitle');
+  const subEl = document.getElementById('jlModalSub');
+  const bodyEl = document.getElementById('jointListModalBody');
+  if (!modal || !bodyEl) return;
+
+  activeInspectorListId = listId;
+  let plans = {};
+  try {
+    plans = computeNationalJointListPlans();
+  } catch (err) {
+    plans = {};
+  }
+  const plan = plans[listId];
+  if (!plan) {
+    modal.classList.add('hidden');
+    return;
+  }
+
+  const mainP = PARTY_MAP[plan.mainPartyId];
+  const sim = state.simHasRun && !state.simDirty ? state.sim : null;
+
+  // Simülasyon güncelse her birim için kazanılan toplam sandalye sayısını bul
+  const wonByUnit = {};
+  if (sim) {
+    for (const pr of PROVINCES) {
+      const res = sim.provinceResults[pr.id];
+      if (!res) continue;
+      if (res.regions && res.regions.length > 1) {
+        for (const rg of res.regions) {
+          const det = (rg.jointListDetails || []).find((d) => d.listId === listId);
+          if (det) wonByUnit[rg.id] = det.wonTotal;
+        }
+      } else {
+        const det = (res.jointListDetails || []).find((d) => d.listId === listId);
+        if (det) wonByUnit[String(pr.id)] = det.wonTotal;
+      }
+    }
+  }
+
+  if (titleEl) titleEl.textContent = `${plan.name} · 87 Seçim Çevresi Liste Sırası`;
+  if (subEl) {
+    subEl.textContent = `Ana Parti: ${mainP ? mainP.short : plan.mainPartyId} · 600 Kontenjan HESAP bazlarıyla il/bölge sıralarına dağıtıldı`;
+  }
+
+  const summaryRows = plan.memberIds
+    .map((pid) => {
+      const p = PARTY_MAP[pid];
+      if (!p) return '';
+      return `
+        <tr class="border-b border-slate-100 last:border-0 tabular-nums">
+          <td class="py-1.5 px-2 font-bold text-slate-900 flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full" style="background:${p.color}"></span>
+            <span>${escapeHtml(p.short)}</span>
+            ${pid === plan.mainPartyId ? '<span class="text-[9px] px-1 rounded bg-fuchsia-100 text-fuchsia-900 font-extrabold">ANA</span>' : ''}
+          </td>
+          <td class="py-1.5 px-2 text-right font-semibold">${plan.requestedQuotas[pid] || 0}</td>
+          <td class="py-1.5 px-2 text-right font-black text-slate-950">${plan.targetSeats600[pid] || 0}</td>
+          <td class="py-1.5 px-2 text-right">%${(plan.quotaPctByParty[pid] || 0).toFixed(2)}</td>
+          <td class="py-1.5 px-2 text-right text-slate-500">%${(plan.natCalcBase[pid] || 0).toFixed(2)}</td>
+          <td class="py-1.5 px-2 text-right">%${(plan.basePctByParty[pid] || 0).toFixed(2)}</td>
+          <td class="py-1.5 px-2 text-right font-mono font-bold text-fuchsia-900">${(plan.factorByParty[pid] || 1).toFixed(3)}×</td>
+          <td class="py-1.5 px-2 text-right">${plan.directTotal[pid] || 0}</td>
+          <td class="py-1.5 px-2 text-right text-rose-700">${plan.deductedByParty[pid] || 0}</td>
+          <td class="py-1.5 px-2 text-right text-indigo-700 font-bold">${plan.remainderByParty[pid] || 0}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const constCards = getAllConstituencyMetaList()
+    .map((c) => {
+      const u = plan.byUnit[c.id];
+      if (!u) return '';
+      const won = wonByUnit[c.id] !== undefined ? wonByUnit[c.id] : null;
+      const coefBadges = plan.memberIds
+        .map((pid) => {
+          const p = PARTY_MAP[pid];
+          return `<span class="text-[9.5px] font-mono text-slate-600">${escapeHtml(p?.short || pid)}: <strong>${(u.coefByParty[pid] || 0).toFixed(2)}</strong></span>`;
+        })
+        .join(' · ');
+
+      const slotBadges = (u.slots || [])
+        .map((sl) => {
+          const p = PARTY_MAP[sl.partyId];
+          const isElected = won !== null && sl.slotNo <= won;
+          return `
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums ${
+              isElected
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : won !== null
+                  ? 'bg-slate-50 border-slate-200 text-slate-400'
+                  : sl.isDirect
+                    ? 'bg-white border-fuchsia-200 text-slate-800'
+                    : 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+            }" title="${sl.isDirect ? "Kotayı geçen direkt sıra (D'Hondt)" : `Bakiye sırası (#${sl.assignOrder}, Kota %${((sl.proximity || 0) * 100).toFixed(1)})`}">
+              <span class="font-mono text-[9px] opacity-70">${sl.slotNo}.</span>
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${p?.color || '#64748b'}"></span>
+              <span>${escapeHtml(p?.short || sl.partyId)}</span>
+              <span class="text-[8.5px] opacity-75">${sl.isDirect ? 'D' : 'B'}</span>
+              ${isElected ? '<span class="text-emerald-700 font-black">✓</span>' : ''}
+            </span>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <div class="font-extrabold text-slate-900 text-[11px]">
+              <span class="font-mono text-slate-400 mr-1">${escapeHtml(c.plate)}</span>${escapeHtml(c.name)}
+              <span class="text-slate-500 font-semibold">(${c.mv} MV)</span>
+            </div>
+            <div class="flex items-center gap-2 text-[10px] tabular-nums">
+              ${won !== null ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-extrabold">Liste Kazandı: ${won} MV</span>` : ''}
+              <span class="text-slate-500 font-mono">Katsayılar: ${coefBadges}</span>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-1">${slotBadges}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  bodyEl.innerHTML = `
+    <div class="rounded-xl border border-fuchsia-200 bg-fuchsia-50/30 overflow-x-auto">
+      <table class="w-full text-left border-collapse text-[11px]">
+        <thead class="bg-fuchsia-100/70 text-fuchsia-950 font-extrabold text-[10px] uppercase">
+          <tr>
+            <th class="py-1.5 px-2">Parti</th>
+            <th class="py-1.5 px-2 text-right">Girilen</th>
+            <th class="py-1.5 px-2 text-right">600 Hedef</th>
+            <th class="py-1.5 px-2 text-right">Oran %</th>
+            <th class="py-1.5 px-2 text-right">HESAP Baz</th>
+            <th class="py-1.5 px-2 text-right">Baz İç %</th>
+            <th class="py-1.5 px-2 text-right">Çarpan</th>
+            <th class="py-1.5 px-2 text-right">Direkt</th>
+            <th class="py-1.5 px-2 text-right">Eksiltme</th>
+            <th class="py-1.5 px-2 text-right">Bakiye</th>
+          </tr>
+        </thead>
+        <tbody>${summaryRows}</tbody>
+      </table>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">${constCards}</div>
+  `;
+
+  modal.classList.remove('hidden');
+}
+
+function closeJointListInspectorModal() {
+  activeInspectorListId = null;
+  document.getElementById('jointListInspectorModal')?.classList.add('hidden');
+}
+
+/*************************************************************************
+ * 11. TBMM ÖZET KARTLARI VE MİLLİ BAKİYE DENETÇİSİ
+ *************************************************************************/
+function populateMapPartySelectorsOnce() {
+  const activeParties = getActiveParties();
+  if (!isPartyActive(state.mapPartyId)) state.mapPartyId = activeParties[0].id;
+  if (!isPartyActive(state.districtMapPartyId)) state.districtMapPartyId = activeParties[0].id;
+  const optionsHtml = activeParties.map(
+    (p) => `<option value="${p.id}">${p.short} — ${escapeHtml(p.name)}</option>`
+  ).join('');
+
+  const mainSel = document.getElementById('mapPartySelect');
+  if (mainSel) {
+    mainSel.innerHTML = optionsHtml;
+    mainSel.value = state.mapPartyId;
+  }
+}
+
+function renderMainMapPartyLegend() {
+  const sim = state.sim;
+  const wrapEl = document.getElementById('mapPartySelectWrap');
+  const dotEl = document.getElementById('mapPartySelectDot');
+  const selEl = document.getElementById('mapPartySelect');
+  const legendEl = document.getElementById('mapPartyLegendBar');
+  if (!sim || !legendEl) return;
+
+  const isPartyMode = state.mapMode === 'party';
+  const activeList = getActiveParties();
+  const activePid = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
+  const party = PARTY_MAP[activePid];
+
+  if (wrapEl) wrapEl.classList.toggle('hidden', !isPartyMode);
+  if (dotEl && party) dotEl.style.background = party.color;
+  if (selEl && selEl.value !== activePid) selEl.value = activePid;
+
+  if (!isPartyMode) {
+    legendEl.classList.add('hidden');
+    return;
+  }
+
+  const isDistLevel = state.mapLevel === 'district';
+  const stats = computeMainMapPartyStats(sim, activePid, isDistLevel);
+  const scale = buildPartyColorScale(party.color, stats.minVal, stats.maxVal);
+  const midVal = (stats.minVal + stats.maxVal) / 2;
+  const unitName = isDistLevel ? 'ilçe' : 'il';
+
+  const quickPillsHtml = activeList.map((p) => {
+    const active = p.id === activePid;
+    return `
+      <button
+        type="button"
+        data-main-party-pick="${p.id}"
+        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${
+          active
+            ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+        }"
+      >
+        <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+        <span>${p.short}</span>
+      </button>
+    `;
+  }).join('');
+
+  legendEl.classList.remove('hidden');
+  legendEl.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200 font-extrabold text-slate-900">
+          <span class="w-2.5 h-2.5 rounded-full" style="background:${party.color}"></span>
+          <span>${party.short}</span>
+          <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
+          ${!isDistLevel ? `<span class="text-indigo-700 font-bold">· ${stats.totalSeats} MV</span>` : ''}
+        </span>
+        <span class="text-slate-600">
+          1. olduğu ${unitName}: <strong class="text-slate-900">${stats.firstCount} / ${stats.totalCount}</strong>
+        </span>
+        <span class="text-slate-300">|</span>
+        <span class="text-slate-600">
+          En yüksek: <strong class="text-slate-900">%${stats.maxVal.toFixed(2)}</strong> (${escapeHtml(stats.maxLabel)})
+        </span>
+        <span class="text-slate-600">
+          · En düşük: <strong class="text-slate-900">%${stats.minVal.toFixed(2)}</strong> (${escapeHtml(stats.minLabel)})
+        </span>
+      </div>
+
+      <div class="flex items-center gap-2 min-w-[200px] sm:min-w-[240px]">
+        <span class="text-[10px] font-bold text-slate-500">%${stats.minVal.toFixed(1)}</span>
+        <div class="flex-1">
+          <div class="party-scale-bar w-full" style="background:${scale.gradientCss}"></div>
+          <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
+            <span>Düşük</span>
+            <span>%${midVal.toFixed(1)}</span>
+            <span>Yüksek</span>
+          </div>
+        </div>
+        <span class="text-[10px] font-bold text-slate-800">%${stats.maxVal.toFixed(1)}</span>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-200/70">
+      <span class="text-[10px] font-bold text-slate-500 mr-1">Parti Değiştir:</span>
+      ${quickPillsHtml}
+    </div>
+  `;
+}
+
+function renderMainMapAllianceLegend() {
+  const sim = state.sim;
+  const legendEl = document.getElementById('mapAllianceLegendBar');
+  if (!sim || !legendEl) return;
+
+  if (state.mapMode !== 'alliance') {
+    legendEl.classList.add('hidden');
+    return;
+  }
+
+  const isDistLevel = state.mapLevel === 'district';
+  const unitName = isDistLevel ? 'ilçe' : 'il';
+  const stats = computeMainMapAllianceStats(sim, isDistLevel, state.mapAllianceFocusId);
+  if (state.mapAllianceFocusId !== stats.focusId) {
+    state.mapAllianceFocusId = stats.focusId;
+  }
+
+  legendEl.classList.remove('hidden');
+
+  if (!stats.ctx.hasActiveAlliances) {
+    legendEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-amber-950 leading-snug">
+          <strong>Henüz aktif ittifak yok:</strong> Sol panelden ittifak oluşturabilir veya <strong>2023 İttifakları</strong>'nı tek tıkla yükleyerek ittifak bazlı haritayı görebilirsiniz. (Şu an tüm partiler tekil blok olarak gösteriliyor.)
+        </span>
+        <button
+          type="button"
+          data-load-preset-alliances="1"
+          class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10.5px] transition shadow-xs shrink-0"
+        >
+          2023 İttifaklarını Yükle
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  const pillsHtml = [
+    `<button
+      type="button"
+      data-main-alliance-pick="all"
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${
+        stats.focusId === 'all'
+          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+          : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400'
+      }"
+    >
+      <span>Tümü (Kazanan)</span>
+    </button>`,
+    ...stats.ctx.activeAlliances.map((a) => {
+      const active = stats.focusId === a.id;
+      return `
+        <button
+          type="button"
+          data-main-alliance-pick="${escapeHtml(a.id)}"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${
+            active
+              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+              : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400'
+          }"
+        >
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${a.color}"></span>
+          <span>${escapeHtml(a.name)}</span>
+        </button>
+      `;
+    }),
+  ].join('');
+
+  if (stats.focusBlock) {
+    const blk = stats.focusBlock;
+    const scale = buildPartyColorScale(blk.color, stats.minVal, stats.maxVal);
+    const midVal = (stats.minVal + stats.maxVal) / 2;
+    const membersTxt = blk.members.map((m) => PARTY_MAP[m]?.short || m).join(' + ');
+
+    legendEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-amber-200 font-extrabold text-slate-900">
+            <span class="w-2.5 h-2.5 rounded-full" style="background:${blk.color}"></span>
+            <span>${escapeHtml(blk.name)}</span>
+            <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
+            ${!isDistLevel ? `<span class="text-indigo-700 font-bold">· ${stats.totalSeats} MV</span>` : ''}
+          </span>
+          <span class="text-[10px] text-slate-500">(${membersTxt})</span>
+          <span class="text-slate-600">
+            1. olduğu ${unitName}: <strong class="text-slate-900">${stats.firstCount} / ${stats.totalCount}</strong>
+          </span>
+          <span class="text-slate-300">|</span>
+          <span class="text-slate-600">
+            En yüksek: <strong class="text-slate-900">%${stats.maxVal.toFixed(2)}</strong> (${escapeHtml(stats.maxLabel)})
+          </span>
+          <span class="text-slate-600">
+            · En düşük: <strong class="text-slate-900">%${stats.minVal.toFixed(2)}</strong> (${escapeHtml(stats.minLabel)})
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2 min-w-[200px] sm:min-w-[240px]">
+          <span class="text-[10px] font-bold text-slate-500">%${stats.minVal.toFixed(1)}</span>
+          <div class="flex-1">
+            <div class="party-scale-bar w-full" style="background:${scale.gradientCss}"></div>
+            <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
+              <span>Düşük</span>
+              <span>%${midVal.toFixed(1)}</span>
+              <span>Yüksek</span>
+            </div>
+          </div>
+          <span class="text-[10px] font-bold text-slate-800">%${stats.maxVal.toFixed(1)}</span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-amber-200/70">
+        <span class="text-[10px] font-bold text-amber-900 mr-1">İttifak Görünümü:</span>
+        ${pillsHtml}
+      </div>
+    `;
+  } else {
+    const winChipsHtml = stats.ctx.blocks
+      .filter((b) => (stats.winnersCount[b.id] || 0) > 0)
+      .sort((a, b) => (stats.winnersCount[b.id] || 0) - (stats.winnersCount[a.id] || 0))
+      .map(
+        (b) => `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-amber-200 font-bold text-slate-800">
+            <span class="w-2 h-2 rounded-full" style="background:${b.color}"></span>
+            <span>${escapeHtml(b.short)}: ${stats.winnersCount[b.id]}</span>
+          </span>
+        `
+      )
+      .join('');
+
+    legendEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-extrabold text-amber-950">${isDistLevel ? '973 İlçe' : '81 İl'} İttifak Birincilikleri:</span>
+          ${winChipsHtml}
+        </div>
+        <span class="text-[10.5px] font-semibold text-amber-900">
+          El Değiştiren Blok: <strong>${stats.flippedCount} / ${stats.totalCount}</strong>
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-amber-200/70">
+        <span class="text-[10px] font-bold text-amber-900 mr-1">Tek İttifak Odakla:</span>
+        ${pillsHtml}
+      </div>
+    `;
+  }
+}
+
+/*************************************************************************
+ * 10B. CUMHURBAŞKANLIĞI ARAYÜZÜ (ÖZET, ADAY STÜDYOSU, MATRİS VE SKALA)
+ *************************************************************************/
+function populatePresidentialStaticSelectorsOnce() {
+  const newPartySel = document.getElementById('newPresCandPartySelect');
+  if (newPartySel) {
+    const prev = newPartySel.value;
+    const activeNonDiger = getActiveParties().filter((p) => p.id !== 'diger');
+    newPartySel.innerHTML =
+      '<option value="">Partisiz (Bağımsız)</option>' +
+      activeNonDiger.map((p) => `<option value="${p.id}">Ana Parti: ${p.short} (${escapeHtml(p.name)})</option>`).join('');
+    if (prev && activeNonDiger.some((p) => p.id === prev)) {
+      newPartySel.value = prev;
+    } else {
+      newPartySel.value = '';
+    }
+  }
+}
+
+function renderPresidentialTopCard() {
+  const presSim = state.presSim;
+  if (!presSim) return;
+
+  const ranked = presSim.nationalRanked;
+  const top1 = presSim.top1;
+  const top2 = presSim.top2;
+
+  const runoff = presSim.runoff;
+  const roundBadge = document.getElementById('presRoundStatusBadge');
+  if (roundBadge) {
+    if (presSim.firstRoundWinner) {
+      roundBadge.textContent = `🏆 1. Turda Kazandı: ${presSim.firstRoundWinner.cand.name} (%${presSim.firstRoundWinner.pct.toFixed(2)})`;
+      roundBadge.className =
+        'text-xs font-extrabold px-3 py-1 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-300 tabular-nums';
+    } else if (runoff && runoff.winner) {
+      roundBadge.textContent = `🏆 2. Turda Kazandı: ${runoff.winner.cand.name} (%${runoff.winner.pct.toFixed(2)}) · (1. Turda %50 Geçilemedi)`;
+      roundBadge.className =
+        'text-xs font-extrabold px-3 py-1 rounded-xl bg-indigo-50 text-indigo-950 border border-indigo-300 tabular-nums';
+    } else if (top1 && top2) {
+      roundBadge.textContent = `2. Tura Kaldı: ${top1.cand.name} (%${top1.pct.toFixed(1)}) vs ${top2.cand.name} (%${top2.pct.toFixed(1)})`;
+      roundBadge.className =
+        'text-xs font-extrabold px-3 py-1 rounded-xl bg-amber-50 text-amber-950 border border-amber-300 tabular-nums';
+    } else {
+      roundBadge.textContent = '—';
+    }
+  }
+
+  const barEl = document.getElementById('presBar');
+  if (barEl) {
+    barEl.innerHTML = ranked
+      .filter((item) => item.pct > 0.05)
+      .map(
+        (item) => `
+          <div
+            style="width:${item.pct.toFixed(3)}%; background:${item.cand.color}"
+            class="h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden transition-all duration-300 border-r border-white/25 last:border-0"
+            title="${escapeHtml(item.cand.name)}: %${item.pct.toFixed(2)}"
+          >
+            ${item.pct >= 7.0 ? `${escapeHtml(item.cand.name)} %${item.pct.toFixed(1)}` : ''}
+          </div>
+        `
+      )
+      .join('');
+  }
+
+  const ipfEl = document.getElementById('presIpfSummaryBar');
+  if (ipfEl) {
+    ipfEl.innerHTML = `
+      <span><strong>81 İl → Ulusal Hedef IPF:</strong> ${presSim.provIpfIterations} adım (maks hata %${presSim.provIpfMaxErrPct.toFixed(3)})</span>
+      <span>${presSim.candidates.length} Aday · ~${(presSim.totalValidVotes / 1e6).toFixed(1)}M geçerli oy${presSim.turnoutSummary?.turnout != null ? ` · Katılım %${presSim.turnoutSummary.turnout.toFixed(2)}` : ''} · ${presSim.elapsedMs.toFixed(1)} ms</span>
+    `;
+  }
+
+  const legEl = document.getElementById('presLegend');
+  if (legEl) {
+    legEl.innerHTML = ranked
+      .map((item) => {
+        const dp = item.cand.directPartyId ? PARTY_MAP[item.cand.directPartyId] : null;
+        const tagTxt = dp ? dp.short : 'Partisiz';
+        const isFocused = state.electionView === 'presidential' && state.presMapMode === 'candidate' && state.presMapCandId === item.id;
+        return `
+          <button
+            type="button"
+            data-pres-focus-cand="${escapeHtml(item.id)}"
+            title="${escapeHtml(item.cand.name)} oy dağılımını haritada görmek için tıklayın"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+              isFocused
+                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                : 'bg-slate-50 text-slate-900 border-slate-200/80 hover:border-violet-400'
+            }"
+          >
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.cand.color}"></span>
+            <span class="font-extrabold">${escapeHtml(item.cand.name)}</span>
+            <span class="font-black">%${item.pct.toFixed(2)}</span>
+            <span class="text-[10px] ${isFocused ? 'text-slate-300' : 'text-slate-500'}">· ${tagTxt} · ${item.provinceWins} İl</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  // 4 CB KPI Kartı
+  if (top1) {
+    document.getElementById('kpiPresLeaderValue').innerHTML = `
+      <span class="inline-flex items-center gap-1.5 min-w-0">
+        <span class="w-3 h-3 rounded-full shrink-0" style="background:${top1.cand.color}"></span>
+        <span class="truncate">${escapeHtml(top1.cand.name)}</span>
+      </span>
+    `;
+    document.getElementById('kpiPresLeaderSub').textContent = `Ülke Geneli: %${top1.pct.toFixed(2)} · ${top1.provinceWins} İl Birinciliği`;
+  }
+
+  const roundValEl = document.getElementById('kpiPresRoundValue');
+  const roundSubEl = document.getElementById('kpiPresRoundSub');
+  if (presSim.firstRoundWinner) {
+    roundValEl.innerHTML = `<span class="text-emerald-700">1. Turda Kazandı</span>`;
+    roundSubEl.textContent = runoff?.winner
+      ? `Olası 2. Tur: ${runoff.winner.cand.name} (%${runoff.winner.pct.toFixed(1)})`
+      : `%50 eşiğinin +${(top1.pct - 50).toFixed(2)} puan üzerinde`;
+  } else if (runoff?.winner) {
+    roundValEl.innerHTML = `<span class="text-indigo-700">2. Turda Kazandı</span>`;
+    roundSubEl.textContent = `${runoff.winner.cand.name} (%${runoff.winner.pct.toFixed(2)}) · 1. turda %50 altı`;
+  } else if (top1) {
+    roundValEl.innerHTML = `<span class="text-amber-700">2. Tura Kaldı</span>`;
+    roundSubEl.textContent = `%50'ye ${(50 - top1.pct).toFixed(2)} puan eksik`;
+  }
+
+  if (top1 && top2) {
+    const gap = top1.pct - top2.pct;
+    document.getElementById('kpiPresGapValue').textContent = `+${gap.toFixed(2)} puan`;
+    document.getElementById('kpiPresGapSub').textContent = `${top1.cand.name} (${top1.pct.toFixed(1)}) – ${top2.cand.name} (${top2.pct.toFixed(1)})`;
+  } else {
+    document.getElementById('kpiPresGapValue').textContent = '—';
+    document.getElementById('kpiPresGapSub').textContent = '—';
+  }
+
+  document.getElementById('kpiPresProvinceWinners').innerHTML = ranked
+    .filter((item) => item.provinceWins > 0)
+    .sort((a, b) => b.provinceWins - a.provinceWins)
+    .map(
+      (item) => `
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${item.cand.color}"></span>
+          <span class="max-w-[85px] truncate" title="${escapeHtml(item.cand.name)}">${escapeHtml(item.cand.name)}:</span><span class="shrink-0">${item.provinceWins}</span>
+        </span>
+      `
+    )
+    .join('');
+}
+
+function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = null) {
+  const sec = document.getElementById('presidentialRunoffSection');
+  const presSim = state.presSim;
+  const runoff = presSim?.runoff;
+  if (!sec) return;
+
+  if (!runoff) {
+    sec.classList.add('hidden');
+    return;
+  }
+
+  sec.classList.remove('hidden');
+
+  const fA = runoff.finalistA;
+  const fB = runoff.finalistB;
+  const wonR1 = runoff.wonInFirstRound;
+  const r2Win = runoff.winner;
+  const r2Gap = Math.abs(fA.pct - fB.pct);
+
+  // Başlık & Hangi Turda Kazanıldı Rozeti
+  const titleEl = document.getElementById('presRunoffTitle');
+  if (titleEl) {
+    titleEl.textContent = `🗳️ 2. Tur Paneli: ${fA.cand.name} vs ${fB.cand.name}`;
+  }
+
+  const decBadge = document.getElementById('presRunoffDecisionBadge');
+  if (decBadge) {
+    if (wonR1 && runoff.firstRoundWinner) {
+      decBadge.textContent = `🏆 1. Turda Kazandı: ${runoff.firstRoundWinner.cand.name} (%${runoff.firstRoundWinner.pct.toFixed(2)}) · Olası 2. Tur`;
+      decBadge.className =
+        'text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-300 tabular-nums';
+    } else {
+      decBadge.textContent = `🏆 2. Turda Kazandı: ${r2Win.cand.name} (%${r2Win.pct.toFixed(2)})`;
+      decBadge.className =
+        'text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-950 border border-indigo-300 tabular-nums';
+    }
+  }
+
+  // Haritada 2. Turu Göster butonu & 2. Tur Dağıtım Matrisi aç/kapa
+  const isShowingRunoffMap = state.electionView === 'presidential' && state.presRoundView === 2;
+  const mapBtn = document.getElementById('toggleRunoffMapBtn');
+  if (mapBtn) {
+    if (isShowingRunoffMap) {
+      mapBtn.textContent = '🗺️ Haritada 2. Tur Aktif (MV Haritasına Dön)';
+      mapBtn.className =
+        'px-2.5 py-1 rounded-lg font-bold bg-slate-900 hover:bg-slate-800 text-white transition shadow-xs';
+    } else {
+      mapBtn.textContent = '🗺️ Haritada 2. Turu Göster';
+      mapBtn.className =
+        'px-2.5 py-1 rounded-lg font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition shadow-xs';
+    }
+  }
+
+  const bodyEl = document.getElementById('presRunoffBody');
+  const toggleBodyBtn = document.getElementById('togglePresRunoffBodyBtn');
+  if (bodyEl) bodyEl.classList.toggle('hidden', !state.presRunoffOpen);
+  if (toggleBodyBtn) {
+    toggleBodyBtn.textContent = state.presRunoffOpen ? '▲ 2. Tur Dağıtım Matrisini Gizle' : '▼ 2. Tur Dağıtım Matrisini Aç';
+    toggleBodyBtn.className = state.presRunoffOpen
+      ? 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
+      : 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-indigo-50 text-indigo-900 border border-indigo-300 transition';
+  }
+
+  // 1. Turda %50 geçildiyse açıklayıcı üst bilgi şeridi (panel yine tam görünür)
+  const hypoEl = document.getElementById('presRunoffHypotheticalBanner');
+  if (hypoEl) {
+    if (wonR1 && runoff.firstRoundWinner) {
+      hypoEl.classList.remove('hidden');
+      hypoEl.innerHTML = `
+        <span>
+          <strong>Seçim 1. Turda Sonuçlandı:</strong> <strong>${escapeHtml(runoff.firstRoundWinner.cand.name)}</strong> ilk turda <strong>%${runoff.firstRoundWinner.pct.toFixed(2)}</strong> ile %50'yi geçti. Aşağıdaki sonuçlar <strong>olası bir 2. tur</strong> senaryosunu göstermektedir.
+        </span>
+        <span class="font-extrabold text-emerald-800">Olası 2. Tur: ${escapeHtml(r2Win.cand.name)} %${r2Win.pct.toFixed(2)}</span>
+      `;
+    } else {
+      hypoEl.classList.add('hidden');
+    }
+  }
+
+  // Başa baş finalist kartları
+  const h2hEl = document.getElementById('presRunoffHeadToHead');
+  if (h2hEl) {
+    const renderFinalistCard = (entry, slotLabel) => {
+      const isR2Win = r2Win.id === entry.id;
+      const isR1Win = wonR1 && runoff.firstRoundWinner?.id === entry.id;
+      const gainSign = entry.gain >= -0.005 ? '+' : '';
+      let statusPill = '';
+      if (isR1Win) {
+        statusPill = `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">🏆 1. Turda Kazandı</span>`;
+      } else if (!wonR1 && isR2Win) {
+        statusPill = `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-950 border border-indigo-300">🏆 2. Turda Kazandı</span>`;
+      } else if (wonR1 && isR2Win) {
+        statusPill = `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-300">Olası 2. Tur Lideri</span>`;
+      } else {
+        statusPill = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">${slotLabel}</span>`;
+      }
+
+      return `
+        <div class="p-3 rounded-xl border ${
+          isR2Win ? 'border-indigo-300 bg-indigo-50/40' : 'border-slate-200 bg-slate-50/60'
+        } flex items-center justify-between gap-2">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="w-3 h-3 rounded-full shrink-0" style="background:${entry.cand.color}"></span>
+              <span class="text-xs sm:text-sm font-extrabold text-slate-900 truncate">${escapeHtml(entry.cand.name)}</span>
+              ${statusPill}
+            </div>
+            <div class="text-[10.5px] text-slate-500">
+              1. Tur: <strong class="text-slate-700">%${entry.r1Pct.toFixed(2)}</strong>
+              <span class="${entry.gain >= 0 ? 'text-emerald-700' : 'text-rose-700'} font-bold">(${gainSign}${entry.gain.toFixed(2)})</span>
+              · ${entry.provinceWins} İl · ${entry.districtWins} İlçe
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-lg sm:text-xl font-black text-slate-950">%${entry.pct.toFixed(2)}</div>
+            <div class="text-[10px] font-bold ${isR2Win ? 'text-indigo-700' : 'text-slate-400'}">
+              ${isR2Win ? `+${r2Gap.toFixed(2)} puan fark` : `-${r2Gap.toFixed(2)} puan`}
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    h2hEl.innerHTML = renderFinalistCard(fA, '1. Tur Birincisi') + renderFinalistCard(fB, '1. Tur İkincisi');
+  }
+
+  // %50 Barajlı 2. Tur Yığılmış Çubuğu
+  const barEl = document.getElementById('presRunoffBar');
+  if (barEl) {
+    barEl.innerHTML = `
+      <div
+        style="width:${fA.pct.toFixed(3)}%; background:${fA.cand.color}"
+        class="h-full flex items-center justify-start px-2.5 text-[11px] font-black text-white overflow-hidden transition-all duration-200 border-r border-white/30"
+        title="${escapeHtml(fA.cand.name)}: %${fA.pct.toFixed(2)}"
+      >
+        ${fA.pct >= 14 ? `${escapeHtml(fA.cand.name)} %${fA.pct.toFixed(2)}` : `%${fA.pct.toFixed(1)}`}
+      </div>
+      <div
+        style="width:${fB.pct.toFixed(3)}%; background:${fB.cand.color}"
+        class="h-full flex items-center justify-end px-2.5 text-[11px] font-black text-white overflow-hidden transition-all duration-200"
+        title="${escapeHtml(fB.cand.name)}: %${fB.pct.toFixed(2)}"
+      >
+        ${fB.pct >= 14 ? `%${fB.pct.toFixed(2)} ${escapeHtml(fB.cand.name)}` : `%${fB.pct.toFixed(1)}`}
+      </div>
+    `;
+  }
+
+  if (!state.presRunoffOpen) return;
+
+  // 1. Tur aday oylarını 2. tura dağıtma satırları (odak korumalı)
+  const listEl = document.getElementById('presRunoffTransfersContainer');
+  if (!listEl) return;
+
+  // Elenen adaylar üstte, finalistler ortada, 1. tura katılmayanlar en altta
+  const orderedTransfers = [
+    ...runoff.transfersList.filter((t) => !t.isFinalist && !t.isNonPart),
+    ...runoff.transfersList.filter((t) => t.isFinalist),
+    ...runoff.transfersList.filter((t) => t.isNonPart),
+  ];
+  const ptsText = (t) => `+${formatVotesMillions(t.votesToA)} / +${formatVotesMillions(t.votesToB)}`;
+
+  const structKey = `${runoff.pairKey}|${fA.id}:${fA.cand.name}:${fA.cand.color}|${fB.id}:${fB.cand.name}:${fB.cand.color}|${orderedTransfers.map((t) => `${t.id}:${t.cand.name}:${t.cand.color}`).join(',')}`;
+
+  if (activeCandId && listEl.getAttribute('data-runoff-struct-key') === structKey) {
+    for (const t of orderedTransfers) {
+      const isActive = (k) => t.id === activeCandId && activeInputKind === k;
+      const inpA = listEl.querySelector(`[data-runoff-input-a="${t.id}"]`);
+      const inpB = listEl.querySelector(`[data-runoff-input-b="${t.id}"]`);
+      const inpN = listEl.querySelector(`[data-runoff-input-none="${t.id}"]`);
+      const sl = listEl.querySelector(`[data-runoff-slider="${t.id}"]`);
+      const ptsEl = listEl.querySelector(`[data-runoff-pts="${t.id}"]`);
+      if (inpA && !isActive('a')) inpA.value = Number(t.shareA.toFixed(1));
+      if (inpB && !isActive('b')) inpB.value = Number(t.shareB.toFixed(1));
+      if (inpN && !isActive('none')) inpN.value = Number(t.shareNone.toFixed(1));
+      if (sl && !isActive('slider')) sl.value = Number((100 - t.splitA).toFixed(1));
+      if (ptsEl) ptsEl.textContent = ptsText(t);
+    }
+    return;
+  }
+
+  listEl.setAttribute('data-runoff-struct-key', structKey);
+
+  const headerRowHtml = `
+    <div class="hidden md:grid grid-cols-12 items-center gap-2 px-2.5 py-1 text-[10px] font-bold text-slate-500 uppercase">
+      <div class="col-span-3">1. Tur Satırı</div>
+      <div class="col-span-5 flex items-center justify-between px-1">
+        <span class="inline-flex items-center gap-1 text-slate-800 normal-case">
+          <span class="w-2 h-2 rounded-full" style="background:${fA.cand.color}"></span>
+          <span>${escapeHtml(fA.cand.name)} (%)</span>
+        </span>
+        <span class="inline-flex items-center gap-1 text-slate-800 normal-case">
+          <span>${escapeHtml(fB.cand.name)} (%)</span>
+          <span class="w-2 h-2 rounded-full" style="background:${fB.cand.color}"></span>
+        </span>
+      </div>
+      <div class="col-span-2 text-center normal-case text-slate-800" title="Sandığa gitmeyecek yüzde">Hiçbiri (%)</div>
+      <div class="col-span-2 text-right">Katkı (Oy)</div>
+    </div>
+  `;
+
+  const rowsHtml = orderedTransfers
+    .map((t) => {
+      const rolePill = t.isNonPart
+        ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 border border-slate-300" title="Sandığa gitmeyen seçmen + 1. turda Hiçbiri diyenler">Katılmadı</span>`
+        : t.isFinalist
+          ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">${t.finalistSlot}. Finalist</span>`
+          : `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200">Elendi</span>`;
+      const sizeLbl = t.isNonPart ? `(${formatVotesMillions(t.r1Votes)})` : `(%${t.r1Pct.toFixed(2)})`;
+      const rowCls = t.isNonPart
+        ? 'border-slate-300 bg-slate-100/60'
+        : t.isFinalist
+          ? 'border-slate-200/80 bg-slate-50/50'
+          : 'border-indigo-200/80 bg-indigo-50/25';
+      const inpCls =
+        'pres-transfer-input w-14 px-1.5 py-0.5 text-right text-xs font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600';
+
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 p-2 rounded-xl border ${rowCls} tabular-nums">
+          <div class="md:col-span-3 flex items-center justify-between md:justify-start gap-1.5 min-w-0">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${t.cand.color}"></span>
+              <span class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(t.cand.name)}</span>
+              <span class="text-[11px] font-bold text-slate-500 shrink-0">${sizeLbl}</span>
+            </div>
+            ${rolePill}
+          </div>
+
+          <div class="md:col-span-5 flex items-center gap-2">
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="w-2 h-2 rounded-full md:hidden" style="background:${fA.cand.color}"></span>
+              <input type="number" min="0" max="100" step="1"
+                data-runoff-input-a="${escapeHtml(t.id)}"
+                value="${Number(t.shareA.toFixed(1))}"
+                class="${inpCls}"
+                title="${escapeHtml(t.cand.name)} satırından ${escapeHtml(fA.cand.name)} adayına gidecek %"
+              />
+            </div>
+            <input type="range" min="0" max="100" step="1"
+              data-runoff-slider="${escapeHtml(t.id)}"
+              value="${Number((100 - t.splitA).toFixed(1))}"
+              class="flex-1 min-w-[40px] h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+              title="Oy verecek kısmın bölüşümü: sola ${escapeHtml(fA.cand.name)}, sağa ${escapeHtml(fB.cand.name)} (Hiçbiri payı değişmez)"
+            />
+            <div class="flex items-center gap-1 shrink-0">
+              <input type="number" min="0" max="100" step="1"
+                data-runoff-input-b="${escapeHtml(t.id)}"
+                value="${Number(t.shareB.toFixed(1))}"
+                class="${inpCls}"
+                title="${escapeHtml(t.cand.name)} satırından ${escapeHtml(fB.cand.name)} adayına gidecek %"
+              />
+              <span class="w-2 h-2 rounded-full md:hidden" style="background:${fB.cand.color}"></span>
+            </div>
+          </div>
+
+          <div class="md:col-span-2 flex items-center justify-start md:justify-center gap-1">
+            <span class="text-[10px] font-bold text-slate-500 md:hidden">Hiçbiri</span>
+            <input type="number" min="0" max="100" step="1"
+              data-runoff-input-none="${escapeHtml(t.id)}"
+              value="${Number(t.shareNone.toFixed(1))}"
+              class="${inpCls} text-slate-600"
+              title="${escapeHtml(t.cand.name)} satırından sandığa gitmeyecek %"
+            />
+          </div>
+
+          <div class="md:col-span-2 text-right text-[10.5px] font-semibold text-slate-600 whitespace-nowrap" data-runoff-pts="${escapeHtml(t.id)}" title="${escapeHtml(fA.cand.name)} / ${escapeHtml(fB.cand.name)} adaylarına giden oy">
+            ${ptsText(t)}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const ts2 = runoff.turnoutSummary;
+  const noteHtml = ts2
+    ? `
+      <div class="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 leading-snug tabular-nums">
+        <strong class="text-slate-800">CB 2. tur katılımı: %${(ts2.turnout ?? 0).toFixed(2)}</strong>
+        <span class="text-slate-500">(1. tur: %${(ts2.r1Turnout ?? 0).toFixed(2)} · Meclis: %${(ts2.mvTurnout ?? 0).toFixed(2)})</span>
+        · Geçerli oy: ${formatVotesMillions(ts2.valid)}
+        ${ts2.valid < 1 ? '<div class="mt-1 font-bold text-rose-700">⚠️ 2. turda hiç geçerli oy kalmadı: tüm satırlar Hiçbiri.</div>' : ''}
+        <div class="text-[10px] text-slate-400 mt-0.5">Her satırda A + B + Hiçbiri = %100. Hiçbiri = sandığa gitmez. Kaydırıcı, oy verecek kısmın iki finalist arasındaki bölüşümünü değiştirir.</div>
+      </div>
+    `
+    : '';
+
+  listEl.innerHTML = headerRowHtml + rowsHtml + noteHtml;
+}
+
+function formatVotesMillions(v) {
+  const n = Number(v) || 0;
+  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} M`;
+  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} bin`;
+  return Math.round(n).toLocaleString('tr-TR');
+}
+
+function getPresMatrixColumns() {
+  return state.presCandidates.concat([PRES_NONE_PSEUDO]);
+}
+
+function getPresTransferCellValue(rowId, colId) {
+  if (rowId === PRES_NONPART_ID) {
+    const row = state.presNonVoterTransfers || {};
+    if (row[colId] === undefined) return colId === PRES_NONE_ID && Object.keys(row).length === 0 ? 100 : 0;
+    return Number(row[colId]) || 0;
+  }
+  return Number(state.presTransfers?.[rowId]?.[colId]) || 0;
+}
+
+/** Girilen (canlı) satır toplamı: adaylar + Hiçbiri. */
+function presTransferLiveRowSum(rowId) {
+  let sum = 0;
+  for (const c of getPresMatrixColumns()) sum += Math.max(0, getPresTransferCellValue(rowId, c.id));
+  return sum;
+}
+
+function renderPresidentialStudio(activeTransferKey = null) {
+  const presSim = state.presSim;
+  if (!presSim) return;
+
+  const bodyEl = document.getElementById('presStudioBody');
+  const toggleBtn = document.getElementById('togglePresStudioBtn');
+  if (bodyEl) bodyEl.classList.toggle('hidden', !state.presStudioOpen);
+  if (toggleBtn) {
+    toggleBtn.textContent = state.presStudioOpen ? '▲ Matrisi Gizle' : '▼ Aday & Dağıtım Matrisini Aç';
+    toggleBtn.className = state.presStudioOpen
+      ? 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
+      : 'px-2.5 py-1 rounded-lg font-bold bg-violet-700 hover:bg-violet-800 text-white border border-violet-700 transition shadow-xs';
+  }
+  if (!state.presStudioOpen) return;
+
+  // 1) Aday Kartları
+  const cardsEl = document.getElementById('presCandidatesGrid');
+  if (cardsEl) {
+    const activeNonDiger = getActiveParties().filter((p) => p.id !== 'diger');
+    const partyOptionsBase =
+      '<option value="">Partisiz (Bağımsız)</option>' +
+      activeNonDiger.map((p) => `<option value="${p.id}">${p.short} (${escapeHtml(p.name)})</option>`).join('');
+
+    const canDelete = state.presCandidates.length > 2;
+    cardsEl.innerHTML = state.presCandidates
+      .map((c) => {
+        const natPct = presSim.weightedNational[c.id] || 0;
+        const provWins = presSim.provinceWinnersCount[c.id] || 0;
+        const indirectList = presSim.candidateIndirectParties[c.id] || [];
+        const directP = c.directPartyId ? PARTY_MAP[c.directPartyId] : null;
+
+        const directBadge = directP
+          ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-950 border border-violet-200 text-[10px] font-bold">
+               <span class="w-1.5 h-1.5 rounded-full" style="background:${directP.color}"></span>
+               Ana: ${directP.short}
+             </span>`
+          : `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold">Partisiz</span>`;
+
+        const indirectBadges =
+          indirectList.length > 0
+            ? indirectList
+                .map((pid) => {
+                  const mp = PARTY_MAP[pid];
+                  const asn = presSim.partyAssignment[pid];
+                  const viaAll = asn?.viaAlliance ? ' ★' : '';
+                  const title = asn?.viaAlliance
+                    ? `${mp.short} (İttifak önceliğiyle dolaylı: ${asn.allianceName})`
+                    : `${mp.short} (Oy çoğunluğuyla dolaylı)`;
+                  return `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-950 border border-amber-200 text-[9.5px] font-semibold" title="${escapeHtml(title)}">
+                    <span class="w-1.5 h-1.5 rounded-full" style="background:${mp.color}"></span>
+                    ${mp.short}${viaAll}
+                  </span>`;
+                })
+                .join('')
+            : '<span class="text-[9.5px] text-slate-400">Dolaylı parti yok</span>';
+
+        return `
+          <div class="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/90 space-y-2 shadow-xs">
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                <input
+                  type="color"
+                  value="${c.color}"
+                  data-pres-cand-color="${escapeHtml(c.id)}"
+                  class="color-dot-input w-4 h-4 shrink-0"
+                  title="Aday rengini değiştir"
+                />
+                <input
+                  type="text"
+                  value="${escapeHtml(c.name)}"
+                  data-pres-cand-name="${escapeHtml(c.id)}"
+                  maxlength="28"
+                  class="w-full min-w-0 text-xs font-extrabold text-slate-900 bg-transparent border-b border-transparent focus:border-violet-500 focus:outline-none truncate"
+                  aria-label="Aday adı"
+                />
+              </div>
+              <div class="flex items-center gap-1 shrink-0 tabular-nums">
+                <span class="text-xs font-black text-violet-900 bg-white border border-violet-200 px-1.5 py-0.5 rounded-md">%${natPct.toFixed(2)}</span>
+                ${
+                  canDelete
+                    ? `<button type="button" data-pres-cand-delete="${escapeHtml(c.id)}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition" title="Adayı sil">✕</button>`
+                    : ''
+                }
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-1.5 text-[10.5px]">
+              <label class="text-slate-500 font-semibold shrink-0">Ana Parti:</label>
+              <select
+                data-pres-cand-party="${escapeHtml(c.id)}"
+                class="flex-1 min-w-0 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-[11px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-violet-500"
+              >
+                ${partyOptionsBase}
+              </select>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-200/70">
+              ${directBadge}
+              ${indirectBadges}
+              <span class="ml-auto text-[10px] font-bold text-slate-500 tabular-nums">${provWins} İl</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Select değerlerini ayarla
+    cardsEl.querySelectorAll('[data-pres-cand-party]').forEach((sel) => {
+      const cid = sel.getAttribute('data-pres-cand-party');
+      const cand = state.presCandidates.find((c) => c.id === cid);
+      if (cand) sel.value = cand.directPartyId || '';
+    });
+  }
+
+  // 2) Parti Tabanı -> Aday Dağıtım Matrisi (odak kaybı önleme destekli)
+  const matEl = document.getElementById('presTransferMatrixContainer');
+  if (!matEl) return;
+
+  const existingColsKey = matEl.getAttribute('data-cand-cols-key');
+  const activeParties = getActiveParties();
+  const currentColsKey = state.presCandidates.map((c) => `${c.id}:${c.name}:${c.color}:${c.directPartyId || ''}`).join('|') + '||' + activeParties.map((p) => p.id).join(',');
+
+  if (activeTransferKey && existingColsKey === currentColsKey && matEl.querySelector('table')) {
+    // Sadece satır toplamlarını, direkt/dolaylı rozetlerini ve odaklanmayan girdileri anlık güncelle
+    const fastRows = activeParties.map((p) => p.id).concat([PRES_NONPART_ID]);
+    for (const rowId of fastRows) {
+      const p = { id: rowId };
+      const sum = rowId === PRES_NONPART_ID ? presTransferLiveRowSum(rowId) : presTransferLiveRowSum(p.id);
+      const sumBadge = matEl.querySelector(`[data-pres-row-sum="${p.id}"]`);
+      if (sumBadge) {
+        const ok = Math.abs(sum - 100) <= 0.15;
+        sumBadge.textContent = `%${sum.toFixed(0)}`;
+        sumBadge.className = ok
+          ? 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums'
+          : 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 tabular-nums';
+      }
+      const asnCell = matEl.querySelector(`[data-pres-row-assign="${p.id}"]`);
+      if (asnCell) {
+        asnCell.innerHTML = formatPartyAssignmentPill(presSim, p.id);
+      }
+      for (const c of getPresMatrixColumns()) {
+        const key = `${p.id}|${c.id}`;
+        if (key === activeTransferKey) continue;
+        const inp = matEl.querySelector(`[data-pres-transfer="${key}"]`);
+        if (inp) {
+          inp.value = Number(getPresTransferCellValue(p.id, c.id).toFixed(1));
+        }
+      }
+    }
+    return;
+  }
+
+  matEl.setAttribute('data-cand-cols-key', currentColsKey);
+
+  const headCols = state.presCandidates
+    .map((c) => {
+      const dp = c.directPartyId ? PARTY_MAP[c.directPartyId] : null;
+      return `
+        <th class="py-2 px-2 text-center min-w-[92px]">
+          <div class="inline-flex items-center justify-center gap-1 max-w-[115px]">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.color}"></span>
+            <span class="truncate font-extrabold text-slate-800">${escapeHtml(c.name)}</span>
+          </div>
+          <div class="text-[9px] font-semibold text-slate-400 normal-case">${dp ? dp.short : 'Partisiz'}</div>
+        </th>
+      `;
+    })
+    .join('') + `
+        <th class="py-2 px-2 text-center min-w-[80px] bg-slate-100/70">
+          <div class="inline-flex items-center justify-center gap-1">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${PRES_NONE_COLOR}"></span>
+            <span class="font-extrabold text-slate-800 normal-case">Hiçbiri</span>
+          </div>
+          <div class="text-[9px] font-semibold text-slate-400 normal-case">Sandığa gitmez</div>
+        </th>
+      `;
+
+  const noneCellHtml = (rowId, rowLabel) => {
+    const val = getPresTransferCellValue(rowId, PRES_NONE_ID);
+    return `
+          <td class="py-1.5 px-1.5 text-center bg-slate-50/70">
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              data-pres-transfer="${rowId}|${PRES_NONE_ID}"
+              value="${Number(val.toFixed(1))}"
+              class="pres-transfer-input w-16 px-1.5 py-1 text-right text-xs font-bold rounded-lg border border-slate-300 bg-white text-slate-600 focus:ring-slate-900 focus:outline-none focus:ring-2 tabular-nums"
+              title="${rowLabel} içinden sandığa gitmeyecek (hiçbir adaya oy vermeyecek) yüzde"
+            />
+          </td>
+        `;
+  };
+
+  const rowsHtml = activeParties.map((p) => {
+    const natPct = state.sim?.weightedNational?.[p.id] || 0;
+    const sum = presTransferLiveRowSum(p.id);
+    const sumOk = Math.abs(sum - 100) <= 0.15;
+    const assign = presSim.partyAssignment[p.id];
+
+    const cellsHtml = state.presCandidates
+      .map((c) => {
+        const val = getPresTransferCellValue(p.id, c.id);
+        const isHome = assign && assign.candId === c.id;
+        return `
+          <td class="py-1.5 px-1.5 text-center ${isHome ? 'bg-violet-50/50' : ''}">
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              data-pres-transfer="${p.id}|${escapeHtml(c.id)}"
+              value="${Number(val.toFixed(1))}"
+              class="pres-transfer-input w-16 px-1.5 py-1 text-right text-xs font-bold rounded-lg border ${
+                isHome
+                  ? 'border-violet-300 bg-white text-violet-950 focus:ring-violet-600'
+                  : 'border-slate-200 bg-white text-slate-800 focus:ring-slate-900'
+              } focus:outline-none focus:ring-2 tabular-nums"
+              title="${p.short} seçmeninin ${escapeHtml(c.name)} adayına gidecek yüzdesi${isHome ? ' (Kendi/Dolaylı Adayı)' : ''}"
+            />
+          </td>
+        `;
+      })
+      .join('');
+
+    return `
+      <tr class="hover:bg-slate-50/70">
+        <td class="py-1.5 px-2.5 whitespace-nowrap">
+          <div class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+            <span class="font-extrabold text-slate-900">${p.short}</span>
+            <span class="text-[10px] font-semibold text-slate-400 tabular-nums">(%${natPct.toFixed(1)})</span>
+          </div>
+        </td>
+        <td class="py-1.5 px-2 whitespace-nowrap" data-pres-row-assign="${p.id}">
+          ${formatPartyAssignmentPill(presSim, p.id)}
+        </td>
+        ${cellsHtml}
+        ${noneCellHtml(p.id, `${p.short} seçmeni`)}
+        <td class="py-1.5 px-2 text-right whitespace-nowrap">
+          <div class="inline-flex items-center gap-1">
+            <span data-pres-row-sum="${p.id}" class="text-[10px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${
+              sumOk
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-300'
+            }">%${sum.toFixed(0)}</span>
+            <button
+              type="button"
+              data-pres-norm-row="${p.id}"
+              class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 transition"
+              title="Bu satırı %100'e orantılı dengele"
+            >
+              100
+            </button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  // Katılmayanlar satırı (seçmen − meclis simülasyonunda oy kullanan)
+  const ts = presSim.turnoutSummary || null;
+  const nvSum = presTransferLiveRowSum(PRES_NONPART_ID);
+  const nvOk = Math.abs(nvSum - 100) <= 0.15;
+  const nonPartCells = state.presCandidates
+    .map((c) => {
+      const val = getPresTransferCellValue(PRES_NONPART_ID, c.id);
+      return `
+          <td class="py-1.5 px-1.5 text-center">
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              data-pres-transfer="${PRES_NONPART_ID}|${escapeHtml(c.id)}"
+              value="${Number(val.toFixed(1))}"
+              class="pres-transfer-input w-16 px-1.5 py-1 text-right text-xs font-bold rounded-lg border border-slate-200 bg-white text-slate-800 focus:ring-slate-900 focus:outline-none focus:ring-2 tabular-nums"
+              title="Meclis seçiminde oy kullanmayan seçmenlerin ${escapeHtml(c.name)} adayına gidecek yüzdesi"
+            />
+          </td>
+        `;
+    })
+    .join('');
+  const nonPartRowHtml = `
+      <tr class="bg-slate-50/80 border-t-2 border-slate-200">
+        <td class="py-1.5 px-2.5 whitespace-nowrap">
+          <div class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${PRES_NONE_COLOR}"></span>
+            <span class="font-extrabold text-slate-900">Katılmayanlar</span>
+            <span class="text-[10px] font-semibold text-slate-400 tabular-nums">${ts ? `(${formatVotesMillions(ts.nonVoterPool)} seçmen)` : ''}</span>
+          </div>
+        </td>
+        <td class="py-1.5 px-2 whitespace-nowrap text-[10px] text-slate-500" title="Seçmen sayısından meclis simülasyonunda oy kullananlar çıkarılır; kalan kitle bu satırdaki oranlarla dağıtılır">MV'de oy kullanmayan</td>
+        ${nonPartCells}
+        ${noneCellHtml(PRES_NONPART_ID, 'Meclis seçiminde oy kullanmayanlar')}
+        <td class="py-1.5 px-2 text-right whitespace-nowrap">
+          <div class="inline-flex items-center gap-1">
+            <span data-pres-row-sum="${PRES_NONPART_ID}" class="text-[10px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${
+              nvOk ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-900 border-amber-300'
+            }">%${nvSum.toFixed(0)}</span>
+            <button
+              type="button"
+              data-pres-norm-row="${PRES_NONPART_ID}"
+              class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 transition"
+              title="Bu satırı %100'e orantılı dengele"
+            >
+              100
+            </button>
+          </div>
+        </td>
+      </tr>
+    `;
+
+  const footerCols = state.presCandidates
+    .map(
+      (c) => `
+        <td class="py-2 px-2 text-center font-black text-violet-950 tabular-nums" data-pres-col-total="${escapeHtml(c.id)}">
+          %${(presSim.nationalTargets[c.id] || 0).toFixed(2)}
+        </td>
+      `
+    )
+    .join('') + `
+        <td class="py-2 px-2 text-center font-bold text-slate-600 tabular-nums bg-slate-100/60" title="Sandığa gitmeyen toplam seçmen (Hiçbiri diyen parti seçmenleri + gelmeyen katılmayanlar)">
+          ${ts ? formatVotesMillions(ts.noneTotal) : '—'}
+        </td>
+      `;
+  const turnoutNoteHtml = ts
+    ? `
+      <div class="mt-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 leading-snug tabular-nums">
+        <strong class="text-slate-800">CB 1. tur katılımı: %${(ts.turnout ?? 0).toFixed(2)}</strong>
+        <span class="text-slate-500">(Meclis: %${(ts.mvTurnout ?? 0).toFixed(2)})</span>
+        · Geçerli oy: ${formatVotesMillions(ts.valid)}
+        · Hiçbiri diyen parti seçmeni: ${formatVotesMillions(ts.nonePartyVotes)}
+        · Katılmayanlardan oy veren: ${formatVotesMillions(ts.nonVoterJoined)}
+        ${ts.valid < 1 ? '<div class="mt-1 font-bold text-rose-700">⚠️ Hiç geçerli oy kalmadı: tüm satırlar Hiçbiri. Sonuçlar anlamsızdır; en az bir satırda adaylara pay verin.</div>' : ''}
+        <div class="text-[10px] text-slate-400 mt-0.5">Hiçbiri = sandığa gitmez. Geçersiz oy oranı meclis simülasyonundakiyle aynı kabul edilir. Aday yüzdeleri geçerli oylar üzerindendir.</div>
+      </div>
+    `
+    : '';
+
+  matEl.innerHTML = `
+    <table class="w-full text-xs text-left border-collapse tabular-nums">
+      <thead class="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+        <tr>
+          <th class="py-2 px-2.5">Parti (Ulusal)</th>
+          <th class="py-2 px-2">Atanan Aday</th>
+          ${headCols}
+          <th class="py-2 px-2 text-right">Toplam</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">${rowsHtml}${nonPartRowHtml}</tbody>
+      <tfoot class="bg-violet-50/70 border-t-2 border-violet-200 text-xs">
+        <tr>
+          <td class="py-2 px-2.5 font-extrabold text-violet-950" colspan="2">Ülke Geneli CB 1. Tur (Geçerli Oy %)</td>
+          ${footerCols}
+          <td class="py-2 px-2 text-right font-extrabold text-violet-950">%100.0</td>
+        </tr>
+      </tfoot>
+    </table>
+    ${turnoutNoteHtml}
+  `;
+}
+
+function formatPartyAssignmentPill(presSim, partyId) {
+  const asn = presSim.partyAssignment[partyId];
+  if (!asn) return '<span class="text-[10px] text-slate-400">—</span>';
+  const cand = presSim.candById[asn.candId];
+  if (!cand) return '—';
+  if (asn.type === 'direct') {
+    return `
+      <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-950 border border-violet-200 text-[10px] font-bold">
+        <span class="w-2 h-2 rounded-full shrink-0" style="background:${cand.color}"></span>
+        <span>Direkt: ${escapeHtml(cand.name)}</span>
+      </span>
+    `;
+  }
+  const allTag = asn.viaAlliance ? ` · İttifak` : '';
+  return `
+    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-950 border border-amber-200 text-[10px] font-semibold" title="${asn.viaAlliance ? `İttifak önceliği (${escapeHtml(asn.allianceName)})` : 'En çok oy verdiği aday'}">
+      <span class="w-2 h-2 rounded-full shrink-0" style="background:${cand.color}"></span>
+      <span>Dolaylı${allTag}: ${escapeHtml(cand.name)}</span>
+    </span>
+  `;
+}
+
+function renderMainMapPresLegend() {
+  const presSim = getActivePresData();
+  const legendEl = document.getElementById('mapPresLegendBar');
+  const selWrap = document.getElementById('presMapCandSelectWrap');
+  const selDot = document.getElementById('presMapCandSelectDot');
+  const selEl = document.getElementById('presMapCandSelect');
+  if (!legendEl || !presSim) return;
+
+  if (state.electionView !== 'presidential') {
+    legendEl.classList.add('hidden');
+    return;
+  }
+
+  document.querySelectorAll('.pres-map-mode-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-pres-map-mode') === state.presMapMode;
+    btn.className = active
+      ? 'pres-map-mode-btn px-2 py-1 rounded-md font-bold bg-violet-700 text-white shadow-xs transition'
+      : 'pres-map-mode-btn px-2 py-1 rounded-md font-semibold text-violet-900 hover:bg-violet-100 transition';
+  });
+
+  const isSingle = state.presMapMode === 'candidate';
+  const activeCid = presSim.candById[state.presMapCandId] ? state.presMapCandId : presSim.candIds[0];
+  if (state.presMapCandId !== activeCid) state.presMapCandId = activeCid;
+  const activeCand = presSim.candById[activeCid];
+
+  if (selEl) {
+    selEl.innerHTML = presSim.candidates
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
+      .join('');
+    selEl.value = activeCid;
+  }
+  if (selWrap) selWrap.classList.toggle('hidden', !isSingle);
+  if (selDot && activeCand) selDot.style.background = activeCand.color;
+
+  const isDistLevel = state.mapLevel === 'district';
+  const unitName = isDistLevel ? 'ilçe' : 'il';
+  const pillsHtml = [
+    `<button
+      type="button"
+      data-main-pres-pick="winner"
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${
+        state.presMapMode === 'winner'
+          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+          : 'bg-white text-slate-700 border-violet-200 hover:border-violet-400'
+      }"
+    >
+      <span>Kazanan Aday</span>
+    </button>`,
+    ...presSim.candidates.map((c) => {
+      const active = isSingle && c.id === activeCid;
+      return `
+        <button
+          type="button"
+          data-main-pres-pick="${escapeHtml(c.id)}"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${
+            active
+              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+              : 'bg-white text-slate-700 border-violet-200 hover:border-violet-400'
+          }"
+        >
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.color}"></span>
+          <span>${escapeHtml(c.name)}</span>
+        </button>
+      `;
+    }),
+  ].join('');
+
+  legendEl.classList.remove('hidden');
+
+  if (isSingle && activeCand) {
+    const stats = computeMainMapPresStats(presSim, activeCid, isDistLevel);
+    const scale = buildPartyColorScale(activeCand.color, stats.minVal, stats.maxVal);
+    const midVal = (stats.minVal + stats.maxVal) / 2;
+
+    legendEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-violet-200 font-extrabold text-slate-900">
+            <span class="w-2.5 h-2.5 rounded-full" style="background:${activeCand.color}"></span>
+            <span>${escapeHtml(activeCand.name)}</span>
+            <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
+          </span>
+          <span class="text-slate-600">
+            1. olduğu ${unitName}: <strong class="text-slate-900">${stats.firstCount} / ${stats.totalCount}</strong>
+          </span>
+          <span class="text-slate-300">|</span>
+          <span class="text-slate-600">
+            En yüksek: <strong class="text-slate-900">%${stats.maxVal.toFixed(2)}</strong> (${escapeHtml(stats.maxLabel)})
+          </span>
+          <span class="text-slate-600">
+            · En düşük: <strong class="text-slate-900">%${stats.minVal.toFixed(2)}</strong> (${escapeHtml(stats.minLabel)})
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2 min-w-[200px] sm:min-w-[240px]">
+          <span class="text-[10px] font-bold text-slate-500">%${stats.minVal.toFixed(1)}</span>
+          <div class="flex-1">
+            <div class="party-scale-bar w-full" style="background:${scale.gradientCss}"></div>
+            <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
+              <span>Düşük</span>
+              <span>%${midVal.toFixed(1)}</span>
+              <span>Yüksek</span>
+            </div>
+          </div>
+          <span class="text-[10px] font-bold text-slate-800">%${stats.maxVal.toFixed(1)}</span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-violet-200/70">
+        <span class="text-[10px] font-bold text-violet-900 mr-1">CB Harita Görünümü:</span>
+        ${pillsHtml}
+      </div>
+    `;
+  } else {
+    const winCounts = isDistLevel ? presSim.districtSummary.winnersCount : presSim.provinceWinnersCount;
+    const winChips = presSim.candidates
+      .filter((c) => (winCounts[c.id] || 0) > 0)
+      .sort((a, b) => (winCounts[b.id] || 0) - (winCounts[a.id] || 0))
+      .map(
+        (c) => `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-violet-200 font-bold text-slate-800">
+            <span class="w-2 h-2 rounded-full" style="background:${c.color}"></span>
+            <span>${escapeHtml(c.name)}: ${winCounts[c.id]}</span>
+          </span>
+        `
+      )
+      .join('');
+
+    legendEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-extrabold text-violet-950">${isDistLevel ? '973 İlçe' : '81 İl'} CB Birincilikleri:</span>
+          ${winChips}
+        </div>
+        <span class="text-[10.5px] font-semibold text-violet-900">
+          ${
+            presSim.isRunoff
+              ? presSim.wonInFirstRound
+                ? `1. Turda Kazandı (${escapeHtml(presSim.firstRoundWinner.cand.name)}) · Olası 2. Tur: ${escapeHtml(presSim.winner.cand.name)} (%${presSim.winner.pct.toFixed(2)})`
+                : `2. Turda Kazandı: ${escapeHtml(presSim.winner.cand.name)} (%${presSim.winner.pct.toFixed(2)})`
+              : presSim.firstRoundWinner
+                ? `1. Turda Kazandı: ${escapeHtml(presSim.firstRoundWinner.cand.name)} (%${presSim.firstRoundWinner.pct.toFixed(2)})`
+                : '1. Turda %50 Geçilemedi (2. Tura Kaldı)'
+          }
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-violet-200/70">
+        <span class="text-[10px] font-bold text-violet-900 mr-1">Tek Aday Odakla:</span>
+        ${pillsHtml}
+      </div>
+    `;
+  }
+}
+
+function renderSummaryCards() {
+  const sim = state.sim;
+  const baseSeats = state.baseSeats;
+  const isPresView = state.electionView === 'presidential' && Boolean(state.presSim);
+
+  // Birleşik görünüm: Milletvekili ve Cumhurbaşkanlığı özetleri aynı sekmede birlikte görünür.
+  // Harita üst düğmeleri yalnızca harita & detay görünümünü (MV / CB 1. Tur / CB 2. Tur) seçer.
+  const activeMapDataset = !isPresView ? 'parliament' : state.presRoundView === 2 ? 'pres2' : 'pres1';
+  document.querySelectorAll('.map-dataset-btn').forEach((btn) => {
+    const ds = btn.getAttribute('data-map-dataset');
+    const active = ds === activeMapDataset;
+    if (ds === 'parliament') {
+      btn.className = active
+        ? 'map-dataset-btn px-2.5 py-0.5 rounded-md font-extrabold bg-slate-900 text-white shadow-xs transition'
+        : 'map-dataset-btn px-2.5 py-0.5 rounded-md font-bold text-slate-700 hover:bg-slate-200/70 transition';
+    } else if (ds === 'pres1') {
+      btn.className = active
+        ? 'map-dataset-btn px-2.5 py-0.5 rounded-md font-extrabold bg-violet-700 text-white shadow-xs transition'
+        : 'map-dataset-btn px-2.5 py-0.5 rounded-md font-bold text-violet-900 hover:bg-violet-100 transition';
+    } else {
+      btn.className = active
+        ? 'map-dataset-btn px-2.5 py-0.5 rounded-md font-extrabold bg-indigo-600 text-white shadow-xs transition'
+        : 'map-dataset-btn px-2.5 py-0.5 rounded-md font-bold text-indigo-900 hover:bg-indigo-100 transition';
+    }
+  });
+
+  const parlMapCtrls = document.getElementById('parlMapModeControls');
+  const presMapCtrls = document.getElementById('presMapModeControls');
+  if (parlMapCtrls) parlMapCtrls.classList.toggle('hidden', isPresView);
+  if (presMapCtrls) presMapCtrls.classList.toggle('hidden', !isPresView);
+
+  // CB 1. Tur, CB 2. Tur ve CB Stüdyo başlık/özetlerini her zaman güncel tut
+  if (state.presSim) {
+    renderPresidentialTopCard();
+    renderPresidentialRunoffPanel();
+    renderPresidentialStudio();
+  }
+  const isMilliBakiye = sim.seatSystem === 'milliBakiye';
+  const hasAlliances = sim.allianceStats && sim.allianceStats.length > 0;
+  const modeSuffix = hasAlliances
+    ? sim.allianceMode === 'allianceSeats'
+      ? ' · İttifak Bazlı'
+      : ' · Baraj İttifakı'
+    : '';
+
+  document.getElementById('parliamentCardTitle').textContent = isMilliBakiye
+    ? `TBMM Tahmini (600 MV · Milli Bakiye${modeSuffix})`
+    : `TBMM Tahmini (600 MV · D'Hondt${modeSuffix})`;
+
+  document.querySelectorAll('.seat-system-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-seat-system') === state.seatSystem;
+    btn.className = active
+      ? 'seat-system-btn px-2.5 py-1 rounded-lg font-bold bg-slate-900 text-white shadow-xs transition'
+      : 'seat-system-btn px-2.5 py-1 rounded-lg font-semibold text-slate-600 hover:bg-slate-200/70 transition';
+  });
+
+  document.querySelectorAll('.map-mode-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-map-mode') === state.mapMode;
+    btn.className = active
+      ? 'map-mode-btn px-2 py-1 rounded-md font-bold bg-slate-900 text-white transition'
+      : 'map-mode-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition';
+  });
+
+  document.querySelectorAll('.map-level-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-map-level') === state.mapLevel;
+    btn.className = active
+      ? 'map-level-btn px-2.5 py-0.5 rounded-md font-bold bg-slate-900 text-white shadow-xs transition'
+      : 'map-level-btn px-2.5 py-0.5 rounded-md font-semibold text-indigo-900 hover:bg-indigo-100 transition';
+  });
+
+  const isDistLevel = state.mapLevel === 'district';
+  const zoomedPid = !isDistLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
+  const zoomedProvObj = zoomedPid ? PROVINCE_MAP[zoomedPid] : null;
+  const exitZoomBtn = document.getElementById('mapExitProvinceZoomBtn');
+  if (exitZoomBtn) {
+    exitZoomBtn.classList.toggle('hidden', !zoomedProvObj);
+    if (zoomedProvObj) {
+      exitZoomBtn.textContent = `← ${zoomedProvObj.name} İlçelerinden Çık`;
+    }
+  }
+  const isMapPartyMode = state.mapMode === 'party';
+  const isMapAllianceMode = state.mapMode === 'alliance';
+  const activeMapParty = PARTY_MAP[state.mapPartyId] || PARTIES[0];
+  const focusedAllianceObj =
+    isMapAllianceMode && state.mapAllianceFocusId && state.mapAllianceFocusId !== 'all'
+      ? state.alliances.find((a) => a.id === state.mapAllianceFocusId && a.members.length > 0) || null
+      : null;
+  const mapTitleEl = document.getElementById('mapTitle');
+  const mapSubEl = document.getElementById('mapSubtitle');
+  if (isPresView) {
+    const pSim = getActivePresData();
+    const roundLbl = pSim.isRunoff ? '2. Tur' : '1. Tur';
+    const isSinglePres = state.presMapMode === 'candidate';
+    const actCand = pSim.candById[state.presMapCandId] || pSim.candidates[0];
+    if (mapTitleEl) {
+      if (zoomedProvObj) {
+        const dCnt = pSim.districtDemos?.[zoomedPid]?.districts?.length || 0;
+        mapTitleEl.textContent = isSinglePres && actCand
+          ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · CB ${roundLbl} · ${actCand.name}`
+          : `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe) · CB ${roundLbl}`;
+      } else {
+        mapTitleEl.textContent = isSinglePres && actCand
+          ? `${isDistLevel ? '973 İlçe' : '81 İl'} · CB ${roundLbl} · ${actCand.name} Oy Dağılımı`
+          : `${isDistLevel ? '973 İlçe' : '81 İl'} · Cumhurbaşkanlığı ${roundLbl} Haritası`;
+      }
+    }
+    if (mapSubEl) {
+      if (zoomedProvObj) {
+        mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçe üzerine gelerek oy oranlarını görün, başka bir ile tıklayarak o ile geçin.`;
+      } else {
+        mapSubEl.textContent = isSinglePres && actCand
+          ? `${actCand.name} adayının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} CB ${roundLbl} oy yoğunluğu (açıktan koyuya).`
+          : `Cumhurbaşkanlığı ${roundLbl} sonuçlarına göre ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} 1. adaylar; tıklayarak o ile yakınlaşıp ilçelerini görün.`;
+      }
+    }
+    const pLeg = document.getElementById('mapPartyLegendBar');
+    const aLeg = document.getElementById('mapAllianceLegendBar');
+    if (pLeg) pLeg.classList.add('hidden');
+    if (aLeg) aLeg.classList.add('hidden');
+    renderMainMapPresLegend();
+  } else {
+    if (mapTitleEl) {
+      if (zoomedProvObj) {
+        const dCnt = sim.districtDemos?.[zoomedPid]?.districts?.length || 0;
+        if (isMapPartyMode) {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${activeMapParty.short} Oy Dağılımı`;
+        } else if (isMapAllianceMode) {
+          mapTitleEl.textContent = focusedAllianceObj
+            ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${focusedAllianceObj.name}`
+            : `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · İttifak Görünümü`;
+        } else {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe)`;
+        }
+      } else if (isMapPartyMode) {
+        mapTitleEl.textContent = isDistLevel
+          ? `973 İlçe · ${activeMapParty.short} Oy Dağılımı`
+          : `81 İl · ${activeMapParty.short} Oy Dağılımı`;
+      } else if (isMapAllianceMode) {
+        mapTitleEl.textContent = focusedAllianceObj
+          ? isDistLevel
+            ? `973 İlçe · ${focusedAllianceObj.name} Oy Dağılımı`
+            : `81 İl · ${focusedAllianceObj.name} Oy Dağılımı`
+          : isDistLevel
+            ? '973 İlçe · İttifak Bazlı Seçim Haritası'
+            : '81 İl · İttifak Bazlı Seçim Haritası';
+      } else {
+        mapTitleEl.textContent = isDistLevel
+          ? 'Türkiye Geneli İlçe Seçim Haritası (973 İlçe)'
+          : '81 İl Seçim Haritası';
+      }
+    }
+    if (mapSubEl) {
+      if (zoomedProvObj) {
+        mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçeye tıklayarak detay tablosunda seçebilir, başka ile tıklayarak geçiş yapabilirsiniz.`;
+      } else if (isMapPartyMode) {
+        mapSubEl.textContent = isDistLevel
+          ? `${activeMapParty.name} partisinin 973 ilçedeki oy yoğunluğu (açıktan koyuya). Bir ilçeye tıklayarak il detayını açabilirsiniz.`
+          : `${activeMapParty.name} partisinin 81 ildeki oy yoğunluğu ve kazandığı milletvekilleri (açıktan koyuya).`;
+      } else if (isMapAllianceMode) {
+        mapSubEl.textContent = focusedAllianceObj
+          ? `${focusedAllianceObj.name} ittifakının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} toplam oy yoğunluğu (açıktan koyuya).`
+          : `İttifakların ve bağımsız partilerin ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} toplam oyuna göre 1. olan bloklar ve ittifak bazlı vekiller.`;
+      } else {
+        mapSubEl.textContent = isDistLevel
+          ? '973 ilçenin tamamını ülke genelinde görün; fare tekerleğiyle yakınlaştırın, bir ilçeye tıklayarak o ile yakınlaşın.'
+          : 'İllerin üzerine gelerek oy ve vekil dağılımını görün; tıklayarak o ile yakınlaşıp ilçelerini haritada inceleyin.';
+      }
+    }
+    renderMainMapPartyLegend();
+    renderMainMapAllianceLegend();
+    const prLeg = document.getElementById('mapPresLegendBar');
+    if (prLeg) prLeg.classList.add('hidden');
+  }
+
+  const dotSel = document.getElementById('seatDotSizeSelect');
+  if (dotSel) {
+    const disableDots = isDistLevel || isPresView || Boolean(zoomedPid);
+    dotSel.disabled = disableDots;
+    dotSel.classList.toggle('opacity-50', disableDots);
+    dotSel.classList.toggle('cursor-not-allowed', disableDots);
+  }
+
+  const distPanelToggle = document.getElementById('showProvinceDistrictPanelToggle');
+  if (distPanelToggle) distPanelToggle.checked = state.showProvinceDistrictPanel;
+  const distLabelsToggle = document.getElementById('showDistrictLabelsToggle');
+  if (distLabelsToggle) distLabelsToggle.checked = state.showDistrictLabels;
+
+  const natDistBar = document.getElementById('nationalDistrictSummaryBar');
+  if (natDistBar) {
+    if (!isPresView && isDistLevel && sim.districtSummary) {
+      const ds = sim.districtSummary;
+      const winHtml = getActiveParties().filter((p) => (ds.winnersCount[p.id] || 0) > 0)
+        .sort((a, b) => ds.winnersCount[b.id] - ds.winnersCount[a.id])
+        .map(
+          (p) => `
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-indigo-200 font-bold text-slate-800">
+              <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+              <span>${p.short}: ${ds.winnersCount[p.id]}</span>
+            </span>
+          `
+        )
+        .join('');
+      natDistBar.classList.remove('hidden');
+      natDistBar.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-extrabold text-indigo-950">973 İlçe Birincilikleri:</span>
+          ${winHtml}
+          <span class="text-indigo-300">|</span>
+          <span>El Değiştiren: <strong>${ds.flippedDistrictsTotal} / ${ds.totalDistricts}</strong></span>
+        </div>
+        <span class="text-[10.5px] font-semibold text-indigo-900">
+          Veri Kapsamı: <strong>${ds.realDataProvinces}</strong> il 2023 Gerçek · <strong>${ds.placeholderProvinces}</strong> il Yer Tutucu
+        </span>
+      `;
+    } else {
+      natDistBar.classList.add('hidden');
+    }
+  }
+
+  // Milli Bakiye özet çubuğu
+  const mbBarEl = document.getElementById('nationalRemainderSummaryBar');
+  if (isMilliBakiye) {
+    mbBarEl.classList.remove('hidden');
+    const overhangTxt =
+      sim.totalOverhang > 0
+        ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">Korumalı Birincilik İstisnası: +${sim.totalOverhang}</span>`
+        : '';
+    mbBarEl.innerHTML = `
+      <div class="flex flex-wrap items-center gap-2">
+        <span><strong>Direkt:</strong> ${sim.stage1TotalSeats} MV</span>
+        <span>·</span>
+        <span><strong>3. Aşama Eksiltme:</strong> ${sim.deductedTotalSeats} MV</span>
+        <span>·</span>
+        <span><strong>4. Aşama Milli Bakiye:</strong> ${sim.nationalRemainderPool} MV</span>
+        ${overhangTxt}
+      </div>
+      <span class="font-bold text-indigo-800">${
+        sim.hasMultiMemberAlliance
+          ? `Ort. İttifak Kota Yakınlığı: %${sim.mbAvgProximityPct.toFixed(1)} · Parti Ort.: %${(sim.mbAvgPartyProximityPct ?? sim.mbAvgProximityPct).toFixed(1)}`
+          : `Ort. Kota Yakınlığı: %${sim.mbAvgProximityPct.toFixed(1)}`
+      }</span>
+    `;
+  } else {
+    mbBarEl.classList.add('hidden');
+  }
+
+  // İttifak özet şeridi
+  const allianceBarEl = document.getElementById('allianceSummaryBar');
+  if (hasAlliances) {
+    allianceBarEl.classList.remove('hidden');
+    allianceBarEl.innerHTML = [
+      `<span class="font-bold text-amber-900 mr-0.5">İttifaklar:</span>`,
+      ...sim.allianceStats
+        .slice()
+        .sort((a, b) => b.totalSeats - a.totalSeats)
+        .map((a) => {
+          const isFocused = state.electionView === 'parliament' && state.mapMode === 'alliance' && state.mapAllianceFocusId === a.id;
+          return `
+          <button
+            type="button"
+            data-alliance-focus-chip="${escapeHtml(a.id)}"
+            title="${escapeHtml(a.name)} oy dağılımını haritalarda görmek için tıklayın"
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold transition cursor-pointer ${
+              isFocused
+                ? 'bg-slate-900 text-white border border-slate-900 shadow-xs'
+                : 'bg-white text-slate-800 border border-amber-200 hover:border-amber-400'
+            }"
+          >
+            <span class="w-2 h-2 rounded-full" style="background:${a.color}"></span>
+            <span>${escapeHtml(a.name)}: <strong class="${isFocused ? 'text-white' : 'text-slate-950'}">${a.totalSeats} MV</strong> (%${a.totalPct.toFixed(1)})</span>
+          </button>`;
+        }),
+    ].join('');
+  } else {
+    allianceBarEl.classList.add('hidden');
+  }
+
+  // Ortak Liste Meclis Dağılım Şeridi
+  const jlBarEl = document.getElementById('jointListSummaryBar');
+  const jlSummaryList = sim.jointListElectedSummary ? Object.values(sim.jointListElectedSummary) : [];
+  if (jlBarEl) {
+    if (jlSummaryList.length > 0) {
+      jlBarEl.classList.remove('hidden');
+      jlBarEl.innerHTML = [
+        `<span class="font-bold text-fuchsia-950 mr-0.5">Ortak Listeler:</span>`,
+        ...jlSummaryList.map((jl) => {
+          const mp = PARTY_MAP[jl.mainPartyId];
+          const memTxt = (jl.members || [])
+            .map((mid) => {
+              const p = PARTY_MAP[mid];
+              const cnt = jl.electedByParty[mid] || 0;
+              return p ? `<span class="inline-flex items-center gap-0.5"><span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span><span>${escapeHtml(p.short)}:${cnt}</span></span>` : '';
+            })
+            .filter(Boolean)
+            .join(' ');
+          return `
+            <span class="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded bg-white border border-fuchsia-200 text-slate-800">
+              <span class="font-extrabold text-fuchsia-950">${escapeHtml(jl.name)}</span>
+              <span class="text-[9.5px] font-semibold px-1 rounded bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200">${jl.kind === 'national' ? 'Ulusal' : 'Bölgesel'}${mp ? ` · Ana: ${escapeHtml(mp.short)}` : ''}</span>
+              <strong class="text-slate-950">${jl.totalWon} MV</strong>
+              <span class="text-slate-400">·</span>
+              <span class="inline-flex flex-wrap items-center gap-1.5">${memTxt}</span>
+            </span>
+          `;
+        }),
+      ].join('');
+    } else {
+      jlBarEl.classList.add('hidden');
+    }
+  }
+
+  // 600 MV Yığılmış Çubuk & Rozetler (PARTIES üzerinden, böylece ortak liste üyesi pasif partiler de görünür)
+  const seatParties = PARTIES.filter((p) => (sim.seatsTotal[p.id] || 0) > 0 || (baseSeats[p.id] || 0) > 0).sort(
+    (a, b) => (sim.seatsTotal[b.id] || 0) - (sim.seatsTotal[a.id] || 0)
+  );
+
+  document.getElementById('parliamentBar').innerHTML = seatParties
+    .filter((p) => (sim.seatsTotal[p.id] || 0) > 0)
+    .map((p) => {
+      const mv = sim.seatsTotal[p.id];
+      const wPct = (mv / 600) * 100;
+      return `
+        <div
+          style="width:${wPct.toFixed(3)}%; background:${p.color}"
+          class="h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden transition-all duration-300 border-r border-white/25 last:border-0"
+          title="${escapeHtml(p.name)}: ${mv} MV (%${(sim.weightedNational[p.id] || 0).toFixed(2)})"
+        >
+          ${wPct >= 5.2 ? `${escapeHtml(p.short)} ${mv}` : ''}
+        </div>
+      `;
+    })
+    .join('');
+
+  document.getElementById('parliamentLegend').innerHTML = seatParties
+    .map((p) => {
+      const mv = sim.seatsTotal[p.id] || 0;
+      const diff = mv - (baseSeats[p.id] || 0);
+      const diffHtml =
+        diff !== 0
+          ? `<span class="text-[10.5px] font-bold ${diff > 0 ? 'text-emerald-600' : 'text-rose-600'}">(${diff > 0 ? '+' : ''}${diff})</span>`
+          : '';
+      const mbSub =
+        isMilliBakiye && (sim.nationalRemainderSeats[p.id] || 0) > 0
+          ? `<span class="text-[10px] text-indigo-700 font-semibold">[${sim.stage1SeatsByParty[p.id]}+${sim.nationalRemainderSeats[p.id]}MB]</span>`
+          : '';
+      const natPct = sim.weightedNational[p.id] || 0;
+      const isPassivePartner = !isPartyActive(p.id) && mv > 0;
+      const olTag = isPassivePartner
+        ? `<span class="text-[9px] font-bold px-1 rounded bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200" title="Ortak liste kontenjanından seçilen vekil">OL</span>`
+        : '';
+      return `
+        <div class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200/80">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+          <span class="font-extrabold text-slate-900">${escapeHtml(p.short)}</span>
+          <span class="font-black text-slate-950">${mv}</span>
+          ${diffHtml}
+          ${olTag}
+          <span class="text-[10.5px] font-semibold text-slate-500">· %${natPct.toFixed(1)}</span>
+          ${mbSub}
+        </div>
+      `;
+    })
+    .join('');
+
+  // Sağ KPI Kartları
+  const leader = seatParties[0];
+  if (leader) {
+    const lmv = sim.seatsTotal[leader.id];
+    const lpct = sim.weightedNational[leader.id] || 0;
+    document.getElementById('kpiLeaderValue').innerHTML = `
+      <span class="inline-flex items-center gap-1.5">
+        <span class="w-3 h-3 rounded-full" style="background:${leader.color}"></span>
+        <span>${leader.short} · ${lmv} MV</span>
+      </span>
+    `;
+    document.getElementById('kpiLeaderSub').textContent = `Ulusal Oy: %${lpct.toFixed(2)} ${
+      lmv >= 301 ? '· Tek Başına İktidar' : `· 301'e ${301 - lmv} eksik`
+    }`;
+  }
+
+  const flipCount = sim.flippedProvinces.length;
+  document.getElementById('kpiFlippedValue').textContent = `${flipCount} / 81`;
+  document.getElementById('kpiFlippedSub').textContent =
+    flipCount > 0
+      ? sim.flippedProvinces
+          .slice(0, 3)
+          .map((id) => PROVINCE_MAP[id].name)
+          .join(', ') + (flipCount > 3 ? ` +${flipCount - 3}` : '')
+      : '2023 ile aynı harita';
+
+  const representedPct = sim.eligibleParties.reduce((acc, pid) => acc + (sim.weightedNational[pid] || 0), 0);
+  const unrepresentedPct = Math.max(0, 100 - representedPct);
+  document.getElementById('kpiRepresentedValue').textContent = `%${representedPct.toFixed(1)}`;
+  document.getElementById('kpiRepresentedSub').textContent = `Baraj altı / Diğer: %${unrepresentedPct.toFixed(1)}`;
+
+  document.getElementById('kpiProvinceWinners').innerHTML = getActiveParties().filter(
+    (p) => (sim.provinceWinnersCount[p.id] || 0) > 0
+  )
+    .sort((a, b) => sim.provinceWinnersCount[b.id] - sim.provinceWinnersCount[a.id])
+    .map(
+      (p) => `
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
+          <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+          <span>${p.short}: ${sim.provinceWinnersCount[p.id]}</span>
+        </span>
+      `
+    )
+    .join('');
+
+  renderNationalVotesCard();
+  renderMilliBakiyeInspector();
+}
+
+function renderNationalVotesCard() {
+  const sim = state.sim;
+  if (!sim) return;
+  const barEl = document.getElementById('nationalVoteBar');
+  const gridEl = document.getElementById('nationalVoteGrid');
+  const totalBadgeEl = document.getElementById('nationalVoteTotalBadge');
+  if (!barEl || !gridEl) return;
+
+  const eligibleSet = new Set(sim.eligibleParties);
+  const activeParties = getActiveParties();
+  const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
+  const sorted = activeParties.map((p) => {
+    const pct = sim.weightedNational[p.id] || 0;
+    const targetPct = sim.normTarget ? (sim.normTarget[p.id] || 0) : (state.targetVotes[p.id] || 0);
+    const basePct = effNatBase[p.id] ?? p.base;
+    const diffBase = pct - basePct;
+    const diffTarget = pct - targetPct;
+    const seats = sim.seatsTotal[p.id] || 0;
+    const belowThreshold = state.thresholdEnabled && p.id !== 'diger' && !eligibleSet.has(p.id);
+    return { p, pct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold };
+  }).sort((a, b) => b.pct - a.pct);
+
+  if (totalBadgeEl) {
+    const validM = (sim.totalWeightedVotes || 0) / 1e6;
+    const modeNote = sim.isStochastic
+      ? (sim.ipfApplied ? 'Stokastik · IPF Açık' : 'Stokastik · IPF Kapalı')
+      : (sim.ipfApplied ? 'Deterministik · IPF Açık' : 'Deterministik · IPF Kapalı');
+    totalBadgeEl.textContent = `${modeNote} · ~${validM.toFixed(1)}M geçerli oy`;
+  }
+
+  barEl.innerHTML = sorted
+    .filter((item) => item.pct > 0.05)
+    .map(({ p, pct }) => `
+      <div
+        style="width:${pct.toFixed(3)}%; background:${p.color}"
+        class="h-full flex items-center justify-center text-[9.5px] font-black text-white overflow-hidden transition-all duration-300 border-r border-white/25 last:border-0"
+        title="${p.name}: %${pct.toFixed(2)}"
+      >
+        ${pct >= 6.0 ? `${p.short} %${pct.toFixed(1)}` : ''}
+      </div>
+    `)
+    .join('');
+
+  const njlPartnerInfo =
+    sim.njlActivePartnerInfo ||
+    (typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {});
+  gridEl.innerHTML = sorted
+    .map(({ p, pct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold }) => {
+      const bSign = diffBase > 0.005 ? '+' : '';
+      const bCls =
+        diffBase > 0.005 ? 'text-emerald-600' : diffBase < -0.005 ? 'text-rose-600' : 'text-slate-400';
+
+      const njlInfo = njlPartnerInfo[p.id];
+      const njlMain = njlInfo ? njlInfo.mainPartyId : null;
+      const showTargetDelta = Math.abs(diffTarget) >= 0.05;
+      const tSign = diffTarget > 0 ? '+' : '';
+      const targetLine = njlInfo && PARTY_MAP[njlMain]
+        ? `<div class="text-[9.5px] font-bold text-fuchsia-800 truncate" title="${escapeHtml(njlInfo.listName)} · Ana Parti: ${escapeHtml(PARTY_MAP[njlMain].name)}">→ ${escapeHtml(njlInfo.listName)} (${escapeHtml(PARTY_MAP[njlMain].short)})</div>`
+        : showTargetDelta
+          ? `<div class="text-[9.5px] font-semibold text-indigo-700 truncate" title="Hedef: %${targetPct.toFixed(2)} (Fark: ${tSign}${diffTarget.toFixed(2)})">Hdf %${targetPct.toFixed(1)} (${tSign}${diffTarget.toFixed(1)})</div>`
+          : `<div class="text-[9.5px] text-slate-400 truncate">Baz: %${basePct.toFixed(1)}</div>`;
+
+      const statusPill = njlMain && seats > 0
+        ? `<span class="text-[9.5px] font-extrabold text-fuchsia-800">${seats} MV (OL)</span>`
+        : belowThreshold
+          ? `<span class="text-[9px] font-bold px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200">Baraj Altı</span>`
+          : seats > 0
+            ? `<span class="text-[9.5px] font-bold text-slate-600">${seats} MV</span>`
+            : `<span class="text-[9.5px] text-slate-400">0 MV</span>`;
+
+      const isFocusedOnMap = state.electionView === 'parliament' && state.mapMode === 'party' && state.mapPartyId === p.id;
+      return `
+        <div
+          data-national-party-card="${p.id}"
+          title="${escapeHtml(p.name)} oy dağılımını haritada görmek için tıklayın"
+          class="p-2 rounded-xl border cursor-pointer transition hover:border-slate-400 hover:shadow-xs ${
+            isFocusedOnMap
+              ? 'ring-2 ring-slate-900 border-slate-900 bg-white'
+              : belowThreshold
+                ? 'border-rose-200/80 bg-rose-50/20'
+                : 'border-slate-200 bg-slate-50/60'
+          } flex flex-col justify-between gap-0.5">
+          <div class="flex items-center justify-between gap-1">
+            <span class="inline-flex items-center gap-1 min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span class="text-[11px] font-extrabold text-slate-900 truncate">${p.short}</span>
+            </span>
+            ${statusPill}
+          </div>
+          <div class="flex items-baseline justify-between gap-1 mt-0.5">
+            <span class="text-sm font-black text-slate-950">%${pct.toFixed(2)}</span>
+            <span class="text-[10px] font-bold ${bCls}" title="2023'e göre fark">${bSign}${diffBase.toFixed(1)}</span>
+          </div>
+          ${targetLine}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderMilliBakiyeInspector() {
+  const card = document.getElementById('milliBakiyeInspectorCard');
+  const sim = state.sim;
+  if (sim.seatSystem !== 'milliBakiye') {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+
+  document.getElementById('mbAssignedCountBadge').textContent = sim.mbAllAssignments.length;
+  document.getElementById('mbDeductedCountBadge').textContent = sim.mbDeductions.length;
+
+  document.querySelectorAll('.mb-tab-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-mb-tab') === state.mbTab;
+    btn.className = active
+      ? 'mb-tab-btn px-2.5 py-1 rounded-lg font-bold bg-indigo-600 text-white transition'
+      : 'mb-tab-btn px-2.5 py-1 rounded-lg font-semibold bg-indigo-50 text-indigo-900 hover:bg-indigo-100 transition';
+  });
+
+  // Parti filtre seçeneklerini koru/güncelle
+  const sel = document.getElementById('mbPartyFilterSelect');
+  const currentVal = state.mbPartyFilter;
+  sel.innerHTML =
+    '<option value="all">Tüm Partiler</option>' +
+    sim.eligibleParties
+      .map((pid) => `<option value="${pid}" ${pid === currentVal ? 'selected' : ''}>${PARTY_MAP[pid].short}</option>`)
+      .join('');
+
+  const grid = document.getElementById('mbAssignmentsGrid');
+  let itemsHtml = '';
+
+  if (state.mbTab === 'assigned') {
+    const filtered =
+      state.mbPartyFilter === 'all'
+        ? sim.mbAllAssignments
+        : sim.mbAllAssignments.filter((a) => a.partyId === state.mbPartyFilter);
+
+    if (filtered.length === 0) {
+      itemsHtml = `<div class="text-xs text-slate-500 py-2">Bu filtrede Milli Bakiye ataması bulunmuyor.</div>`;
+    } else {
+      itemsHtml = filtered
+        .map((a) => {
+          const p = PARTY_MAP[a.partyId];
+          const isSelected = a.provId === state.selectedProvinceId;
+          const allTag = a.allianceName
+            ? `<span class="text-[9.5px] opacity-80">(${escapeHtml(a.allianceName)}${a.usedAllianceSlot ? ' ★' : ''})</span>`
+            : '';
+          const slotHint = a.allianceName
+            ? a.usedAllianceSlot
+              ? ' · Kendi İttifak Kontenjanı (Öncelikli)'
+              : ' · Genel Boş Havuz'
+            : '';
+          const prioHint =
+            a.provMv === 2
+              ? ' · 1. Öncelik (2 MV Bölgesi)'
+              : a.provMv === 3
+                ? ' · 2. Öncelik (3 MV Bölgesi)'
+                : '';
+          const prioBadge =
+            a.provMv === 2
+              ? `<span class="text-[9px] font-extrabold px-1 rounded ${isSelected ? 'bg-emerald-500/30 text-emerald-200' : 'bg-emerald-100 text-emerald-800'}">2MV</span>`
+              : a.provMv === 3
+                ? `<span class="text-[9px] font-extrabold px-1 rounded ${isSelected ? 'bg-sky-500/30 text-sky-200' : 'bg-sky-100 text-sky-800'}">3MV</span>`
+                : '';
+          const hasAllProx = a.allianceProximity !== null && a.allianceProximity !== undefined;
+          const allProxBadge = hasAllProx
+            ? `<span class="font-mono font-bold text-[10px] px-1 rounded ${isSelected ? 'bg-amber-500/30 text-amber-200' : 'bg-amber-100 text-amber-900'}" title="${escapeHtml(a.allianceName)} Kota Yakınlığı (Öncelikli)">İtt %${(a.allianceProximity * 100).toFixed(1)}</span>`
+            : '';
+          const proxTitle = hasAllProx
+            ? `İttifak Artık: ${Math.round(a.allianceRemVote || 0).toLocaleString('tr-TR')} (%${(a.allianceProximity * 100).toFixed(1)}) · Parti Artık: ${Math.round(a.remVote).toLocaleString('tr-TR')} (%${(a.proximity * 100).toFixed(1)}) / İl Kotası: ${Math.round(a.quota).toLocaleString('tr-TR')}`
+            : `Artık Oy: ${Math.round(a.remVote).toLocaleString('tr-TR')} / İl Kotası: ${Math.round(a.quota).toLocaleString('tr-TR')} (%${(a.proximity * 100).toFixed(1)})`;
+          return `
+            <button
+              type="button"
+              data-mb-prov="${a.provId}" data-mb-region="${a.regionId || ''}"
+              class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10.5px] border transition tabular-nums ${
+                isSelected
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                  : 'bg-white hover:bg-indigo-50 text-slate-800 border-slate-200'
+              }"
+              title="${a.provName} (${a.provMv || ''} MV) · ${p.name}${a.allianceName ? ` (${a.allianceName})` : ''}${prioHint}${slotHint} · ${proxTitle}"
+            >
+              <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-slate-900" style="background:${p.color}"></span>
+              <span class="font-bold">${a.provName}</span>
+              ${prioBadge}
+              <span class="${isSelected ? 'text-slate-300' : 'text-slate-500'}">${p.short} ${allTag}</span>
+              ${allProxBadge}
+              <span class="font-mono text-[10px] px-1 rounded ${isSelected ? 'bg-slate-800 text-indigo-300' : 'bg-indigo-50 text-indigo-800'}" title="Parti Kota Yakınlığı">${hasAllProx ? 'P ' : ''}%${(a.proximity * 100).toFixed(1)}</span>
+            </button>
+          `;
+        })
+        .join('');
+    }
+  } else {
+    const filtered =
+      state.mbPartyFilter === 'all'
+        ? sim.mbDeductions
+        : sim.mbDeductions.filter((d) => d.partyId === state.mbPartyFilter);
+
+    if (filtered.length === 0) {
+      itemsHtml = `<div class="text-xs text-slate-500 py-2">3. Aşama eksiltmesi oluşmadı.</div>`;
+    } else {
+      itemsHtml = filtered
+        .map((d) => {
+          const isSelected = d.provId === state.selectedProvinceId;
+          const prioHint =
+            d.provMv === 3
+              ? ' · 1. Eksiltme Önceliği (3 MV Bölgesi)'
+              : d.provMv === 2
+                ? ' · 2. Eksiltme Önceliği (2 MV Bölgesi)'
+                : '';
+          const prioBadge =
+            d.provMv === 3
+              ? `<span class="text-[9px] font-extrabold px-1 rounded ${isSelected ? 'bg-amber-500/30 text-amber-200' : 'bg-amber-100 text-amber-900'}">3MV</span>`
+              : d.provMv === 2
+                ? `<span class="text-[9px] font-extrabold px-1 rounded ${isSelected ? 'bg-orange-500/30 text-orange-200' : 'bg-orange-100 text-orange-900'}">2MV</span>`
+                : '';
+          return `
+            <button
+              type="button"
+              data-mb-prov="${d.provId}" data-mb-region="${d.regionId || ''}"
+              class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10.5px] border transition tabular-nums ${
+                isSelected
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                  : 'bg-rose-50/50 hover:bg-rose-50 text-slate-800 border-rose-200'
+              }"
+              title="${d.provName} (${d.provMv || ''} MV) · ${d.displayName} (${d.prevDirect}→${d.newDirect})${prioHint} · Son Vekil Kota Marjı: ${d.lastSeatMargin.toFixed(3)}"
+            >
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${d.displayColor}"></span>
+              <span class="font-bold">${d.provName}</span>
+              ${prioBadge}
+              <span class="${isSelected ? 'text-slate-300' : 'text-slate-600'}">${escapeHtml(d.displayName)} (${d.prevDirect}→${d.newDirect})</span>
+              <span class="font-mono text-[10px] px-1 rounded bg-rose-100 text-rose-800">+${d.lastSeatMargin.toFixed(2)}Q</span>
+            </button>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  grid.innerHTML = itemsHtml;
+  grid.querySelectorAll('[data-mb-prov]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = Number(btn.getAttribute('data-mb-prov'));
+      const rid = btn.getAttribute('data-mb-region') || null;
+      if (rid && typeof selectElectoralRegion === 'function') {
+        selectElectoralRegion(rid);
+      } else {
+        selectProvince(pid, null, true);
+      }
+    });
+  });
+}
+
+/*************************************************************************
+ * 12. HARİTA YAN SONUÇ PANELİ (İL / SEÇİM BÖLGESİ / İLÇE) & ALT KANIT PANELİ
+ *************************************************************************/
+/** CB bölgesinin geçerli oy sayısı (Hiçbiri/katılmayanlar sonrası); yoksa verilen yedek değer. */
+function presValidVotesText(turnout, fallback) {
+  const v = turnout && Number.isFinite(Number(turnout.valid)) ? Number(turnout.valid) : Number(fallback) || 0;
+  return Math.round(v).toLocaleString('tr-TR');
+}
+
+function mvTurnoutInfo(obj) {
+  if (!obj || !(obj.electorate > 0) || !Number.isFinite(Number(obj.turnoutNew))) return null;
+  return { electorate: obj.electorate, used: (obj.electorate * obj.turnoutNew) / 100, turnout: obj.turnoutNew };
+}
+
+function mvRegionTurnoutInfo(distSim, districtIds) {
+  let E = 0;
+  let U = 0;
+  for (const did of districtIds || []) {
+    const info = mvTurnoutInfo(distSim?.districtResults?.[did]);
+    if (!info) continue;
+    E += info.electorate;
+    U += info.used;
+  }
+  return E > 0 ? { electorate: E, used: U, turnout: (U / E) * 100 } : null;
+}
+
+/** Yan panelde açık görünümün (Meclis / CB 1. tur / CB 2. tur) katılımını gösterir. */
+function appendSidePanelTurnout(el, info, label) {
+  if (!el || !info || info.turnout === null || info.turnout === undefined || !Number.isFinite(Number(info.turnout))) return;
+  el.insertAdjacentHTML(
+    'beforeend',
+    `<span class="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 font-bold tabular-nums" title="Oy kullanan / seçmen (yurt içi)">
+      ${label} katılım: %${Number(info.turnout).toFixed(2)}
+      <span class="font-semibold text-sky-700">(${formatVotesMillions(info.used)} / ${formatVotesMillions(info.electorate)})</span>
+    </span>`
+  );
+}
+
+function renderMapSideResultsPanel() {
+  const sim = state.sim;
+  if (!sim) return;
+
+  const badgeEl = document.getElementById('sidePanelBadge');
+  const titleEl = document.getElementById('sidePanelTitle');
+  const metaEl = document.getElementById('sidePanelMeta');
+  const backBtn = document.getElementById('sidePanelBackToProvinceBtn');
+  const regSelWrap = document.getElementById('sidePanelRegionSelector');
+  const regBtnsEl = document.getElementById('sidePanelRegionButtons');
+  const statusRowEl = document.getElementById('sidePanelStatusRow');
+  const theadEl = document.getElementById('sidePanelTableHead');
+  const tbodyEl = document.getElementById('sidePanelTableBody');
+  const footerEl = document.getElementById('sidePanelFooter');
+  if (!titleEl || !tbodyEl) return;
+
+  const res = sim.provinceResults[state.selectedProvinceId] || sim.provinceResults[34];
+  const prov = res.province;
+  const distSim = sim.districtDemos?.[prov.id] || null;
+  const isPres = state.electionView === 'presidential' && Boolean(getActivePresData()?.provinceResults?.[prov.id]);
+  const presSim = isPres ? getActivePresData() : null;
+
+  // Geçerli ilçe / bölge seçimlerini doğrula
+  const selDistId = state.selectedDistrictId && distSim?.districtResults?.[state.selectedDistrictId]
+    ? state.selectedDistrictId
+    : null;
+  if (state.selectedDistrictId && !selDistId) state.selectedDistrictId = null;
+
+  const regionsList = res.regions || null;
+  const selRegId = !selDistId && state.selectedRegionId && res.regionById?.[state.selectedRegionId]
+    ? state.selectedRegionId
+    : null;
+  if (state.selectedRegionId && !res.regionById?.[state.selectedRegionId]) {
+    state.selectedRegionId = null;
+  }
+
+  // Çoklu seçim bölgeli il (İstanbul, Ankara, İzmir, Bursa) için bölge butonlarını çiz
+  if (regSelWrap && regBtnsEl) {
+    if (regionsList && regionsList.length > 1) {
+      regSelWrap.classList.remove('hidden');
+      const allActive = !selRegId && !selDistId;
+      const buttonsHtml = [
+        `<button
+          type="button"
+          data-select-region=""
+          class="px-2 py-1 rounded-lg text-[10.5px] font-bold border transition ${
+            allActive
+              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+              : 'bg-white text-slate-700 border-slate-300 hover:border-indigo-400'
+          }"
+        >İl Geneli (${prov.mv})</button>`,
+        ...regionsList.map((r) => {
+          const active = selRegId === r.id;
+          const distRegMatch = selDistId && DISTRICT_TO_ELECTORAL_REGION?.[selDistId]?.id === r.id;
+          return `
+            <button
+              type="button"
+              data-select-region="${escapeHtml(r.id)}"
+              class="px-2 py-1 rounded-lg text-[10.5px] font-bold border transition ${
+                active
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                  : distRegMatch
+                    ? 'bg-indigo-50 text-indigo-900 border-indigo-300 hover:bg-indigo-100'
+                    : 'bg-white text-slate-700 border-slate-300 hover:border-indigo-400'
+              }"
+              title="${escapeHtml(r.name)} (${r.mv} MV · ${r.districtIds.length} İlçe) — Tıklayarak ilçelerini haritada vurgulayın"
+            >${escapeHtml(r.shortName)} (${r.mv})</button>
+          `;
+        }),
+      ].join('');
+      regBtnsEl.innerHTML = buttonsHtml;
+    } else {
+      regSelWrap.classList.add('hidden');
+      regBtnsEl.innerHTML = '';
+    }
+  }
+
+  // Geri Dön düğmesi (ilçe veya seçim bölgesi seçiliyse görünür)
+  if (backBtn) {
+    const showBack = Boolean(selDistId || selRegId);
+    backBtn.classList.toggle('hidden', !showBack);
+    if (showBack) {
+      backBtn.textContent = `← ${prov.name} Geneli`;
+    }
+  }
+
+  // =========================================================================
+  // CUMHURBAŞKANLIĞI YAN PANELİ (İL / BÖLGE / İLÇE)
+  // =========================================================================
+  if (isPres && presSim) {
+    const roundLbl = presSim.isRunoff ? '2. Tur' : '1. Tur';
+    const pProvRes = presSim.provinceResults[prov.id];
+
+    if (selDistId && presSim.districtDemos?.[prov.id]?.districtResults?.[selDistId]) {
+      // CB: İLÇE SONUÇLARI
+      const dRes = presSim.districtDemos[prov.id].districtResults[selDistId];
+      const dist = dRes.district;
+      const top1 = dRes.ranked[0];
+      const top2 = dRes.ranked[1];
+      const c1 = presSim.candById[top1.id];
+      const regTag = DISTRICT_TO_ELECTORAL_REGION?.[selDistId];
+
+      badgeEl.textContent = prov.plate;
+      titleEl.textContent = `${dist.name} İlçesi`;
+      metaEl.textContent = `${prov.name}${regTag ? ` · ${regTag.shortName}` : ''} · ~${presValidVotesText(dRes.turnout, dist.votes)} geçerli oy · CB ${roundLbl}`;
+      statusRowEl.innerHTML = `
+        <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 border border-violet-200 font-bold">
+          1. Aday: ${escapeHtml(c1.name)} (%${top1.val.toFixed(2)})
+        </span>
+        ${top2 ? `<span class="text-slate-500 font-semibold">+${(top1.val - top2.val).toFixed(2)} puan</span>` : ''}
+      `;
+
+      theadEl.innerHTML = `
+        <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+          <th class="py-1 pr-1.5">Aday</th>
+          <th class="py-1 px-1 text-right">İl CB</th>
+          <th class="py-1 px-1 text-right">İlçe</th>
+          <th class="py-1 pl-1 text-right">Fark</th>
+        </tr>
+      `;
+      tbodyEl.innerHTML = dRes.ranked
+        .map((item) => {
+          const c = presSim.candById[item.id];
+          const sign = item.diffProv > 0.005 ? '+' : '';
+          const cls = item.diffProv > 0.005 ? 'text-emerald-600' : item.diffProv < -0.005 ? 'text-rose-600' : 'text-slate-400';
+          return `
+            <tr class="hover:bg-white/80">
+              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+                <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
+              </td>
+              <td class="py-1 px-1 text-right text-slate-500">%${item.provVal.toFixed(1)}</td>
+              <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+              <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffProv.toFixed(1)}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      appendSidePanelTurnout(statusRowEl, dRes.turnout, `CB ${roundLbl}`);
+      footerEl.innerHTML = `
+        <div class="text-slate-500 leading-snug">
+          <strong>İlçe Seçimi:</strong> Şu an yalnızca <strong>${escapeHtml(dist.name)}</strong> sonuçları gösteriliyor. İl geneline dönmek için yukarıdaki düğmeyi kullanın.
+        </div>
+      `;
+      return;
+    }
+
+    if (selRegId && pProvRes.regionById?.[selRegId]) {
+      // CB: SEÇİM BÖLGESİ SONUÇLARI
+      const rRes = pProvRes.regionById[selRegId];
+      const top1 = rRes.ranked[0];
+      const top2 = rRes.ranked[1];
+      const c1 = presSim.candById[top1.id];
+
+      badgeEl.textContent = `${rRes.regionNo}.B`;
+      titleEl.textContent = rRes.name;
+      metaEl.textContent = `${rRes.districtIds.length} İlçe · ~${presValidVotesText(rRes.turnout, rRes.votes)} geçerli oy · CB ${roundLbl}`;
+      statusRowEl.innerHTML = `
+        <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 border border-violet-200 font-bold">
+          1. Aday: ${escapeHtml(c1.name)} (%${top1.val.toFixed(2)})
+        </span>
+        ${top2 ? `<span class="text-slate-500 font-semibold">+${(top1.val - top2.val).toFixed(2)} puan</span>` : ''}
+      `;
+
+      theadEl.innerHTML = `
+        <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+          <th class="py-1 pr-1.5">Aday</th>
+          <th class="py-1 px-1 text-right">İl CB</th>
+          <th class="py-1 px-1 text-right">Bölge</th>
+          <th class="py-1 pl-1 text-right">Fark</th>
+        </tr>
+      `;
+      tbodyEl.innerHTML = rRes.ranked
+        .map((item) => {
+          const c = presSim.candById[item.id];
+          const sign = item.diffProv > 0.005 ? '+' : '';
+          const cls = item.diffProv > 0.005 ? 'text-emerald-600' : item.diffProv < -0.005 ? 'text-rose-600' : 'text-slate-400';
+          return `
+            <tr class="hover:bg-white/80">
+              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+                <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
+              </td>
+              <td class="py-1 px-1 text-right text-slate-500">%${item.provVal.toFixed(1)}</td>
+              <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+              <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffProv.toFixed(1)}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      appendSidePanelTurnout(statusRowEl, rRes.turnout, `CB ${roundLbl}`);
+      footerEl.innerHTML = `
+        <div class="text-indigo-900/90 leading-snug">
+          Haritada <strong>${escapeHtml(rRes.name)}</strong> ilçeleri (${rRes.districtIds.length} ilçe) vurgulanıyor.
+        </div>
+      `;
+      return;
+    }
+
+    // CB: İL GENELİ SONUÇLARI
+    const top1 = pProvRes.ranked[0];
+    const top2 = pProvRes.ranked[1];
+    const c1 = presSim.candById[top1.id];
+
+    badgeEl.textContent = prov.plate;
+    titleEl.textContent = `${prov.name} (CB ${roundLbl})`;
+    metaEl.textContent = `${prov.region} · ~${presValidVotesText(pProvRes.turnout, prov.votes)} geçerli oy`;
+    statusRowEl.innerHTML = `
+      <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 border border-violet-200 font-bold">
+        1. Aday: ${escapeHtml(c1.name)} (%${top1.val.toFixed(2)})
+      </span>
+      ${top2 ? `<span class="text-slate-500 font-semibold">+${(top1.val - top2.val).toFixed(2)} puan</span>` : ''}
+    `;
+
+    theadEl.innerHTML = `
+      <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+        <th class="py-1 pr-1.5">Aday</th>
+        <th class="py-1 px-1 text-right">Ülke</th>
+        <th class="py-1 px-1 text-right">İl CB</th>
+        <th class="py-1 pl-1 text-right">Fark</th>
+      </tr>
+    `;
+    tbodyEl.innerHTML = pProvRes.ranked
+      .map((item) => {
+        const c = presSim.candById[item.id];
+        const sign = item.diffNat > 0.005 ? '+' : '';
+        const cls = item.diffNat > 0.005 ? 'text-emerald-600' : item.diffNat < -0.005 ? 'text-rose-600' : 'text-slate-400';
+        const isFoc = state.presMapMode === 'candidate' && state.presMapCandId === item.id;
+        return `
+          <tr class="${isFoc ? 'bg-violet-50' : 'hover:bg-white/80'}">
+            <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+              <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
+            </td>
+            <td class="py-1 px-1 text-right text-slate-500">%${item.natVal.toFixed(1)}</td>
+            <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+            <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffNat.toFixed(1)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    appendSidePanelTurnout(statusRowEl, pProvRes.turnout, `CB ${roundLbl}`);
+    footerEl.innerHTML = `
+      <div class="text-slate-500 leading-snug">
+        Bir ilçenin sonucunu görmek için haritadan veya alttaki tablodan o ilçeye tıklayın.
+      </div>
+    `;
+    return;
+  }
+
+  // =========================================================================
+  // MİLLETVEKİLİ YAN PANELİ (İL / SEÇİM BÖLGESİ / İLÇE)
+  // =========================================================================
+  const isMB = sim.seatSystem === 'milliBakiye';
+
+  if (selDistId && distSim?.districtResults?.[selDistId]) {
+    // MV: İLÇE SONUÇLARI
+    const dRes = distSim.districtResults[selDistId];
+    const dist = dRes.district;
+    const top1 = dRes.ranked[0];
+    const top2 = dRes.ranked[1];
+    const p1 = PARTY_MAP[top1.id];
+    const regTag = DISTRICT_TO_ELECTORAL_REGION?.[selDistId];
+
+    badgeEl.textContent = prov.plate;
+    titleEl.textContent = `${dist.name} İlçesi`;
+    metaEl.textContent = `${prov.name}${regTag ? ` · ${regTag.shortName} (${regTag.mv} MV)` : ''} · ~${presValidVotesText(null, dRes.votes ?? dist.votes)} geçerli oy`;
+
+    statusRowEl.innerHTML = dRes.flipped
+      ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+           El Değiştirdi: ${PARTY_MAP[dRes.baseWinnerId].short} → ${p1.short}
+         </span>`
+      : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
+           1. Parti: ${p1.short} (+${(top1.val - top2.val).toFixed(2)})
+         </span>`;
+
+    theadEl.innerHTML = `
+      <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+        <th class="py-1 pr-1.5">Parti</th>
+        <th class="py-1 px-1 text-right">Baz</th>
+        <th class="py-1 px-1 text-right">Sim</th>
+        <th class="py-1 pl-1 text-right">Fark</th>
+      </tr>
+    `;
+
+    tbodyEl.innerHTML = dRes.ranked
+      .map((item) => {
+        const p = PARTY_MAP[item.id];
+        const sign = item.diff > 0.005 ? '+' : '';
+        const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+        const isFoc = state.mapMode === 'party' && state.mapPartyId === item.id;
+        return `
+          <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
+            <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${p.short}</span>
+            </td>
+            <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+            <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+            <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    appendSidePanelTurnout(statusRowEl, mvTurnoutInfo(dRes), 'Meclis');
+    footerEl.innerHTML = `
+      <div class="text-slate-500 leading-snug">
+        ${
+          regTag
+            ? `<strong>${escapeHtml(dist.name)}</strong>, <strong>${escapeHtml(regTag.name)}</strong> (${regTag.mv} MV) seçim çevresi içinde yer alır.`
+            : `<strong>${escapeHtml(dist.name)}</strong> ilçe sonuçları (il sonucuna IPF ile uyumlu).`
+        }
+      </div>
+    `;
+    return;
+  }
+
+  if (selRegId && res.regionById?.[selRegId]) {
+    // MV: SEÇİM BÖLGESİ SONUÇLARI
+    const rRes = res.regionById[selRegId];
+    const top1 = rRes.ranked[0];
+    const top2 = rRes.ranked[1];
+    const p1 = PARTY_MAP[top1.id];
+
+    badgeEl.textContent = `${rRes.regionNo}.B`;
+    titleEl.textContent = rRes.name;
+    metaEl.textContent = `${rRes.mv} Milletvekili · ${rRes.districtIds.length} İlçe · ~${Math.round(rRes.votes).toLocaleString('tr-TR')} geçerli oy`;
+
+    statusRowEl.innerHTML = rRes.flipped
+      ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+           El Değiştirdi: ${PARTY_MAP[rRes.baseWinnerId].short} → ${p1.short}
+         </span>`
+      : `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-bold">
+           1. Parti: ${p1.short} (+${(top1.val - top2.val).toFixed(2)})
+         </span>`;
+
+    theadEl.innerHTML = `
+      <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+        <th class="py-1 pr-1.5">Parti</th>
+        <th class="py-1 px-1 text-right">Baz</th>
+        <th class="py-1 px-1 text-right">Bölge</th>
+        <th class="py-1 px-1 text-right">Fark</th>
+        <th class="py-1 pl-1 text-right">MV</th>
+      </tr>
+    `;
+
+    tbodyEl.innerHTML = rRes.ranked
+      .map((item) => {
+        const p = PARTY_MAP[item.id];
+        const mv = rRes.seats[item.id] || 0;
+        const s1 = rRes.stage1Seats ? (rRes.stage1Seats[item.id] || 0) : mv;
+        const s3 = rRes.stage3Seats ? (rRes.stage3Seats[item.id] || 0) : 0;
+        const sign = item.diff > 0.005 ? '+' : '';
+        const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+        const mvHtml =
+          mv > 0
+            ? isMB && s3 > 0
+              ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
+              : `<span class="font-black text-slate-950">${mv}</span>`
+            : '<span class="text-slate-300">0</span>';
+        const isFoc = state.mapMode === 'party' && state.mapPartyId === item.id;
+        return `
+          <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
+            <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${p.short}</span>
+            </td>
+            <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+            <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
+            <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+            <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const chips = PARTIES.filter((p) => (rRes.seats[p.id] || 0) > 0)
+      .sort((a, b) => rRes.seats[b.id] - rRes.seats[a.id])
+      .map(
+        (p) => `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
+            <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+            ${p.short}: ${rRes.seats[p.id]}
+          </span>
+        `
+      )
+      .join('');
+
+    const jlFootNote = rRes.jointListDetails && rRes.jointListDetails.length > 0
+      ? `<div class="text-[10px] font-semibold text-fuchsia-900 bg-fuchsia-50 border border-fuchsia-200 rounded px-2 py-1">
+           Ortak Liste aktif: ${rRes.jointListDetails.map((d) => `${escapeHtml(d.listName)} (${d.wonTotal} MV)`).join(', ')}. Liste sırası için aşağıdaki kanıt kutusuna bakın.
+         </div>`
+      : '';
+
+    appendSidePanelTurnout(statusRowEl, mvRegionTurnoutInfo(distSim, rRes.districtIds), 'Meclis');
+    footerEl.innerHTML = `
+      <div class="flex flex-wrap gap-1">${chips}</div>
+      ${jlFootNote}
+      <div class="text-[10px] text-indigo-900/80">
+        Bölge oyları kapsadığı <strong>${rRes.districtIds.length} ilçenin</strong> sonuçlarından belirlendi ve haritada vurgulandı.
+      </div>
+    `;
+    return;
+  }
+
+  // MV: İL GENELİ SONUÇLARI
+  const top1 = res.ranked[0];
+  const top2 = res.ranked[1];
+  const p1 = PARTY_MAP[top1.id];
+
+  badgeEl.textContent = prov.plate;
+  titleEl.textContent = prov.name;
+  metaEl.textContent = `${prov.mv} MV${regionsList ? ` (${regionsList.length} Bölge)` : ''} · ${prov.region} · ~${presValidVotesText(null, res.votes ?? prov.votes)} geçerli oy`;
+
+  statusRowEl.innerHTML = res.flipped
+    ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+         El Değiştirdi: ${PARTY_MAP[res.baseWinnerId].short} → ${p1.short}
+       </span>`
+    : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
+         1. Parti: ${p1.short} (+${(top1.val - top2.val).toFixed(2)})
+       </span>`;
+
+  theadEl.innerHTML = `
+    <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+      <th class="py-1 pr-1.5">Parti</th>
+      <th class="py-1 px-1 text-right">2023</th>
+      <th class="py-1 px-1 text-right">Sim</th>
+      <th class="py-1 px-1 text-right">Fark</th>
+      <th class="py-1 pl-1 text-right">MV</th>
+    </tr>
+  `;
+
+  tbodyEl.innerHTML = res.ranked
+    .map((item) => {
+      const p = PARTY_MAP[item.id];
+      const mv = res.seats[item.id] || 0;
+      const s3 = res.stage3Seats ? (res.stage3Seats[item.id] || 0) : 0;
+      const sign = item.diff > 0.005 ? '+' : '';
+      const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+      const mvHtml =
+        mv > 0
+          ? isMB && s3 > 0
+            ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
+            : `<span class="font-black text-slate-950">${mv}</span>`
+          : '<span class="text-slate-300">0</span>';
+      const isFoc = state.mapMode === 'party' && state.mapPartyId === item.id;
+      return `
+        <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
+          <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+            <span>${p.short}</span>
+          </td>
+          <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+          <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
+          <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+          <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const chips = PARTIES.filter((p) => (res.seats[p.id] || 0) > 0)
+    .sort((a, b) => res.seats[b.id] - res.seats[a.id])
+    .map(
+      (p) => `
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
+          <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+          ${p.short}: ${res.seats[p.id]}
+        </span>
+      `
+    )
+    .join('');
+
+  const jlProvNote = res.jointListDetails && res.jointListDetails.length > 0
+    ? `<div class="text-[10px] font-semibold text-fuchsia-900 bg-fuchsia-50 border border-fuchsia-200 rounded px-2 py-1">
+         Ortak Liste aktif: ${res.jointListDetails.map((d) => `${escapeHtml(d.listName)}${res.regions ? ` (${escapeHtml(d.unitName)})` : ''}: ${d.wonTotal} MV`).join(', ')}.
+       </div>`
+    : '';
+
+  appendSidePanelTurnout(statusRowEl, mvTurnoutInfo(res), 'Meclis');
+  footerEl.innerHTML = `
+    <div class="flex flex-wrap gap-1">${chips}</div>
+    ${jlProvNote}
+    <div class="text-[10px] text-slate-500 leading-snug">
+      ${
+        regionsList
+          ? `Vekiller <strong>${regionsList.length} gerçek seçim bölgesi</strong> üzerinden ayrı ayrı hesaplanıp toplandı. Detay için yukarıdan bölge veya haritadan ilçe seçin.`
+          : 'İlçe sonuçlarını görmek için haritada bir ilçeye tıklayın.'
+      }
+    </div>
+  `;
+}
+
+function renderProvinceDetail() {
+  updateTurnoutUI();
+  renderMapSideResultsPanel();
+
+  const sim = state.sim;
+  if (!sim) return;
+  const res = sim.provinceResults[state.selectedProvinceId] || sim.provinceResults[34];
+  const prov = res.province;
+  const selReg = state.selectedRegionId && res.regionById?.[state.selectedRegionId]
+    ? res.regionById[state.selectedRegionId]
+    : null;
+
+  if (state.electionView === 'presidential' && getActivePresData()?.provinceResults?.[prov.id]) {
+    const presSim = getActivePresData();
+    const roundLbl = presSim.isRunoff ? '2. Tur' : '1. Tur';
+    const pRes = presSim.provinceResults[prov.id];
+    const top1 = pRes.ranked[0];
+    const top2 = pRes.ranked[1];
+    const c1 = presSim.candById[top1.id];
+    const c2 = top2 ? presSim.candById[top2.id] : null;
+
+    document.getElementById('detailPlateBadge').textContent = selReg ? `${selReg.regionNo}.B` : prov.plate;
+    document.getElementById('detailProvinceTitle').textContent = `${selReg ? selReg.name : prov.name} · CB (${roundLbl}) Hesaplama Kanıtı`;
+    document.getElementById('detailProvinceMeta').textContent =
+      `${prov.region} · ~${presValidVotesText((selReg ? pRes.regionById?.[selReg.id] : pRes)?.turnout || pRes.turnout, prov.votes)} geçerli oy · 1. ${c1.name} (%${top1.val.toFixed(2)})`;
+
+    const gapTxt = c2 ? ` (+${(top1.val - top2.val).toFixed(2)} puan)` : '';
+    document.getElementById('detailChangeBadge').innerHTML = `
+      <span class="px-2.5 py-1 rounded-xl bg-violet-50 text-violet-900 border border-violet-200">
+        1. Aday: ${escapeHtml(c1.name)}${gapTxt}
+      </span>
+    `;
+
+    renderPresidentialProvinceProof(pRes, presSim);
+    return;
+  }
+
+  const activeTarget = selReg || res;
+  document.getElementById('detailPlateBadge').textContent = selReg ? `${selReg.regionNo}.B` : prov.plate;
+  document.getElementById('detailProvinceTitle').textContent = `${selReg ? selReg.name : prov.name} · Oy Geçişi & Vekil Hesabı Kanıtı`;
+  document.getElementById('detailProvinceMeta').textContent = selReg
+    ? `${prov.name} · ${selReg.mv} Milletvekili · ${selReg.districtIds.length} İlçe · ~${Math.round(selReg.votes).toLocaleString('tr-TR')} geçerli oy`
+    : `${prov.region} · ${prov.mv} Milletvekili${res.regions ? ` (${res.regions.length} Seçim Bölgesi)` : ''} · ~${presValidVotesText(null, res.votes ?? prov.votes)} geçerli oy`;
+
+  const changeBadge = document.getElementById('detailChangeBadge');
+  if (activeTarget.flipped) {
+    changeBadge.innerHTML = `
+      <span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
+        El Değiştirdi: ${PARTY_MAP[activeTarget.baseWinnerId].short} → ${PARTY_MAP[activeTarget.winnerId].short}
+      </span>
+    `;
+  } else {
+    changeBadge.innerHTML = `
+      <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 border border-slate-200">
+        1. Parti: ${PARTY_MAP[activeTarget.winnerId].short}
+      </span>
+    `;
+  }
+
+  renderProvinceProof(res, selReg);
+}
+
+function renderPresidentialProvinceProof(pRes, presSim) {
+  const proofEl = document.getElementById('detailProofSteps');
+  if (!proofEl) return;
+  const prov = pRes.province;
+  const top1 = pRes.ranked[0];
+  const top2 = pRes.ranked[1];
+  const c1 = presSim.candById[top1.id];
+  const c2 = top2 ? presSim.candById[top2.id] : null;
+
+  if (presSim.isRunoff) {
+    const fA = presSim.finalistA;
+    const fB = presSim.finalistB;
+    const trRows = (pRes.runoffTransfers || [])
+      .map(
+        (t) => `
+          <li class="py-1.5 border-b border-indigo-100 last:border-0 flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
+            <span class="inline-flex items-center gap-1.5 font-bold text-slate-900 min-w-0">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${t.cand.color}"></span>
+              <span class="truncate">${escapeHtml(t.cand.name)}</span>
+              <span class="text-slate-400 font-semibold">(${t.isNonPart ? formatVotesMillions(t.r1Votes) : `%${(t.r1Val || 0).toFixed(1)}`})</span>
+            </span>
+            <span class="text-slate-600 shrink-0 font-mono text-[10px]" title="A / B / Hiçbiri yüzdeleri → finalistlere giden oy">
+              ${t.shareA.toFixed(0)}/${t.shareB.toFixed(0)}/${t.shareNone.toFixed(0)}% → +${formatVotesMillions(t.ptsToA)} / +${formatVotesMillions(t.ptsToB)}
+            </span>
+          </li>
+        `
+      )
+      .join('');
+
+    proofEl.innerHTML = `
+      <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 shadow-xs space-y-1.5">
+        <div class="font-bold text-indigo-950 flex items-center justify-between gap-1">
+          <span>2. Tur İl Hesabı (Oy Sayısı)</span>
+          <span class="text-[10px] font-semibold bg-white px-1.5 py-0.5 rounded border border-indigo-200">Aday → Finalist</span>
+        </div>
+        <p class="text-[11px] text-indigo-900/90 leading-snug tabular-nums">
+          <strong>${prov.name}</strong> ilinde 2. turda <strong>${escapeHtml(c1.name)}</strong> (%${top1.val.toFixed(2)}), <strong>${escapeHtml(c2.name)}</strong> (%${top2.val.toFixed(2)}) önünde <strong>+${(top1.val - top2.val).toFixed(2)} puan</strong> farkla önde.
+        </p>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+        <div class="font-bold text-slate-900 text-[11px] flex items-center justify-between">
+          <span>Bu İldeki 1. Tur Oylarının Aktarımı</span>
+          <span class="text-[9.5px] font-normal text-slate-500">${escapeHtml(fA.cand.name)} / ${escapeHtml(fB.cand.name)}</span>
+        </div>
+        <ul>${trRows}</ul>
+      </div>
+    `;
+    return;
+  }
+
+  const partyRowsHtml = (pRes.partyProofs || [])
+    .filter((pp) => pp.locVote > 0.05)
+    .sort((a, b) => b.locVote - a.locVote)
+    .map((pp) => {
+      const p = PARTY_MAP[pp.partyId];
+      const homeC = presSim.candById[pp.homeCandId];
+      const sharesHtml = presSim.candidates
+        .concat([PRES_NONE_PSEUDO])
+        .filter((c) => (pp.finalShares[c.id] || 0) >= 0.05)
+        .sort((a, b) => (pp.finalShares[b.id] || 0) - (pp.finalShares[a.id] || 0))
+        .map(
+          (c) => `
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border ${
+              c.id === pp.homeCandId ? 'border-violet-300 font-bold text-violet-950' : 'border-slate-200 text-slate-700'
+            } text-[10px]">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${c.color}"></span>
+              ${escapeHtml(c.name)}: <strong>%${(pp.finalShares[c.id] || 0).toFixed(1)}</strong>
+            </span>
+          `
+        )
+        .join('');
+
+      const floorTag = pp.floorTriggered
+        ? `<span class="px-1 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-bold" title="Kendi adayına kalan pay minimum %10 tabanının (%${pp.minHome.toFixed(1)}) altına düştüğü için sabitlendi">Taban %${pp.minHome.toFixed(1)}</span>`
+        : '';
+      const asnTag =
+        pp.assignType === 'direct'
+          ? `<span class="text-[9.5px] font-bold text-violet-800">Direkt</span>`
+          : `<span class="text-[9.5px] font-semibold text-amber-800">Dolaylı${pp.viaAlliance ? ' (İttifak)' : ''}</span>`;
+
+      return `
+        <li class="py-1.5 border-b border-violet-100 last:border-0 space-y-1 tabular-nums">
+          <div class="flex items-center justify-between gap-1.5 text-[10.5px]">
+            <span class="inline-flex items-center gap-1 font-bold text-slate-900">
+              <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+              ${p.short} (%${pp.locVote.toFixed(1)})
+              <span class="font-mono text-[9.5px] text-slate-500">k=${pp.ratio.toFixed(2)}</span>
+            </span>
+            <div class="flex items-center gap-1">
+              ${floorTag}
+              ${asnTag}
+              <span class="text-[9.5px] text-slate-500">→ ${escapeHtml(homeC?.name || '')}</span>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-1">${sharesHtml}</div>
+        </li>
+      `;
+    })
+    .join('');
+
+  proofEl.innerHTML = `
+    <div class="p-3 rounded-xl bg-violet-50/60 border border-violet-200 shadow-xs space-y-1.5">
+      <div class="font-bold text-violet-950 flex items-center justify-between gap-1">
+        <span>Cumhurbaşkanlığı İl Hesap Kanıtı</span>
+        <span class="text-[10px] font-mono bg-white px-1.5 py-0.5 rounded border border-violet-200">IPF: ${presSim.provIpfIterations} adım</span>
+      </div>
+      <p class="text-[11px] text-violet-900/90 leading-snug tabular-nums">
+        <strong>${prov.name}</strong> ilinde <strong>${escapeHtml(c1.name)}</strong> (%${top1.val.toFixed(2)})${
+          c2 ? `, <strong>${escapeHtml(c2.name)}</strong> (%${top2.val.toFixed(2)}) önünde <strong>+${(top1.val - top2.val).toFixed(2)} puan</strong> farkla 1. sırada.` : '.'
+        }
+        Ham katsayılı il dağılımı 81 il genelinde ulusal CB hedeflerine IPF ile dengelendi.
+      </p>
+    </div>
+
+    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+      <div class="font-bold text-slate-900 text-[11px] flex items-center justify-between">
+        <span>Parti Tabanlarının Bu İldeki Dağılımı (Ham)</span>
+        <span class="text-[9.5px] font-normal text-slate-500">k = İl / Ülke</span>
+      </div>
+      <ul class="max-h-56 overflow-y-auto custom-scroll pr-1">${partyRowsHtml}</ul>
+    </div>
+  `;
+}
+
+function renderProvinceProof(res, selReg = null) {
+  const proofEl = document.getElementById('detailProofSteps');
+  const sim = state.sim;
+  const prov = res.province;
+  const seatScope = selReg || res;
+  let htmlParts = [];
+
+  // Çoklu seçim bölgeli il ise bölge bazlı vekil özeti kutusu ekle
+  if (res.regions && res.regions.length > 1) {
+    const regRowsHtml = res.regions
+      .map((r) => {
+        const isSel = selReg && selReg.id === r.id;
+        const rChips = PARTIES.filter((p) => (r.seats[p.id] || 0) > 0)
+          .sort((a, b) => r.seats[b.id] - r.seats[a.id])
+          .map(
+            (p) => `
+              <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-800">
+                <span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span>
+                ${p.short}:${r.seats[p.id]}
+              </span>
+            `
+          )
+          .join('');
+        return `
+          <li class="py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+            isSel ? 'bg-indigo-100/80 border-indigo-400' : 'bg-white/80 border-sky-200/80 hover:border-indigo-300'
+          } space-y-1 tabular-nums" data-proof-region-pick="${escapeHtml(r.id)}">
+            <div class="flex items-center justify-between gap-2 font-bold text-slate-900 text-[11px]">
+              <span>${escapeHtml(r.name)} (${r.mv} MV · ${r.districtIds.length} İlçe)</span>
+              <span class="text-[10px] font-semibold text-slate-500">1. ${PARTY_MAP[r.winnerId].short} (%${r.ranked[0].val.toFixed(1)})</span>
+            </div>
+            <div class="flex flex-wrap gap-1">${rChips}</div>
+          </li>
+        `;
+      })
+      .join('');
+
+    htmlParts.push(`
+      <div class="p-3 rounded-xl bg-sky-50/60 border border-sky-200 shadow-xs space-y-1.5">
+        <div class="font-bold text-sky-950 flex items-center justify-between gap-1">
+          <span>Seçim Bölgeleri Bazlı Vekil Hesabı (${res.regions.length} Bölge · ${prov.mv} MV)</span>
+          <span class="text-[10px] font-semibold text-sky-800">İlçelerden Toplandı</span>
+        </div>
+        <ul class="space-y-1.5">${regRowsHtml}</ul>
+      </div>
+    `);
+  }
+
+  // Ortak Liste & Liste Sırası kanıt kutusu (Ulusal ve Bölgesel)
+  if (seatScope.jointListDetails && seatScope.jointListDetails.length > 0) {
+    const jlCardsHtml = seatScope.jointListDetails
+      .map((det) => {
+        const mp = PARTY_MAP[det.mainPartyId];
+        const kindTag = det.kind === 'national' ? 'Ulusal Ortak Liste' : 'Bölgesel Ortak Liste';
+        const electedChips = (det.members || [])
+          .filter((mid) => (det.electedByParty?.[mid] || 0) > 0)
+          .map((mid) => {
+            const p = PARTY_MAP[mid];
+            return p
+              ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-950">
+                   <span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span>
+                   ${escapeHtml(p.short)}: ${det.electedByParty[mid]} MV
+                 </span>`
+              : '';
+          })
+          .join('');
+
+        const slotChips = (det.slots || [])
+          .map((sl) => {
+            const p = PARTY_MAP[sl.partyId];
+            const typ = det.kind === 'national' ? (sl.isDirect ? 'D' : 'B') : '';
+            return `
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums ${
+                sl.elected
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                  : 'bg-white/70 border-slate-200 text-slate-400'
+              }" title="${sl.elected ? 'Meclise seçildi' : 'Liste sırası (yedek)'}">
+                <span class="font-mono text-[9px] opacity-75">${sl.slotNo}.</span>
+                <span class="w-1.5 h-1.5 rounded-full" style="background:${p?.color || '#64748b'}"></span>
+                <span>${escapeHtml(p?.short || sl.partyId)}</span>
+                ${typ ? `<span class="text-[8.5px] opacity-70">${typ}</span>` : ''}
+                ${sl.elected ? '<span class="text-emerald-700 font-black">✓</span>' : ''}
+              </span>
+            `;
+          })
+          .join('');
+
+        return `
+          <li class="py-2 px-2.5 rounded-lg bg-white/85 border border-fuchsia-200/80 space-y-1.5 tabular-nums">
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <div class="font-extrabold text-slate-900 text-[11px] flex flex-wrap items-center gap-1.5">
+                <span>${escapeHtml(det.listName)}</span>
+                <span class="px-1.5 py-0.2 rounded bg-fuchsia-100 text-fuchsia-950 text-[9.5px] font-bold">${kindTag}</span>
+                ${!selReg && res.regions ? `<span class="text-[10px] font-semibold text-slate-500">(${escapeHtml(det.unitName)})</span>` : ''}
+              </div>
+              <span class="px-1.5 py-0.5 rounded bg-fuchsia-700 text-white font-bold text-[10px]">Ana: ${escapeHtml(mp?.short || det.mainPartyId)} · ${det.wonTotal} MV</span>
+            </div>
+            ${
+              det.kind === 'regional'
+                ? `<div class="text-[10px] text-fuchsia-900">Bu bölgede oylar ana partide birleşik gösterilir: <strong>%${(det.mergedPct || 0).toFixed(2)}</strong> (Ülke geneli ve diğer bölgeler normal hesapta korunur)</div>`
+                : ''
+            }
+            ${electedChips ? `<div class="flex flex-wrap gap-1">${electedChips}</div>` : '<div class="text-[10px] text-slate-500">Bu seçim çevresinde ortak liste milletvekili çıkaramadı.</div>'}
+            <div class="flex flex-wrap gap-1">${slotChips}</div>
+          </li>
+        `;
+      })
+      .join('');
+
+    htmlParts.push(`
+      <div class="p-3 rounded-xl bg-fuchsia-50/60 border border-fuchsia-200 shadow-xs space-y-1.5">
+        <div class="font-bold text-fuchsia-950 flex items-center justify-between gap-1">
+          <span>Ortak Liste &amp; Liste Sırası</span>
+          <span class="text-[10px] font-semibold text-fuchsia-800">${selReg ? escapeHtml(selReg.shortName) : prov.name}</span>
+        </div>
+        <ul class="space-y-1.5">${jlCardsHtml}</ul>
+      </div>
+    `);
+  }
+
+  // İttifak bazlı vekil hesabı aktifse il/bölge ittifak içi D'Hondt dağılım kanıtı
+  if (seatScope.allianceBreakdown && seatScope.allianceBreakdown.length > 0) {
+    const isMB = sim.seatSystem === 'milliBakiye';
+    const allRowsHtml = seatScope.allianceBreakdown
+      .slice()
+      .sort((a, b) => b.totalSeats - a.totalSeats || b.votePct - a.votePct)
+      .map((ab) => {
+        const innerChips = ab.members
+          .map((m) => {
+            const mp = PARTY_MAP[m];
+            const ms = ab.memberSeats[m] || 0;
+            const md = ab.memberDirectSeats ? (ab.memberDirectSeats[m] || 0) : ms;
+            const mmb = ab.memberMBSeats ? (ab.memberMBSeats[m] || 0) : 0;
+            const mvPct = seatScope.simVotes[m] || 0;
+            const seatDetail = isMB && mmb > 0 ? `${ms} MV (${md}D+${mmb}MB)` : `${ms} MV`;
+            return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-[10px] font-semibold text-slate-700">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${mp.color}"></span>
+              ${mp.short}: <strong>${seatDetail}</strong> (%${mvPct.toFixed(1)})
+            </span>`;
+          })
+          .join('');
+
+        const slotBadge =
+          isMB && ab.macroOpenSlots > 0
+            ? `<span class="text-[10px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">Boş Kontenjan: ${ab.macroOpenSlots}</span>`
+            : '';
+        const allProxPill =
+          isMB && ab.quotaProximity !== undefined && ab.quotaProximity !== null
+            ? `<span class="text-[10px] font-mono font-semibold text-amber-900 bg-white border border-amber-200 px-1.5 py-0.5 rounded" title="İttifak Artık Oy: ${Math.round(ab.remVote || 0).toLocaleString('tr-TR')}">Kota %${(ab.quotaProximity * 100).toFixed(1)}</span>`
+            : '';
+
+        return `
+          <li class="py-1.5 border-b border-amber-100 last:border-0 tabular-nums space-y-1">
+            <div class="flex items-center justify-between gap-2 font-bold text-slate-900">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background:${ab.color}"></span>
+                ${escapeHtml(ab.name)} (%${ab.votePct.toFixed(2)})
+              </span>
+              <div class="flex items-center gap-1 flex-wrap justify-end">
+                ${allProxPill}
+                ${slotBadge}
+                <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 font-mono text-[10.5px]">${ab.totalSeats} MV</span>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-1">${innerChips}</div>
+          </li>
+        `;
+      })
+      .join('');
+
+    htmlParts.push(`
+      <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 shadow-xs">
+        <div class="font-bold text-amber-950 mb-1 flex items-center justify-between gap-1">
+          <span>${isMB ? 'İttifak Bazlı Milli Bakiye (İç Hesap)' : "İttifak Bazlı Vekil Hesabı (İç D'Hondt)"}</span>
+          <span class="text-[10px] font-semibold text-amber-800">${selReg ? escapeHtml(selReg.shortName) : 'Ortak Havuz'}</span>
+        </div>
+        <ul class="space-y-0.5">${allRowsHtml}</ul>
+      </div>
+    `);
+  }
+
+  // Milli Bakiye aktifse il/bölge 1.-4. Aşama kanıt kutusu
+  if (sim.seatSystem === 'milliBakiye') {
+    const lockedP = seatScope.lockedPartyId ? PARTY_MAP[seatScope.lockedPartyId] : null;
+    const scopeMv = selReg ? selReg.mv : prov.mv;
+    const mbListHtml =
+      seatScope.mbAssignments && seatScope.mbAssignments.length > 0
+        ? seatScope.mbAssignments
+            .map((a) => {
+              const p = PARTY_MAP[a.partyId];
+              const slotTag = a.usedAllianceSlot
+                ? `<span class="px-1 py-0.2 rounded bg-amber-100 text-amber-900 text-[9.5px] font-bold">İttifak Kont.</span>`
+                : '';
+              const regPrefix = !selReg && a.regionId ? `<span class="text-[9.5px] text-slate-500">[${escapeHtml(a.provName.replace(prov.name + ' ', ''))}]</span> ` : '';
+              const hasAllProx = a.allianceProximity !== null && a.allianceProximity !== undefined;
+              const proxDetailHtml = hasAllProx
+                ? `<span class="text-amber-800 font-bold">İtt: %${(a.allianceProximity * 100).toFixed(1)}</span> · Parti: ${Math.round(a.remVote).toLocaleString('tr-TR')} (%${(a.proximity * 100).toFixed(1)})`
+                : `Artık: ${Math.round(a.remVote).toLocaleString('tr-TR')} (%${(a.proximity * 100).toFixed(1)} Kota)`;
+              return `
+                <li class="flex items-center justify-between gap-1 text-[11px] py-0.5 tabular-nums">
+                  <span class="inline-flex items-center gap-1 font-bold text-indigo-950">
+                    <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+                    ${regPrefix}${p.short}${a.allianceName ? ` (${escapeHtml(a.allianceName)})` : ''} ${slotTag}
+                  </span>
+                  <span class="font-mono text-[10px] text-indigo-800 text-right">
+                    ${proxDetailHtml}
+                  </span>
+                </li>
+              `;
+            })
+            .join('')
+        : '<li class="text-[11px] text-slate-500">Bu seçim çevresinde 4. aşama bakiye ataması yok.</li>';
+
+    const dedListHtml =
+      seatScope.mbDeductionRecords && seatScope.mbDeductionRecords.length > 0
+        ? `<div class="mt-1.5 pt-1.5 border-t border-indigo-200/70 text-[11px] text-rose-800">
+             <strong>3. Aşama Eksiltme:</strong>
+             ${seatScope.mbDeductionRecords
+               .map((d) => `${escapeHtml(d.displayName)} (${d.prevDirect}→${d.newDirect}, marj +${d.lastSeatMargin.toFixed(2)}Q)`)
+               .join(', ')}
+           </div>`
+        : '';
+
+    const quotaPill =
+      seatScope.provQuota > 0
+        ? `<span class="font-mono text-[10.5px] bg-white px-1.5 py-0.5 rounded border border-indigo-200">Q ≈ ${Math.round(seatScope.provQuota).toLocaleString('tr-TR')} oy</span>`
+        : `<span class="font-mono text-[10.5px] bg-white px-1.5 py-0.5 rounded border border-indigo-200">Bölge Bazlı Kota</span>`;
+
+    htmlParts.push(`
+      <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 shadow-xs space-y-1.5">
+        <div class="font-bold text-indigo-950 flex items-center justify-between">
+          <span>Milli Bakiye ${selReg ? escapeHtml(selReg.shortName) : 'İl'} Kanıtı</span>
+          ${quotaPill}
+        </div>
+        <div class="text-[11px] text-indigo-900/90 tabular-nums space-y-0.5">
+          <div>Direkt Dağıtılan: <strong>${seatScope.stage1SeatsCount}</strong> · Boş Bakiye Havuzu: <strong>${seatScope.openSeats}</strong></div>
+          ${
+            scopeMv === 2
+              ? '<div class="text-[10.5px] font-semibold text-emerald-800">Bölge Önceliği: 2 MV (Bakiye Dağıtımında 1., Eksiltmede 2. öncelik)</div>'
+              : scopeMv === 3
+                ? '<div class="text-[10.5px] font-semibold text-sky-800">Bölge Önceliği: 3 MV (Eksiltmede 1., Bakiye Dağıtımında 2. öncelik)</div>'
+                : ''
+          }
+          ${
+            lockedP
+              ? `<div>Korumalı Birinci: <strong>${lockedP.short}</strong> ${
+                  seatScope.gotFirstPlaceGuarantee ? '(1. Parti Garantisi uygulandı)' : ''
+                }</div>`
+              : ''
+          }
+        </div>
+        <div class="pt-1 border-t border-indigo-200/70">
+          <div class="text-[10.5px] font-bold text-indigo-900 mb-0.5">${
+            sim.hasMultiMemberAlliance
+              ? '4. Aşama Bakiye Atamaları (İttifak Sıralı Yerel Seçim):'
+              : '4. Aşama (SPFA) Atamaları:'
+          }</div>
+          <ul>${mbListHtml}</ul>
+        </div>
+        ${dedListHtml}
+      </div>
+    `);
+  }
+
+  // Oy Dağıtım Grupları aktifse 2 aşamalı grup paylaşım kanıtı
+  if (res.voteGroupBreakdown && res.voteGroupBreakdown.length > 0) {
+    const multiLayer = (sim.voteLayers || []).length > 1;
+    const layerOrder = (sim.voteLayers || []).map((l) => l.id);
+    const byLayer = new Map();
+    for (const vg of res.voteGroupBreakdown) {
+      const k = vg.layerId || '';
+      if (!byLayer.has(k)) byLayer.set(k, []);
+      byLayer.get(k).push(vg);
+    }
+    const layerKeys = [...byLayer.keys()].sort((a, b) => layerOrder.indexOf(a) - layerOrder.indexOf(b));
+    const useCalc = voteGroupBaseViewPanel === 'calc';
+    // Sıralama: küme, ardından bölmeleri; sonra gruplar
+    const orderVgRows = (list) => {
+      const bySim = (a, b) => b.simPct - a.simPct;
+      const out = [];
+      for (const c of list.filter((x) => x.isCluster).sort(bySim)) {
+        out.push(c);
+        out.push(...list.filter((x) => x.isSection && x.clusterId === c.id).sort(bySim));
+      }
+      out.push(...list.filter((x) => !x.isCluster && !x.isSection).sort(bySim));
+      return out;
+    };
+    const vgRowsHtmlFor = (list) => orderVgRows(list)
+      .map((vg0) => {
+        // Seçilen baz görünümü: hesapta kullanılan baz ya da 2023
+        const vg =
+          useCalc && vg0.basePctCalc !== undefined
+            ? { ...vg0, basePct: vg0.basePctCalc, diffPct: vg0.simPct - vg0.basePctCalc, memberBase: vg0.memberBaseCalc || vg0.memberBase }
+            : vg0;
+        const gSign = vg.diffPct > 0.005 ? '+' : '';
+        const gDiffCls =
+          vg.diffPct > 0.005 ? 'text-emerald-700' : vg.diffPct < -0.005 ? 'text-rose-700' : 'text-slate-500';
+        const innerChips = vg.isCluster && (vg.sectionIds || []).length > 0
+          ? vg.sectionIds
+              .map(
+                (sid, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-teal-300 text-[10px] font-semibold text-teal-900">
+              ${escapeHtml(vg.sectionNames[i])}: <strong>%${(vg.sectionSim[sid] || 0).toFixed(1)}</strong>
+            </span>`
+              )
+              .join('')
+          : vg.isCluster || vg.isSection
+          ? (vg.groupIds || [])
+              .map(
+                (gid, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-teal-200 text-[10px] font-semibold text-teal-900">
+              ${escapeHtml(vg.groupNames[i])}: <strong>%${(vg.groupSim[gid] || 0).toFixed(1)}</strong>
+            </span>`
+              )
+              .join('')
+          : vg.members
+          .map((m) => {
+            const pid = (vg.memberParty && vg.memberParty[m]) || m;
+            const mp = PARTY_MAP[pid];
+            if (!mp) return '';
+            const msh = vg.memberShare && vg.memberShare[m] !== undefined ? vg.memberShare[m] : 1;
+            const mb = vg.memberBase[m] || 0;
+            const ms = vg.memberSim[m] || 0;
+            return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-[10px] font-semibold text-slate-700">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${mp.color}"></span>
+              ${mp.short}${msh < 0.9995 ? ` <span class="opacity-70">(%${fmtSharePct(msh * 100)})</span>` : ''}${isPartyActive(pid) ? '' : ' <span class="opacity-70">(pasif · Diğer)</span>'}: %${mb.toFixed(1)}→<strong>%${ms.toFixed(1)}</strong>
+            </span>`;
+          })
+          .join('');
+
+        return `
+          <li class="py-1.5 border-b border-teal-100 last:border-0 tabular-nums space-y-1${vg.isSection ? ' pl-3 border-l-2' : ''}"${vg.isSection ? ` style="border-left-color:${vg.color}"` : ''}>
+            <div class="flex items-center justify-between gap-2 font-bold text-slate-900">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 ${vg.isCluster || vg.isSection ? 'rounded-sm' : 'rounded-full'}" style="background:${vg.color}${vg.isSection ? ';opacity:.6' : ''}"></span>
+                ${vg.isCluster ? '<span class="text-[9px] font-extrabold uppercase tracking-wide text-teal-700">Küme</span>' : ''}
+                ${vg.isSection ? '<span class="text-[9px] font-extrabold uppercase tracking-wide text-teal-600">Bölme</span>' : ''}
+                ${escapeHtml(vg.name)}
+              </span>
+              <span class="font-mono text-[10.5px]">
+                %${vg.basePct.toFixed(1)} → <strong>%${vg.simPct.toFixed(1)}</strong>
+                <span class="${gDiffCls}">(${gSign}${vg.diffPct.toFixed(1)})</span>
+              </span>
+            </div>
+            <div class="flex flex-wrap gap-1">${innerChips}</div>
+            ${
+              vg.simple === false && vg.baseWeights && !vg.isCluster && !vg.isSection
+                ? `<div class="text-[9.5px] text-slate-500 font-semibold">Baz üyeler: ${
+                    Object.keys(vg.baseWeights)
+                      .map((m) => `${escapeHtml(PARTY_MAP[m]?.short || m)}${vg.baseWeights[m] < 0.9995 ? ` (%${fmtSharePct(vg.baseWeights[m] * 100)})` : ''}`)
+                      .join(', ') || '—'
+                  }</div>`
+                : ''
+            }
+          </li>
+        `;
+      })
+      .join('');
+
+    const vgSectionsHtml = layerKeys
+      .map((k) => {
+        const list = byLayer.get(k);
+        const head = multiLayer
+          ? `<div class="mt-1.5 first:mt-0 text-[10px] font-extrabold uppercase tracking-wide text-teal-800">${escapeHtml(list[0].layerName || 'Katman')} · sonuca etkisi %${((list[0].layerShare ?? 1) * 100).toFixed(1)}</div>`
+          : '';
+        const simL = (sim.voteLayers || []).find((l) => l.id === list[0].layerId);
+        const chainLine =
+          simL && simL.chainUnits && simL.chainUnits.length > 1
+            ? `<div class="mb-1 text-[9.5px] text-teal-900/80 leading-snug"><span class="font-bold">Yönlü Yumuşak zincir:</span> ${simL.chainUnits
+                .map((q) => `<span class="font-semibold">${escapeHtml(q.pos)}</span> (${escapeHtml(q.name)})`)
+                .join(' — ')}${
+                (simL.chainFlows || []).some((f) => f.pts > 0.005)
+                  ? ` · Ülke geneli geçiş: ${(simL.chainFlows || [])
+                      .filter((f) => f.pts > 0.005)
+                      .map((f) => {
+                        const a = simL.chainUnits.find((q) => q.id === f.from);
+                        const b = simL.chainUnits.find((q) => q.id === f.to);
+                        return `${escapeHtml(a ? a.pos : f.from)} → ${escapeHtml(b ? b.pos : f.to)} ${f.pts.toFixed(2)} puan`;
+                      })
+                      .join(', ')}`
+                  : ''
+              }</div>`
+            : '';
+        return `${head}${chainLine}<ul class="space-y-0.5">${vgRowsHtmlFor(list)}</ul>`;
+      })
+      .join('');
+
+    htmlParts.push(`
+      <div class="p-3 rounded-xl bg-teal-50/60 border border-teal-200 shadow-xs">
+        <div class="font-bold text-teal-950 mb-1 flex items-center justify-between gap-1">
+          <span>Oy Grupları · ${
+            res.voteGroupBreakdown.some((x) => x.isSection)
+              ? '4 Aşamalı (Küme → Bölme → Grup → Parti)'
+              : res.voteGroupBreakdown.some((x) => x.isCluster)
+                ? '3 Aşamalı (Küme → Grup → Parti)'
+                : '2 Aşamalı'
+          } İl Dağıtımı${multiLayer ? ' (katman sonuçları, belirsizlik öncesi)' : ''}</span>
+          <span class="text-[10px] font-semibold text-teal-800 shrink-0">Grup → Parti</span>
+        </div>
+        <div class="mb-1">${renderVoteGroupBaseViewToggle('panel', voteGroupBaseViewPanel)}</div>
+        ${vgSectionsHtml}
+      </div>
+    `);
+  }
+
+  // Yumuşak / Keskin Geçiş Karışımı & İl Yarış Özet Kanıtı
+  const top1 = res.ranked[0];
+  const top2 = res.ranked[1];
+  const p1 = PARTY_MAP[top1.id];
+  const p2 = PARTY_MAP[top2.id];
+  const gap = top1.val - top2.val;
+  const dropPool = res.provDropPool || 0;
+  // Çok katmanlıda yumuşak geçiş payı: herhangi bir katmanda yumuşak geçiş varsa düşüş havuzu gösterilir
+  const multiLayerSim = (sim.voteLayers || []).length > 1;
+  const softPct = multiLayerSim
+    ? Math.max(...sim.voteLayers.map((l) => Math.max(l.swingSoftPct, l.hasGroups ? l.swingSoftGroupPct : 0)))
+    : sim.swingSoftPct ?? 50;
+  const sharpPct = sim.swingSharpPct ?? 50;
+  const blendText = (sharp) =>
+    sharp === 0 ? '%100 Yumuşak' : sharp === 100 ? '%100 Keskin' : `%${100 - sharp} Yumuşak + %${sharp} Keskin`;
+  const groupSharpPct = sim.swingSharpGroupPct ?? sharpPct;
+  const simLayers = sim.voteLayers || [];
+  const layerBlendText = (l) =>
+    l.hasGroups
+      ? `${l.hasClusters ? `Kümeler: ${blendText(l.swingSharpClusterPct)} · ` : ''}${l.hasSections ? `Bölmeler: ${blendText(l.swingSharpSectionPct)} · ` : ''}Gruplar: ${blendText(l.swingSharpGroupPct)} · Partiler: ${blendText(l.swingSharpPct)}`
+      : blendText(l.swingSharpPct);
+  const blendBadgeText = simLayers.length > 1
+    ? `${simLayers.length} katman`
+    : sim.hasMultiMemberVoteGroup
+    ? simLayers.length === 1
+      ? layerBlendText(simLayers[0])
+      : `Gruplar: ${blendText(groupSharpPct)} · Partiler: ${blendText(sharpPct)}`
+    : sharpPct === 0
+      ? '%100 Yumuşak Geçiş'
+      : sharpPct === 100
+        ? '%100 Keskin Geçiş'
+        : `%${softPct} Yumuşak + %${sharpPct} Keskin`;
+
+  const gainChips = !sim.hasMultiMemberVoteGroup && !multiLayerSim && softPct > 0
+    ? getActiveParties().filter((p) => (sim.partyMeta[p.id]?.gainShare || 0) > 0.0005)
+        .sort((a, b) => sim.partyMeta[b.id].gainShare - sim.partyMeta[a.id].gainShare)
+        .slice(0, 4)
+        .map((p) => `${p.short}: %${(sim.partyMeta[p.id].gainShare * 100).toFixed(1)}`)
+        .join(' · ')
+    : '';
+
+  const topBlendCompareHtml =
+    softPct > 0 && sharpPct > 0 && res.softVotes && res.sharpVotes
+      ? (() => {
+          const s1 = res.softVotes[top1.id] || 0;
+          const h1 = res.sharpVotes[top1.id] || 0;
+          const m1 = res.mashupVotes ? (res.mashupVotes[top1.id] || 0) : top1.val;
+          return `<br /><strong>${p1.short}</strong> geçiş karşılaştırması: Yumuşak <strong>%${s1.toFixed(2)}</strong> · Keskin <strong>%${h1.toFixed(2)}</strong> → Karışım <strong>%${m1.toFixed(2)}</strong>${
+            state.uncertaintyProvince > 0 ? ` (Belirsizlik sonrası: <strong>%${top1.val.toFixed(2)}</strong>)` : ''
+          }.`;
+        })()
+      : '';
+
+  htmlParts.push(`
+    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+      <div class="font-bold text-slate-900 flex items-center justify-between gap-2">
+        <span>Oy Geçişi &amp; Hesap Yöntemi Özeti</span>
+        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-200">${blendBadgeText}</span>
+      </div>
+      <p class="text-[11px] text-slate-600 leading-relaxed tabular-nums">
+        <strong>${prov.name}</strong> ilinde <strong>${p1.short}</strong> (%${top1.val.toFixed(2)}), en yakın rakibi
+        <strong>${p2.short}</strong> (%${top2.val.toFixed(2)}) önünde <strong>+${gap.toFixed(2)} puan</strong> farkla 1. sırada.
+        ${topBlendCompareHtml}
+        ${
+          softPct > 0 && dropPool > 0.005
+            ? `<br />Yumuşak geçişte ${multiLayerSim ? 'katmanlarda düşen parti/grupların (ağırlıklı)' : sim.hasMultiMemberVoteGroup ? 'düşen grupların' : 'düşen partilerin'} bıraktığı oy havuzu: <strong>${dropPool.toFixed(2)} puan</strong>${
+                gainChips ? ` (Artan payları: ${gainChips})` : ''
+              }.`
+            : ''
+        }
+        <br />${
+          simLayers.length > 1
+            ? `Katmanlar ağırlıklarıyla birleştirildi: ${simLayers
+                .map((l) => `<strong>${escapeHtml(l.name)}</strong> %${(l.share * 100).toFixed(1)} (${layerBlendText(l)})`)
+                .join(' · ')}.${state.uncertaintyProvince > 0 ? ` Birleşik sonuca il belirsizliği ittifaklar arası → ittifak içi uygulandı.` : ''}`
+            : sim.hasMultiMemberVoteGroup
+            ? `${simLayers.some((l) => l.hasSections) ? 4 : simLayers.some((l) => l.hasClusters) ? 3 : 2} aşamalı grup dağılımı (${blendBadgeText}) + IPF (${sim.ipfStage1Iterations}+${sim.ipfStage2Iterations} iterasyon) uygulandı.`
+            : `İl dağılımı (${blendBadgeText}) + IPF (${sim.ipfIterations} iterasyon) uygulandı.`
+        }
+      </p>
+    </div>
+  `);
+
+  proofEl.innerHTML = htmlParts.join('');
+
+  proofEl.querySelectorAll('[data-proof-region-pick]').forEach((li) => {
+    li.addEventListener('click', () => {
+      const rid = li.getAttribute('data-proof-region-pick');
+      if (rid && typeof selectElectoralRegion === 'function') {
+        selectElectoralRegion(rid);
+      }
+    });
+  });
+}
+
+/*************************************************************************
+ * 13. 81 İL SONUÇ TABLOSU
+ *************************************************************************/
+function renderTableBody() {
+  const tbody = document.getElementById('provincesTableBody');
+  const thead = document.getElementById('provincesTableHead');
+  const titleEl = document.getElementById('provincesTableTitle');
+  const sim = state.sim;
+  if (!tbody || !sim) return;
+
+  const q = normalizeTrName(state.tableSearch);
+  const filter = state.tableFilter;
+
+  if (state.electionView === 'presidential' && getActivePresData()) {
+    const presSim = getActivePresData();
+    const roundLbl = presSim.isRunoff ? '2. Tur' : '1. Tur';
+    if (titleEl) titleEl.textContent = `81 İl Cumhurbaşkanlığı ${roundLbl} Sonuç Tablosu`;
+
+    const candCols = presSim.candidates
+      .map(
+        (c) => `
+          <th class="py-2 px-2 text-right whitespace-nowrap">
+            <span class="inline-flex items-center gap-1">
+              <span class="w-2 h-2 rounded-full" style="background:${c.color}"></span>
+              <span>${escapeHtml(c.name)}</span>
+            </span>
+          </th>
+        `
+      )
+      .join('');
+
+    if (thead) {
+      thead.innerHTML = `
+        <tr>
+          <th class="py-2 px-3">İl</th>
+          <th class="py-2 px-2 text-right">Geçerli Oy</th>
+          <th class="py-2 px-2">1. Aday</th>
+          <th class="py-2 px-2 text-right">Fark</th>
+          ${candCols}
+        </tr>
+      `;
+    }
+
+    const rows = PROVINCES.filter((prov) => {
+      if (q && !normalizeTrName(prov.name).includes(q) && !prov.plate.includes(q)) return false;
+      if (
+        filter !== 'all' &&
+        filter !== 'flipped' &&
+        filter !== 'mb' &&
+        prov.region !== filter
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="${4 + presSim.candidates.length}" class="py-6 text-center text-slate-400">Filtreye uygun il bulunamadı.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((prov) => {
+        const pRes = presSim.provinceResults[prov.id];
+        const winC = presSim.candById[pRes.winnerId];
+        const gap = pRes.ranked[1] ? pRes.ranked[0].val - pRes.ranked[1].val : pRes.ranked[0].val;
+        const isSelected = prov.id === state.selectedProvinceId;
+        const valsHtml = presSim.candidates
+          .map((c) => `<td class="py-2 px-2 text-right ${c.id === pRes.winnerId ? 'font-extrabold text-slate-950' : ''}">%${(pRes.simVotes[c.id] || 0).toFixed(1)}</td>`)
+          .join('');
+        return `
+          <tr
+            data-table-prov="${prov.id}"
+            class="cursor-pointer transition ${isSelected ? 'bg-violet-50 font-semibold' : 'hover:bg-slate-50'}"
+          >
+            <td class="py-2 px-3 whitespace-nowrap">
+              <span class="font-mono text-[10.5px] text-slate-400 mr-1">${prov.plate}</span>
+              <span class="font-bold text-slate-900">${prov.name}</span>
+            </td>
+            <td class="py-2 px-2 text-right text-slate-500">${presValidVotesText(pRes.turnout, prov.votes)}</td>
+            <td class="py-2 px-2 whitespace-nowrap">
+              <span class="inline-flex items-center gap-1 font-bold text-slate-900">
+                <span class="w-2 h-2 rounded-full" style="background:${winC.color}"></span>
+                ${escapeHtml(winC.name)}
+              </span>
+            </td>
+            <td class="py-2 px-2 text-right font-semibold text-indigo-700">+${gap.toFixed(1)}</td>
+            ${valsHtml}
+          </tr>
+        `;
+      })
+      .join('');
+
+    tbody.querySelectorAll('[data-table-prov]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        const pid = Number(tr.getAttribute('data-table-prov'));
+        selectProvince(pid, null, true);
+        document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    });
+    return;
+  }
+
+  const top5Cols = getActiveParties()
+    .filter((p) => p.id !== 'diger')
+    .sort((a, b) => (sim.weightedNational[b.id] || 0) - (sim.weightedNational[a.id] || 0))
+    .slice(0, 5);
+
+  if (titleEl) titleEl.textContent = '81 İl Karşılaştırmalı Sonuç Tablosu';
+  if (thead) {
+    thead.innerHTML = `
+      <tr>
+        <th class="py-2 px-3">İl</th>
+        <th class="py-2 px-2 text-center">MV</th>
+        <th class="py-2 px-2">1. Parti</th>
+        ${top5Cols.map((p) => `<th class="py-2 px-2 text-right">${escapeHtml(p.short)}</th>`).join('')}
+        <th class="py-2 px-3">Vekil Dağılımı</th>
+      </tr>
+    `;
+  }
+
+  const rows = PROVINCES.filter((prov) => {
+    const res = sim.provinceResults[prov.id];
+    if (q && !normalizeTrName(prov.name).includes(q) && !prov.plate.includes(q)) return false;
+    if (filter === 'flipped' && !res.flipped) return false;
+    if (filter === 'mb' && (!res.mbAssignments || res.mbAssignments.length === 0)) return false;
+    if (
+      filter !== 'all' &&
+      filter !== 'flipped' &&
+      filter !== 'mb' &&
+      prov.region !== filter
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="9" class="py-6 text-center text-slate-400">Filtreye uygun il bulunamadı.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows
+    .map((prov) => {
+      const res = sim.provinceResults[prov.id];
+      const winP = PARTY_MAP[res.winnerId];
+      const isSelected = prov.id === state.selectedProvinceId;
+
+      const seatsSummary = PARTIES.filter((p) => (res.seats[p.id] || 0) > 0)
+        .sort((a, b) => res.seats[b.id] - res.seats[a.id])
+        .map(
+          (p) => `
+            <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span>
+              ${p.short}:${res.seats[p.id]}
+            </span>
+          `
+        )
+        .join(' ');
+
+      return `
+        <tr
+          data-table-prov="${prov.id}"
+          class="cursor-pointer transition ${isSelected ? 'bg-slate-900/5 font-semibold' : 'hover:bg-slate-50'}"
+        >
+          <td class="py-2 px-3 whitespace-nowrap">
+            <span class="font-mono text-[10.5px] text-slate-400 mr-1">${prov.plate}</span>
+            <span class="font-bold text-slate-900">${prov.name}</span>
+            ${res.flipped ? '<span class="ml-1 text-[9.5px] px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">Değişti</span>' : ''}
+          </td>
+          <td class="py-2 px-2 text-center font-bold text-slate-700">${prov.mv}</td>
+          <td class="py-2 px-2 whitespace-nowrap">
+            <span class="inline-flex items-center gap-1 font-bold text-slate-900">
+              <span class="w-2 h-2 rounded-full" style="background:${winP.color}"></span>
+              ${winP.short}
+            </span>
+          </td>
+          ${top5Cols.map((p) => `<td class="py-2 px-2 text-right">${(res.simVotes[p.id] || 0).toFixed(1)}</td>`).join('')}
+          <td class="py-2 px-3">
+            <div class="flex flex-wrap gap-1">${seatsSummary}</div>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  tbody.querySelectorAll('[data-table-prov]').forEach((tr) => {
+    tr.addEventListener('click', () => {
+      const pid = Number(tr.getAttribute('data-table-prov'));
+      selectProvince(pid, null, true);
+      document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  });
+}
+
+
+/*************************************************************************
+ * 12B. SEÇİLİ İL · İLÇE SONUÇLARI KARŞILAŞTIRMA TABLOSU (ALT BÖLME)
+ *************************************************************************/
+function renderDistrictDemoPanel() {
+  updateTurnoutUI();
+  const card = document.getElementById('provinceDistrictCard');
+  const detailToggleBtn = document.getElementById('toggleDistrictPanelFromDetailBtn');
+  const topToggleChk = document.getElementById('showProvinceDistrictPanelToggle');
+  const sim = state.sim;
+  if (!card || !sim) return;
+
+  if (topToggleChk) topToggleChk.checked = state.showProvinceDistrictPanel;
+  if (detailToggleBtn) {
+    detailToggleBtn.textContent = state.showProvinceDistrictPanel
+      ? '📊 İlçe Tablosunu Gizle'
+      : '📊 İlçe Tablosunu Göster';
+  }
+
+  if (!state.showProvinceDistrictPanel) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  const pid = Number(state.selectedProvinceId);
+  const provObj = PROVINCE_MAP[pid];
+  const distSim = sim.districtDemos ? sim.districtDemos[pid] : null;
+  if (!distSim) {
+    card.classList.remove('hidden');
+    const statsEl = document.getElementById('districtDemoStatsBar');
+    if (statsEl) {
+      statsEl.innerHTML = `<span class="text-rose-700 font-bold">Uyarı: js/turkey-districts-data.js yüklenemedi. Sayfayı Ctrl+F5 ile yenileyin.</span>`;
+    }
+    return;
+  }
+
+  card.classList.remove('hidden');
+
+  const regList = typeof getProvinceElectoralRegions === 'function' ? getProvinceElectoralRegions(pid) : null;
+  const hasRegions = Boolean(regList && regList.length > 1);
+  const selRegObj =
+    state.selectedRegionId && typeof ELECTORAL_REGION_BY_ID !== 'undefined' && ELECTORAL_REGION_BY_ID[state.selectedRegionId]?.provId === pid
+      ? ELECTORAL_REGION_BY_ID[state.selectedRegionId]
+      : null;
+  const selRegDistSet = selRegObj ? new Set(selRegObj.districtIds) : null;
+
+  // Başlık ve Veri Kaynağı Rozeti
+  const titleEl = document.getElementById('provinceDistrictCardTitle');
+  if (titleEl) {
+    titleEl.textContent = `${provObj ? provObj.plate + ' ' : ''}${distSim.provName} İlçe Sonuçları Tablosu (${distSim.districts.length} İlçe${selRegObj ? ` · ${selRegObj.shortName} Vurgulu` : ''})`;
+  }
+
+  const sourceBadge = document.getElementById('provinceDistrictSourceBadge');
+  const noticeBar = document.getElementById('districtDataNoticeBar');
+  const noticeText = document.getElementById('districtDataNoticeText');
+  if (distSim.isPlaceholder) {
+    card.className = 'bg-white rounded-2xl border-2 border-indigo-200/90 p-4 shadow-xs space-y-3';
+    if (sourceBadge) {
+      sourceBadge.textContent = 'YER TUTUCU · İL ORT.';
+      sourceBadge.className =
+        'text-[10px] font-black uppercase tracking-wide px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-300';
+    }
+    if (noticeBar) {
+      noticeBar.className =
+        'px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2';
+    }
+    if (noticeText) {
+      noticeText.innerHTML = `<strong>Yer Tutucu Veri:</strong> ${escapeHtml(distSim.provName)} için 2023 ilçe sonuçları henüz yüklenmediğinden başlangıçta il ortalaması kullanılıyor. <strong>İlçe Belirsizliği (0–100)</strong> ile ilçe farklarını test edebilirsiniz.`;
+    }
+  } else {
+    card.className = 'bg-white rounded-2xl border-2 border-amber-300/90 p-4 shadow-xs space-y-3';
+    if (sourceBadge) {
+      sourceBadge.textContent = '2023 GERÇEK VERİ';
+      sourceBadge.className =
+        'text-[10px] font-black uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300';
+    }
+    if (noticeBar) {
+      noticeBar.className =
+        'px-3 py-2 rounded-xl bg-emerald-50/60 border border-emerald-200 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-2';
+    }
+    if (noticeText) {
+      noticeText.innerHTML = `<strong>2023 Gerçek İlçe Verisi Aktif:</strong> ${escapeHtml(distSim.provName)} ilinin ${distSim.districts.length} ilçesi hesap bazlarıyla hesaplanıyor; karşılaştırmalar 14 Mayıs 2023 ilçe sonuçlarına göredir.`;
+    }
+  }
+
+  const activePresData = state.electionView === 'presidential' ? getActivePresData() : null;
+  const isPresDistView = Boolean(activePresData?.districtDemos?.[pid]);
+
+  if (isPresDistView) {
+    const presSim = activePresData;
+    const roundLbl = presSim.isRunoff ? '2. Tur' : '1. Tur';
+    const pDistSim = presSim.districtDemos[pid];
+
+    if (titleEl) {
+      titleEl.textContent = `${provObj ? provObj.plate + ' ' : ''}${distSim.provName} · Cumhurbaşkanlığı ${roundLbl} İlçe Tablosu (${distSim.districts.length} İlçe)`;
+    }
+
+    const ipfDesc = presSim.isRunoff
+      ? '2. Tur Oy Sayısı Üzerinden Dağıtım (İlçe Toplamları İl Sonucuyla Uyumlu ✓)'
+      : pDistSim.isPlaceholder && pDistSim.districtUncertainty === 0
+        ? 'İl CB Sonucuna Birebir Eşit (İlçe Belirsizliği: 0)'
+        : `İl CB Uyumlama (IPF): ${pDistSim.ipfIterations} adım (maks hata %${pDistSim.ipfMaxErrPct.toFixed(3)})`;
+
+    const winHtml = presSim.candidates
+      .filter((c) => (pDistSim.districtWinnersCount[c.id] || 0) > 0)
+      .sort((a, b) => (pDistSim.districtWinnersCount[b.id] || 0) - (pDistSim.districtWinnersCount[a.id] || 0))
+      .map(
+        (c) => `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-violet-200 font-bold text-slate-800">
+            <span class="w-2 h-2 rounded-full" style="background:${c.color}"></span>
+            <span>${escapeHtml(c.name)}: ${pDistSim.districtWinnersCount[c.id]}</span>
+          </span>
+        `
+      )
+      .join('');
+
+    document.getElementById('districtDemoStatsBar').innerHTML = `
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="font-bold text-violet-950">İlçe CB Birincilikleri:</span>
+        ${winHtml}
+      </div>
+      <span class="font-semibold text-violet-900">${ipfDesc}</span>
+    `;
+
+    const dHead = document.getElementById('provinceDistrictsTableHead');
+    if (dHead) {
+      const cCols = presSim.candidates
+        .map((c) => `<th class="py-1.5 px-2 text-right whitespace-nowrap">${escapeHtml(c.name)}</th>`)
+        .join('');
+      dHead.innerHTML = `
+        <tr>
+          <th class="py-1.5 px-2.5">İlçe</th>
+          ${hasRegions ? '<th class="py-1.5 px-2">Bölge</th>' : ''}
+          <th class="py-1.5 px-2 text-right">Geçerli Oy</th>
+          <th class="py-1.5 px-2">1. Aday</th>
+          ${cCols}
+        </tr>
+      `;
+    }
+
+    const tbody = document.getElementById('provinceDistrictsTableBody');
+    const sortedDistricts = pDistSim.districts
+      .slice()
+      .sort((a, b) => {
+        if (selRegDistSet) {
+          const inA = selRegDistSet.has(a.id) ? 0 : 1;
+          const inB = selRegDistSet.has(b.id) ? 0 : 1;
+          if (inA !== inB) return inA - inB;
+        }
+        return (b.votes - a.votes) || a.name.localeCompare(b.name, 'tr-TR');
+      });
+
+    const rowsHtml = sortedDistricts
+      .map((dist) => {
+        const r = pDistSim.districtResults[dist.id];
+        const winC = presSim.candById[r.winnerId];
+        const isSelected = dist.id === state.selectedDistrictId;
+        const inReg = !selRegDistSet || selRegDistSet.has(dist.id);
+        const regInfo = hasRegions ? DISTRICT_TO_ELECTORAL_REGION?.[dist.id] : null;
+        const vals = presSim.candidates
+          .map((c) => `<td class="py-1.5 px-2 text-right ${c.id === r.winnerId ? 'font-bold text-slate-950' : ''}">${(r.simVotes[c.id] || 0).toFixed(1)}</td>`)
+          .join('');
+        return `
+          <tr
+            data-dist-row="${dist.id}"
+            class="cursor-pointer transition ${
+              isSelected
+                ? 'bg-violet-100/90 font-semibold'
+                : !inReg
+                  ? 'opacity-45 hover:opacity-100 hover:bg-slate-50'
+                  : selRegDistSet
+                    ? 'bg-indigo-50/35 hover:bg-indigo-50/70'
+                    : 'hover:bg-slate-50'
+            }"
+          >
+            <td class="py-1.5 px-2.5 whitespace-nowrap font-bold text-slate-900">${escapeHtml(dist.name)}</td>
+            ${hasRegions ? `<td class="py-1.5 px-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">${regInfo ? escapeHtml(regInfo.shortName) : '—'}</span></td>` : ''}
+            <td class="py-1.5 px-2 text-right text-slate-500">${presValidVotesText(r.turnout, dist.votes)}</td>
+            <td class="py-1.5 px-2 whitespace-nowrap">
+              <span class="inline-flex items-center gap-1 font-bold text-slate-900">
+                <span class="w-2 h-2 rounded-full" style="background:${winC.color}"></span>
+                ${escapeHtml(winC.name)}
+              </span>
+            </td>
+            ${vals}
+          </tr>
+        `;
+      })
+      .join('');
+
+    const chk = pDistSim.weightedProvinceCheck;
+    const pt = pDistSim.provTargetVotes;
+    const chkCols = presSim.candidates
+      .map((c) => `<td class="py-1.5 px-2 text-right">${(chk[c.id] || 0).toFixed(2)}</td>`)
+      .join('');
+    const ptCols = presSim.candidates
+      .map((c) => `<td class="py-1 px-2 text-right">${(pt[c.id] || 0).toFixed(2)}</td>`)
+      .join('');
+
+    tbody.innerHTML =
+      rowsHtml +
+      `
+      <tr class="bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300">
+        <td class="py-1.5 px-2.5" ${hasRegions ? 'colspan="2"' : ''}>${pDistSim.districts.length} İlçe CB Ort. (IPF)</td>
+        <td class="py-1.5 px-2 text-right">${pDistSim.totalVotes.toLocaleString('tr-TR')}</td>
+        <td class="py-1.5 px-2 text-[10px] text-emerald-700">İl CB Uyumlu ✓</td>
+        ${chkCols}
+      </tr>
+      <tr class="bg-violet-50/50 text-[10.5px] font-semibold text-violet-950">
+        <td class="py-1 px-2.5" colspan="${hasRegions ? 4 : 3}">${escapeHtml(pDistSim.provName)} İl CB Hedefi (Referans)</td>
+        ${ptCols}
+      </tr>
+      `;
+
+    tbody.querySelectorAll('[data-dist-row]').forEach((tr) => {
+      tr.addEventListener('click', () => selectDistrict(tr.getAttribute('data-dist-row')));
+    });
+    return;
+  }
+
+  // Milletvekili görünümü ilçe tablosu başlıkları (en yüksek oy alan 6 aktif parti dinamik)
+  const top6DistCols = getActiveParties()
+    .filter((p) => p.id !== 'diger')
+    .sort((a, b) => (distSim.provTargetVotes?.[b.id] || 0) - (distSim.provTargetVotes?.[a.id] || 0))
+    .slice(0, 6);
+
+  const distHeadRestore = document.getElementById('provinceDistrictsTableHead');
+  if (distHeadRestore) {
+    distHeadRestore.innerHTML = `
+      <tr>
+        <th class="py-1.5 px-2.5">İlçe</th>
+        ${hasRegions ? '<th class="py-1.5 px-2">Bölge</th>' : ''}
+        <th class="py-1.5 px-2 text-right">Geçerli Oy</th>
+        <th class="py-1.5 px-2">1. Parti</th>
+        ${top6DistCols.map((p) => `<th class="py-1.5 px-2 text-right">${escapeHtml(p.short)}</th>`).join('')}
+      </tr>
+    `;
+  }
+
+  // Özet istatistik şeridi
+  const ipfDesc = distSim.isPlaceholder && distSim.districtUncertainty === 0
+    ? 'İl Ortalamasına Birebir Eşit (İlçe Belirsizliği: 0)'
+    : distSim.hasMultiMemberVoteGroup
+      ? `2 Aşamalı IPF: ${distSim.ipfStage1Iterations}+${distSim.ipfStage2Iterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`
+      : `İl Uyumlama (IPF): ${distSim.ipfIterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`;
+
+  const winnersHtml = getActiveParties().filter((p) => (distSim.districtWinnersCount[p.id] || 0) > 0)
+    .sort((a, b) => distSim.districtWinnersCount[b.id] - distSim.districtWinnersCount[a.id])
+    .map(
+      (p) => `
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-amber-200 font-bold text-slate-800">
+          <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+          <span>${p.short}: ${distSim.districtWinnersCount[p.id]}</span>
+        </span>
+      `
+    )
+    .join('');
+
+  document.getElementById('districtDemoStatsBar').innerHTML = `
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="font-bold text-amber-950">İlçe Birincilikleri:</span>
+      ${winnersHtml}
+      <span class="text-amber-300">|</span>
+      <span>El Değiştiren: <strong>${distSim.flippedDistricts.length} / ${distSim.districts.length}</strong></span>
+    </div>
+    <span class="font-semibold text-amber-900">${ipfDesc}</span>
+  `;
+
+  // İlçeler karşılaştırma tablosu + İl Uyumlama doğrulama satırı
+  const tbody = document.getElementById('provinceDistrictsTableBody');
+  const sortedDistricts = distSim.districts
+    .slice()
+    .sort((a, b) => {
+      if (selRegDistSet) {
+        const inA = selRegDistSet.has(a.id) ? 0 : 1;
+        const inB = selRegDistSet.has(b.id) ? 0 : 1;
+        if (inA !== inB) return inA - inB;
+      }
+      return (b.votes - a.votes) || a.name.localeCompare(b.name, 'tr-TR');
+    });
+
+  const rowsHtml = sortedDistricts
+    .map((dist) => {
+      const r = distSim.districtResults[dist.id];
+      const winP = PARTY_MAP[r.winnerId];
+      const isSelected = dist.id === state.selectedDistrictId;
+      const inReg = !selRegDistSet || selRegDistSet.has(dist.id);
+      const regInfo = hasRegions ? DISTRICT_TO_ELECTORAL_REGION?.[dist.id] : null;
+      return `
+        <tr
+          data-dist-row="${dist.id}"
+          class="cursor-pointer transition ${
+            isSelected
+              ? 'bg-amber-100/90 font-semibold'
+              : !inReg
+                ? 'opacity-45 hover:opacity-100 hover:bg-slate-50'
+                : selRegDistSet
+                  ? 'bg-indigo-50/35 hover:bg-indigo-50/70'
+                  : 'hover:bg-slate-50'
+          }"
+        >
+          <td class="py-1.5 px-2.5 whitespace-nowrap">
+            <span class="font-bold text-slate-900">${escapeHtml(dist.name)}</span>
+            ${r.flipped ? '<span class="ml-1 text-[9px] px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold">Değişti</span>' : ''}
+          </td>
+          ${hasRegions ? `<td class="py-1.5 px-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">${regInfo ? escapeHtml(regInfo.shortName) : '—'}</span></td>` : ''}
+          <td class="py-1.5 px-2 text-right text-slate-500">${presValidVotesText(null, r.votes ?? dist.votes)}</td>
+          <td class="py-1.5 px-2 whitespace-nowrap">
+            <span class="inline-flex items-center gap-1 font-bold text-slate-900">
+              <span class="w-2 h-2 rounded-full" style="background:${winP.color}"></span>
+              ${winP.short}
+            </span>
+          </td>
+          ${top6DistCols.map((p) => `<td class="py-1.5 px-2 text-right">${(r.simVotes[p.id] || 0).toFixed(1)}</td>`).join('')}
+        </tr>
+      `;
+    })
+    .join('');
+
+  const chk = distSim.weightedProvinceCheck;
+  const pt = distSim.provTargetVotes;
+  const footerHtml = `
+    <tr class="bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300">
+      <td class="py-1.5 px-2.5" ${hasRegions ? 'colspan="2"' : ''}>${distSim.districts.length} İlçe Ort. (IPF)</td>
+      <td class="py-1.5 px-2 text-right">${distSim.totalVotes.toLocaleString('tr-TR')}</td>
+      <td class="py-1.5 px-2 text-[10px] text-emerald-700">İl Uyumlu ✓</td>
+      ${top6DistCols.map((p) => `<td class="py-1.5 px-2 text-right">${(chk[p.id] || 0).toFixed(2)}</td>`).join('')}
+    </tr>
+    <tr class="bg-amber-50/50 text-[10.5px] font-semibold text-amber-950">
+      <td class="py-1 px-2.5" colspan="${hasRegions ? 4 : 3}">${escapeHtml(distSim.provName)} İl Hedefi (Referans)</td>
+      ${top6DistCols.map((p) => `<td class="py-1 px-2 text-right">${(pt[p.id] || 0).toFixed(2)}</td>`).join('')}
+    </tr>
+  `;
+
+  tbody.innerHTML = rowsHtml + footerHtml;
+
+  tbody.querySelectorAll('[data-dist-row]').forEach((tr) => {
+    tr.addEventListener('click', () => {
+      selectDistrict(tr.getAttribute('data-dist-row'));
+    });
+  });
+}

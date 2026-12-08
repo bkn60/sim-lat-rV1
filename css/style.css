@@ -1,0 +1,119 @@
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+/* İnce özel kaydırma çubuğu */
+.custom-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 9999px;
+}
+.custom-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.custom-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+/* Harita il geçiş efektleri */
+.province-path {
+  transition: fill 220ms ease, stroke-width 150ms ease, filter 150ms ease, opacity 200ms ease;
+  cursor: pointer;
+}
+.province-path:hover {
+  filter: brightness(1.06);
+}
+/* Range slider ince görünüm */
+input[type='range'] {
+  accent-color: #0f172a;
+}
+/* İlçe haritası geçiş efektleri (İl görünümü ve 973 İlçe Türkiye görünümü) */
+.district-path {
+  transition: fill 180ms ease, stroke-width 120ms ease, opacity 160ms ease;
+  cursor: pointer;
+}
+.district-path:hover {
+  filter: brightness(1.08);
+}
+.national-district-path {
+  cursor: pointer;
+  vector-effect: non-scaling-stroke;
+}
+.national-district-path:hover {
+  filter: brightness(1.1);
+}
+.national-province-border {
+  fill: none;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Tek parti oy dağılımı (choropleth) renk skalası çubuğu */
+.party-scale-bar {
+  height: 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Dairesel parti / ittifak renk seçici düğmesi */
+.color-dot-input {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  padding: 0;
+  border: 1.5px solid rgba(15, 23, 42, 0.22);
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.color-dot-input:hover {
+  transform: scale(1.16);
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.16);
+}
+.color-dot-input:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: 1px;
+}
+.color-dot-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.color-dot-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 9999px;
+}
+.color-dot-input::-moz-color-swatch {
+  border: none;
+  border-radius: 9999px;
+}
+
+/* Cumhurbaşkanlığı parti->aday matris girdileri */
+.pres-transfer-input {
+  -moz-appearance: textfield;
+}
+.pres-transfer-input::-webkit-outer-spin-button,
+.pres-transfer-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Simüle Et: ilk hesaplamadan önce küçük sonuç alanları gizli (harita ve kartlar boş çerçeve olarak görünür) */
+body.sim-pending [data-sim-result],
+body.sim-pending [data-party-sim] {
+  visibility: hidden;
+}
+@keyframes simPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.55); }
+  50% { box-shadow: 0 0 0 8px rgba(217, 119, 6, 0); }
+}
+.sim-run-attention {
+  animation: simPulse 1.6s ease-in-out infinite;
+}
