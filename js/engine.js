@@ -3496,7 +3496,9 @@ function computeNationalJointListPlans(adjInput = null) {
   for (const list of lists) {
     const mainPid = list?.mainPartyId;
     if (!mainPid || mainPid === 'diger' || !PARTY_MAP[mainPid] || !activeSet.has(mainPid)) continue;
-    const rawMembers = (list.members || []).filter((m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger');
+    const rawMembers = (list.members || []).filter(
+      (m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger' && activeSet.has(m.partyId)
+    );
     // Üyeleri tekilleştir
     const seen = new Set();
     const members = [];

@@ -2447,7 +2447,7 @@ function renderJointListsUI() {
   if (descEl) {
     descEl.innerHTML =
       tab === 'national'
-        ? 'Partileri ana partide birleştirir (yeni partiler dahil). Kontenjanlar <strong>HESAP</strong> bazıyla 87 bölgeye otomatik dağıtılır.'
+        ? 'Yalnızca aktif partileri (yeni partiler dahil) ana partide birleştirir. Kontenjanlar <strong>HESAP</strong> bazıyla 87 bölgeye otomatik dağıtılır.'
         : 'Seçili bölgelerde oylar ve vekil hesabı ana partide birleşir (sadece aktif partiler, yeni partiler dahil). Ülke geneli ve diğer bölgeler normal hesapta korunur.';
   }
 
@@ -2466,7 +2466,7 @@ function renderNationalJointListsTab(container) {
   }
 
   const activeMains = getActiveParties().filter((p) => p.id !== 'diger');
-  const allCandidates = PARTIES.filter((p) => p.id !== 'diger');
+  const allCandidates = activeMains;
   let livePlans = {};
   try {
     livePlans = typeof computeNationalJointListPlans === 'function' ? computeNationalJointListPlans() : {};
@@ -2478,7 +2478,7 @@ function renderNationalJointListsTab(container) {
   container.innerHTML = lists
     .map((list) => {
       const mainPid = PARTY_MAP[list.mainPartyId] && isPartyActive(list.mainPartyId) ? list.mainPartyId : activeMains[0]?.id || '';
-      const members = Array.isArray(list.members) ? list.members : [];
+      const members = Array.isArray(list.members) ? list.members.filter((m) => m && isPartyActive(m.partyId)) : [];
       const memberIds = members.map((m) => m.partyId);
       const totalQuota = members.reduce((a, m) => a + Math.max(0, Number(m.quota) || 0), 0);
       const plan = livePlans[list.id] || null;
@@ -2499,7 +2499,7 @@ function renderNationalJointListsTab(container) {
           const isMain = p.id === mainPid;
           const inList = memberIds.includes(p.id);
           const inOther = !inList && usedElsewhere.has(p.id);
-          const tag = p.isCustom ? 'y' : !isPartyActive(p.id) ? 'p' : '';
+          const tag = p.isCustom ? 'y' : '';
           return `
             <button
               type="button"
@@ -2542,7 +2542,7 @@ function renderNationalJointListsTab(container) {
                   <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
                   <span class="text-[10.5px] font-extrabold text-slate-900 truncate">${escapeHtml(p.short)}</span>
                   ${m.partyId === mainPid ? '<span class="px-1 rounded bg-fuchsia-100 text-fuchsia-900 text-[8.5px] font-extrabold">ANA</span>' : ''}
-                  ${p.isCustom ? '<span class="px-1 rounded bg-emerald-100 text-emerald-900 text-[8.5px] font-bold">Yeni</span>' : !isPartyActive(m.partyId) ? '<span class="px-1 rounded bg-slate-200 text-slate-600 text-[8.5px] font-bold">Pasif</span>' : ''}
+                  ${p.isCustom ? '<span class="px-1 rounded bg-emerald-100 text-emerald-900 text-[8.5px] font-bold">Yeni</span>' : ''}
                 </div>
                 <div class="flex items-center gap-1 shrink-0 tabular-nums">
                   <input
@@ -2594,7 +2594,7 @@ function renderNationalJointListsTab(container) {
           </label>
 
           <div class="space-y-1">
-            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Liste Partileri (Aktif, Pasif, Yeni)</div>
+            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Liste Partileri (Aktif &amp; Yeni)</div>
             <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scroll p-0.5">${memberPills}</div>
           </div>
 

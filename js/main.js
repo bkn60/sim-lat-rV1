@@ -465,10 +465,29 @@ function updateCustomParty(id, patch) {
   afterCustomPartyChange(patch.name !== undefined || patch.short !== undefined || patch.color !== undefined);
 }
 
+function restoreNationalJointPartnersOnMainRemoval(mainPartyId) {
+  if (!mainPartyId) return;
+  for (const list of state.nationalJointLists || []) {
+    if (!list || list.mainPartyId !== mainPartyId) continue;
+    for (const m of list.members || []) {
+      const pid = m && m.partyId;
+      if (!pid || pid === mainPartyId || !isPartyActive(pid)) continue;
+      const customP = PARTY_MAP[pid]?.isCustom ? getCustomParties().find((c) => c.id === pid) : null;
+      const want = Math.max(0, Number(customP ? customP.base : PARTY_MAP[pid]?.base) || 0);
+      const mainCur = Math.max(0, Number(state.targetVotes[mainPartyId]) || 0);
+      const give = Math.min(mainCur, want);
+      state.targetVotes[mainPartyId] = Number((mainCur - give).toFixed(2));
+      state.targetVotes[pid] = Number(((Number(state.targetVotes[pid]) || 0) + give).toFixed(2));
+    }
+  }
+}
+
 function deleteCustomParty(id) {
   const cp = getCustomParties().find((c) => c.id === id);
   if (!cp) return;
+  restoreNationalJointPartnersOnMainRemoval(id);
   state.customParties = getCustomParties().filter((c) => c.id !== id);
+  syncCustomPartyRegistry();
   const prevTarget = Math.max(0, Number(state.targetVotes[id]) || 0);
   delete state.targetVotes[id];
   state.targetVotes.diger = Number(((Number(state.targetVotes.diger) || 0) + prevTarget).toFixed(2));
@@ -490,6 +509,7 @@ function deactivateParty(partyId) {
     return;
   }
 
+  restoreNationalJointPartnersOnMainRemoval(partyId);
   const prevTarget = Math.max(0, Number(state.targetVotes[partyId]) || 0);
   state.activePartyIds = getActivePartyIds().filter((id) => id !== partyId);
   state.targetVotes[partyId] = 0;
@@ -540,32 +560,30 @@ function sanitizeBaseMergesAndJointLists() {
   }
   state.baseMerges = cleanBm;
 
-  // 2) Ulusal Ortak Liste: silinmiş partileri çıkar, ana partiyi aktif tut
+  // 2) Ulusal Ortak Liste: yalnızca aktif partiler; ana parti pasifleştirilirse liste silinir
   const cleanNjl = [];
   for (const list of state.nationalJointLists || []) {
     if (!list) continue;
+    const mainPid = list.mainPartyId;
+    if (!mainPid || !PARTY_MAP[mainPid] || mainPid === 'diger' || !activeSet.has(mainPid)) {
+      continue;
+    }
     const validMembers = [];
     const seen = new Set();
     for (const m of list.members || []) {
-      if (!m || !m.partyId || !PARTY_MAP[m.partyId] || m.partyId === 'diger') continue;
+      if (!m || !m.partyId || !PARTY_MAP[m.partyId] || m.partyId === 'diger' || !activeSet.has(m.partyId)) continue;
       if (seen.has(m.partyId)) continue;
       seen.add(m.partyId);
       validMembers.push({ partyId: m.partyId, quota: Math.max(0, Math.round(Number(m.quota) || 0)) });
     }
-    let mainPid = list.mainPartyId;
-    if (!mainPid || !PARTY_MAP[mainPid] || mainPid === 'diger' || !activeSet.has(mainPid)) {
-      const firstActive = validMembers.find((m) => activeSet.has(m.partyId));
-      mainPid = firstActive ? firstActive.partyId : getActivePartyIds().find((id) => id !== 'diger') || '';
-    }
-    if (!mainPid) continue;
-    if (!validMembers.some((m) => m.partyId === mainPid)) {
+    if (!seen.has(mainPid)) {
       validMembers.unshift({ partyId: mainPid, quota: 0 });
     }
     cleanNjl.push({ ...list, mainPartyId: mainPid, members: validMembers });
   }
   state.nationalJointLists = cleanNjl;
 
-  // 3) Bölgesel Ortak Liste: sadece aktif partiler (özel partiler dahil)
+  // 3) Bölgesel Ortak Liste: sadece aktif partiler; bir bölgenin ana partisi pasifleştirilirse o bölge (veya liste) kaldırılır
   const njlPartnerSet = new Set(
     Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
   );
@@ -575,16 +593,21 @@ function sanitizeBaseMergesAndJointLists() {
     const validMem = (rj.members || []).filter(
       (pid, idx, arr) => pid && pid !== 'diger' && PARTY_MAP[pid] && activeSet.has(pid) && !njlPartnerSet.has(pid) && arr.indexOf(pid) === idx
     );
+    const oldRegions = Array.isArray(rj.regions) ? rj.regions : [];
+    const nextRegions = [];
     const nextPer = {};
-    for (const rid of rj.regions || []) {
+    for (const rid of oldRegions) {
       const oldCfg = (rj.perRegion && rj.perRegion[rid]) || {};
+      if (oldCfg.mainPartyId && !activeSet.has(oldCfg.mainPartyId)) continue;
       const rMain = validMem.includes(oldCfg.mainPartyId) ? oldCfg.mainPartyId : validMem[0] || '';
       const slots = Array.isArray(oldCfg.slots)
         ? oldCfg.slots.map((sp) => (validMem.includes(sp) ? sp : rMain))
         : [];
+      nextRegions.push(rid);
       nextPer[rid] = { mainPartyId: rMain, slots };
     }
-    cleanRjl.push({ ...rj, members: validMem, perRegion: nextPer });
+    if (oldRegions.length > 0 && nextRegions.length === 0) continue;
+    cleanRjl.push({ ...rj, members: validMem, regions: nextRegions, perRegion: nextPer });
   }
   state.regionalJointLists = cleanRjl;
 
@@ -665,6 +688,10 @@ function toggleNationalJointListMember(listId, pid) {
   const list = (state.nationalJointLists || []).find((l) => l.id === listId);
   if (!list || !PARTY_MAP[pid] || pid === 'diger' || pid === list.mainPartyId) return;
   const idx = (list.members || []).findIndex((m) => m.partyId === pid);
+  if (idx < 0 && !isPartyActive(pid)) {
+    showToast('Ortak listeye yalnızca aktif partiler eklenebilir.');
+    return;
+  }
   if (idx >= 0) {
     list.members.splice(idx, 1);
     if (isPartyActive(pid) && isPartyActive(list.mainPartyId)) {

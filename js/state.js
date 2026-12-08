@@ -212,35 +212,18 @@ function getBaseMergeMap(activeIdsInput = null) {
 }
 
 /**
- * Ulusal Ortak Liste içindeki pasif partilerin ana partiye taban aktarım haritası.
- * Taban Birleştirme'den farklı olarak oluşturulan (isCustom) ana partiler de kullanılabilir.
+ * Ulusal Ortak Liste artık yalnızca aktif partileri kabul ettiği için pasif aktarım haritası boştur.
  */
-function getPassiveNationalJointMergeMap(activeIdsInput = null) {
-  const activeSet = new Set(activeIdsInput || getActivePartyIds());
-  const out = {};
-  for (const list of state.nationalJointLists || []) {
-    const main = list?.mainPartyId;
-    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main)) continue;
-    for (const m of list.members || []) {
-      const pid = m && m.partyId;
-      if (!pid || pid === main || pid === 'diger' || !PARTY_MAP[pid]) continue;
-      if (!activeSet.has(pid) && !out[pid]) {
-        out[pid] = main;
-      }
-    }
-  }
-  return out;
+function getPassiveNationalJointMergeMap() {
+  return {};
 }
 
 function getEffectivePassiveMergeMap(activeIdsInput = null) {
-  return {
-    ...getBaseMergeMap(activeIdsInput),
-    ...getPassiveNationalJointMergeMap(activeIdsInput),
-  };
+  return getBaseMergeMap(activeIdsInput);
 }
 
 /**
- * Ulusal Ortak Liste içindeki tüm ortak partilerin (aktif + pasif + özel; ana parti hariç)
+ * Ulusal Ortak Liste içindeki aktif ortak partilerin (yeni oluşturulan partiler dahil; ana parti hariç)
  * ayrıntılı bilgisi: ({ [ortakId]: { listId, listName, mainPartyId, isActive, isCustom } })
  */
 function getNationalJointListAllPartnerInfo(activeIdsInput = null) {
@@ -248,8 +231,10 @@ function getNationalJointListAllPartnerInfo(activeIdsInput = null) {
   const out = {};
   for (const list of state.nationalJointLists || []) {
     const main = list?.mainPartyId;
-    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main)) continue;
-    const members = (list.members || []).filter((m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger');
+    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main) || !isPartyActive(main)) continue;
+    const members = (list.members || []).filter(
+      (m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger' && isPartyActive(m.partyId)
+    );
     if (members.length < 2) continue;
     const listName = list.name || 'Ulusal Ortak Liste';
     for (const m of members) {
@@ -258,7 +243,7 @@ function getNationalJointListAllPartnerInfo(activeIdsInput = null) {
           listId: list.id,
           listName,
           mainPartyId: main,
-          isActive: activeSet.has(m.partyId),
+          isActive: true,
           isCustom: Boolean(PARTY_MAP[m.partyId].isCustom),
         };
       }
