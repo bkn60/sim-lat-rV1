@@ -240,6 +240,41 @@ function getEffectivePassiveMergeMap(activeIdsInput = null) {
 }
 
 /**
+ * Ulusal Ortak Liste içindeki tüm ortak partilerin (aktif + pasif + özel; ana parti hariç)
+ * ayrıntılı bilgisi: ({ [ortakId]: { listId, listName, mainPartyId, isActive, isCustom } })
+ */
+function getNationalJointListAllPartnerInfo(activeIdsInput = null) {
+  const activeSet = new Set(activeIdsInput || getActivePartyIds());
+  const out = {};
+  for (const list of state.nationalJointLists || []) {
+    const main = list?.mainPartyId;
+    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main)) continue;
+    const members = (list.members || []).filter((m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger');
+    if (members.length < 2) continue;
+    const listName = list.name || 'Ulusal Ortak Liste';
+    for (const m of members) {
+      if (m.partyId !== main && !out[m.partyId]) {
+        out[m.partyId] = {
+          listId: list.id,
+          listName,
+          mainPartyId: main,
+          isActive: activeSet.has(m.partyId),
+          isCustom: Boolean(PARTY_MAP[m.partyId].isCustom),
+        };
+      }
+    }
+  }
+  return out;
+}
+
+function getNationalJointListAllPartnerMap(activeIdsInput = null) {
+  const info = getNationalJointListAllPartnerInfo(activeIdsInput);
+  const out = {};
+  for (const [pid, v] of Object.entries(info)) out[pid] = v.mainPartyId;
+  return out;
+}
+
+/**
  * Ulusal Ortak Liste içindeki aktif ortak partilerin ({ [aktifOrtakId]: anaPartiId }) haritası.
  */
 function getNationalJointListActivePartnerMap(activeIdsInput = null) {
@@ -254,19 +289,10 @@ function getNationalJointListActivePartnerMap(activeIdsInput = null) {
  * ({ [aktifOrtakId]: { listId, listName, mainPartyId } })
  */
 function getNationalJointListActivePartnerInfo(activeIdsInput = null) {
-  const activeSet = new Set(activeIdsInput || getActivePartyIds());
+  const all = getNationalJointListAllPartnerInfo(activeIdsInput);
   const out = {};
-  for (const list of state.nationalJointLists || []) {
-    const main = list?.mainPartyId;
-    if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main)) continue;
-    const members = (list.members || []).filter((m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger');
-    if (members.length < 2) continue;
-    const listName = list.name || 'Ulusal Ortak Liste';
-    for (const m of members) {
-      if (m.partyId !== main && activeSet.has(m.partyId) && !out[m.partyId]) {
-        out[m.partyId] = { listId: list.id, listName, mainPartyId: main };
-      }
-    }
+  for (const [pid, v] of Object.entries(all)) {
+    if (v.isActive) out[pid] = { listId: v.listId, listName: v.listName, mainPartyId: v.mainPartyId };
   }
   return out;
 }
@@ -284,7 +310,7 @@ function computeEffectiveRegionBase(rawBase, activeIdsInput = null) {
   const activeSet = new Set(activeIds);
   activeSet.add('diger');
   const passiveMergeMap = getEffectivePassiveMergeMap(activeIds);
-  const njlActiveMap = getNationalJointListActivePartnerMap(activeIds);
+  const njlAllMap = getNationalJointListAllPartnerMap(activeIds);
 
   const out = {};
   for (const pid of activeIds) out[pid] = 0;
@@ -294,7 +320,7 @@ function computeEffectiveRegionBase(rawBase, activeIdsInput = null) {
     if (p.id === 'diger') continue;
     const raw = rawBase && rawBase[p.id] !== undefined ? Number(rawBase[p.id]) : p.isCustom ? 0 : 0.01;
     const val = Math.max(0, Number.isFinite(raw) ? raw : 0);
-    const mergedTarget = njlActiveMap[p.id] || passiveMergeMap[p.id];
+    const mergedTarget = njlAllMap[p.id] || passiveMergeMap[p.id];
     if (mergedTarget && activeSet.has(mergedTarget)) {
       out[mergedTarget] = (out[mergedTarget] || 0) + val;
     } else if (activeSet.has(p.id)) {

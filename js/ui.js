@@ -726,17 +726,18 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
   const lid = layer.id;
   // Canlı ayarlarla grup bazı/hedefi (simülasyon oyları = son hesaplamanın ülke sonucu)
   // Hesap bazı görünümünde ulusal grup bazları illerin hesap bazlarıyla hesaplanır
-  const njlPartners = new Set(
-    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
-  );
-  const simActiveParties = activeParties.filter((p) => !njlPartners.has(p.id));
+  const njlAllInfo =
+    typeof getNationalJointListAllPartnerInfo === 'function' ? getNationalJointListAllPartnerInfo() : {};
+  const baseMergeMap = typeof getBaseMergeMap === 'function' ? getBaseMergeMap() : {};
+  const simActiveParties = activeParties.filter((p) => !(njlAllInfo[p.id] && njlAllInfo[p.id].isActive));
   const calcGroups = injectCustomPartiesIntoGroups(groups);
   const ctx =
     baseView === 'calc'
       ? withCalcProvinceBases(() => buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBaseLevel || effNatBase), true)
       : buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBase);
   const autoCustom = computeCustomPartyGroupShares(groups);
-  const pillParties = simActiveParties.filter((p) => !p.isCustom);
+  // Aktif tüm gerçek partiler (Ulusal Ortak Liste ortakları dahil) gruplara eklenebilir
+  const pillParties = activeParties.filter((p) => !p.isCustom);
   const baseTag = `<span class="text-[8.5px] font-bold text-slate-400">${baseView === 'calc' ? 'hesap' : '2023'}</span>`;
   const ctxById = Object.fromEntries(ctx.allGroups.map((g) => [g.id, g]));
   const clusters = layer.clusters || [];
@@ -765,21 +766,23 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
       .join('');
 
   const splitOn = splitVoteLayerIds.has(lid);
-  // Pasif partiler yalnızca Baz tarafında (2023 baz oyu Diğer'den ayrılır; bu seçimde hedefleri yoktur)
   const sidePills = (grp, side, partyList = pillParties, inactive = false) => {
     const list = getVoteGroupSideList(grp, side);
     const g = ctxById[grp.id];
     const half = new Set(g ? g.halfBaseMembers || [] : []);
-    const restWhere = 'tekil grupta';
     return partyList
       .map((p) => {
+        const njl = njlAllInfo[p.id];
+        const njlMainShort = njl && PARTY_MAP[njl.mainPartyId] ? PARTY_MAP[njl.mainPartyId].short : njl ? njl.mainPartyId : '';
+        const passiveOnThisSide = inactive || (side === 'new' && Boolean(njl));
         const inThis = list.includes(p.id);
         const split = getPartySideSplit(layer, side, p.id);
         const share = inThis ? getVoteGroupUiShare(grp, side, p.id) : 100;
-        const showShare = inThis && (splitOn || split.count > 1 || share < 100);
+        const showShare = !(side === 'new' && passiveOnThisSide) && inThis && (splitOn || split.count > 1 || share < 100);
         const inOther = !inThis && groups.some((o) => o.id !== grp.id && getVoteGroupSideList(o, side).includes(p.id));
         const isHalf = side === 'base' && inThis && half.has(p.id);
-        const onCls = inactive
+        const restWhere = side === 'base' && njl ? `${njlMainShort} bazında` : 'tekil grupta';
+        const onCls = passiveOnThisSide
           ? 'bg-slate-100 text-slate-700 border-slate-500 border-dashed'
           : side === 'base'
             ? 'bg-slate-700 text-white border-slate-700 shadow-xs'
@@ -805,6 +808,38 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
                 aria-label="${escapeHtml(p.short)} ${sideText} payı"
               />`
           : '';
+        let pillTag = '';
+        if (inactive && njl) pillTag = '<span class="text-[8.5px] opacity-70">OL·pasif</span>';
+        else if (inactive) pillTag = '<span class="text-[8.5px] opacity-70">pasif</span>';
+        else if (njl && side === 'new') pillTag = '<span class="text-[8.5px] opacity-70">OL·pasif</span>';
+        else if (njl && side === 'base') pillTag = '<span class="text-[8.5px] opacity-70">OL</span>';
+
+        let btnTitle = '';
+        if (inThis && njl && side === 'new') {
+          btnTitle = `${escapeHtml(p.name)} (${escapeHtml(njl.listName)}): oyu ${escapeHtml(njlMainShort)} ile birleşik olduğu için yeni tarafta pasif parti gibi davranır (hedefe katılmaz); listeden çıkarılırsa bu grubun yeni üyesi olur. Çıkarmak için tıklayın.`;
+        } else if (inThis && njl && side === 'base') {
+          btnTitle = `${escapeHtml(p.name)} (${escapeHtml(njl.listName)}): bazı ${escapeHtml(njlMainShort)}'den ayrılıp bu grubun bazına sayılır (gruba verilmeyen pay ${escapeHtml(njlMainShort)}'de kalır). Çıkarmak için tıklayın.`;
+        } else if (inactive && inThis) {
+          btnTitle =
+            side === 'base'
+              ? `${escapeHtml(p.name)} (Pasif): 2023 oyu Diğer'den ayrılıp bu grubun bazına sayılır (gruplara verilmeyen payı kendi tekilinde); bu seçimde hedefi yoktur. Çıkarmak için tıklayın.`
+              : `${escapeHtml(p.name)} (Pasif): şu an hesaba katılmaz; aktifleştirildiğinde bu grubun yeni üyesi olur. Çıkarmak için tıklayın.`;
+        } else if (isHalf) {
+          btnTitle = 'Yenide (kısmen) grupsuz: baz oyunun bir kısmı kendi tekil grubunda sayılır. Çıkarmak için tıklayın.';
+        } else if (inThis) {
+          btnTitle = `Grubun ${sideText} üyeliğinden çıkar`;
+        } else if (inOther) {
+          btnTitle = splitOn
+            ? `Bölerek bu grubun ${sideText} üyeliğine de ekle (diğer gruptaki payı korunur)`
+            : `Başka grubun ${sideText} üyeliğinden buraya taşı (bölmek için ✂ Bölerek üyelik)`;
+        } else if (njl && side === 'new') {
+          btnTitle = `Grubun yeni üyeliğine kaydet (${escapeHtml(njlMainShort)}'ye entegre olduğu için pasif parti gibi davranır)`;
+        } else if (njl && side === 'base') {
+          btnTitle = `Baz üyeliğine ekle (${escapeHtml(njlMainShort)} bazından ayrılıp bu gruba yazılır)`;
+        } else {
+          btnTitle = `Grubun ${sideText} üyeliğine ekle`;
+        }
+
         return `${showShare ? '<span class="inline-flex items-stretch">' : ''}
             <button
               type="button"
@@ -819,26 +854,10 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
                     ? 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
                     : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
               }"
-              title="${
-                inactive && inThis
-                  ? side === 'base'
-                    ? `${escapeHtml(p.name)} (Pasif): 2023 oyu Diğer'den ayrılıp bu grubun bazına sayılır (gruplara verilmeyen payı kendi tekilinde); bu seçimde hedefi yoktur. Çıkarmak için tıklayın.`
-                    : `${escapeHtml(p.name)} (Pasif): şu an hesaba katılmaz; aktifleştirildiğinde bu grubun yeni üyesi olur. Çıkarmak için tıklayın.`
-                  : isHalf
-                  ? 'Yenide (kısmen) grupsuz: baz oyunun bir kısmı kendi tekil grubunda sayılır. Çıkarmak için tıklayın.'
-                  : inThis
-                    ? `Grubun ${sideText} üyeliğinden çıkar`
-                    : inOther
-                      ? splitOn
-                        ? `Bölerek bu grubun ${sideText} üyeliğine de ekle (diğer gruptaki payı korunur)`
-                        : `Başka grubun ${sideText} üyeliğinden buraya taşı (bölmek için ✂ Bölerek üyelik)`
-                      : `Grubun ${sideText} üyeliğine ekle`
-              }"
+              title="${btnTitle}"
             >
               <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
-              <span>${escapeHtml(p.short)}</span>${isHalf && !showShare ? '<span class="text-[8.5px] opacity-80">½</span>' : ''}${
-                inactive ? '<span class="text-[8.5px] opacity-70">pasif</span>' : ''
-              }
+              <span>${escapeHtml(p.short)}</span>${isHalf && !showShare ? '<span class="text-[8.5px] opacity-80">½</span>' : ''}${pillTag}
             </button>${shareBox}${showShare ? '</span>' : ''}
           `;
       })
@@ -848,21 +867,24 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
   return groups
     .map((grp) => {
       const g = ctxById[grp.id];
-      const inactiveMembers = getVoteGroupSideList(grp, 'base').filter((m) => !isPartyActive(m) && PARTY_MAP[m]);
+      const newSavedPassiveCount = (grp.members || []).filter((m) => PARTY_MAP[m] && (!isPartyActive(m) || njlAllInfo[m])).length;
       const activeBase = getVoteGroupSideList(grp, 'base').filter((m) => PARTY_MAP[m]);
       const activeNew = (grp.members || []).filter((m) => PARTY_MAP[m]);
       const basePct = g ? g.base : 0;
       const simPct = g ? g.target : 0;
       const diffPct = simPct - basePct;
       const diffSign = diffPct > 0.005 ? '+' : '';
-      const hasAny = g && (g.members.length > 0 || g.baseMembers.length > 0);
+      const hasAny = g && (g.members.length > 0 || g.baseMembers.length > 0 || (g.inactiveBaseMembers || []).length > 0);
       const badgeCls =
         g && (g.isMulti || !g.simple) ? 'bg-teal-50 text-teal-900 border-teal-200' : 'bg-slate-50 text-slate-500 border-slate-200';
       const badgeText = !hasAny
-        ? inactiveMembers.length > 0
-          ? `${inactiveMembers.length} Pasif`
+        ? newSavedPassiveCount > 0
+          ? `${newSavedInactiveLabel(newSavedPassiveCount)}`
           : 'Üye seçin'
         : `%${basePct.toFixed(1)} → %${simPct.toFixed(1)} (${diffSign}${diffPct.toFixed(1)})`;
+      function newSavedInactiveLabel(n) {
+        return `${n} Pasif/OL`;
+      }
       const isSame =
         !Array.isArray(grp.baseMembers) ||
         (activeBase.length === activeNew.length &&
@@ -870,9 +892,9 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
             (m) => activeNew.includes(m) && getVoteGroupUiShare(grp, 'base', m) === getVoteGroupUiShare(grp, 'new', m)
           ));
 
-      // Pasif partiler: Baz'da 2023 oyu grubun bazına sayılır; Yeni'de yalnızca üyelik kaydıdır (aktifleşince geçerli olur)
-      const mergedPassiveMap = typeof getEffectivePassiveMergeMap === 'function' ? getEffectivePassiveMergeMap() : {};
-      const inactiveSideList = (side) => inactiveParties.filter((p) => !mergedPassiveMap[p.id] && getVoteGroupSideList(grp, side).includes(p.id));
+      // Pasif partiler (Taban Birleştirme hariç; Ulusal Ortak Liste pasif ortakları dahil):
+      // Baz'da 2023 oyu grubun bazına sayılır; Yeni'de yalnızca üyelik kaydıdır
+      const inactiveSideList = (side) => inactiveParties.filter((p) => !baseMergeMap[p.id] && getVoteGroupSideList(grp, side).includes(p.id));
       const baseInactiveList = inactiveSideList('base');
       const newInactiveList = inactiveSideList('new');
       const inactivePillsFor = (side) => {
@@ -880,7 +902,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
         return list.length ? sidePills(grp, side, list, true) : '';
       };
       const inactiveSelectFor = (side) => {
-        const avail = inactiveParties.filter((p) => !mergedPassiveMap[p.id] && !getVoteGroupSideList(grp, side).includes(p.id));
+        const avail = inactiveParties.filter((p) => !baseMergeMap[p.id] && !getVoteGroupSideList(grp, side).includes(p.id));
         if (avail.length === 0) return '';
         return `<select
                data-vg-add-inactive="${grp.id}"
@@ -896,39 +918,72 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
                <option value="">+ Pasif parti (${side === 'base' ? 'baz' : 'yeni'}) ekle (${avail.length})...</option>
                ${avail
                  .map((p) => {
+                   const njl = njlAllInfo[p.id];
+                   const njlTag = njl && PARTY_MAP[njl.mainPartyId] ? ` [OL → ${PARTY_MAP[njl.mainPartyId].short}]` : '';
                    const otherGrp = groups.find((o) => o.id !== grp.id && getVoteGroupSideList(o, side).includes(p.id));
-                   return `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}${otherGrp ? ` (${escapeHtml(otherGrp.name)})` : ''}</option>`;
+                   return `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}${escapeHtml(njlTag)}${otherGrp ? ` (${escapeHtml(otherGrp.name)})` : ''}</option>`;
                  })
                  .join('')}
              </select>`;
       };
 
       const notes = [];
-      if (baseInactiveList.length > 0) {
+      const baseAllPids = getVoteGroupSideList(grp, 'base').filter((pid) => PARTY_MAP[pid]);
+      const baseOls = baseAllPids.filter((pid) => Boolean(njlAllInfo[pid])).map((pid) => PARTY_MAP[pid]);
+      const baseInactiveRegular = baseInactiveList.filter((p) => !njlAllInfo[p.id]);
+      if (baseInactiveRegular.length > 0) {
         notes.push(
-          `Pasif <strong>${baseInactiveList.map((p) => escapeHtml(p.short)).join(', ')}</strong> (baz): 2023 oyu Diğer'den ayrılıp bu grubun bazına sayılır; bu seçimde hedefi yoktur (Diğer'in yeni oyunu gruplara vermek için Diğer'i bölün). Gruplara verilmeyen payı kendi tekilinde sayılır; Diğer'in grupsuz yeni oyu pasif tekillere bazlarına göre dağılır.`
+          `Pasif <strong>${baseInactiveRegular.map((p) => escapeHtml(p.short)).join(', ')}</strong> (baz): 2023 oyu Diğer'den ayrılıp bu grubun bazına sayılır; bu seçimde hedefi yoktur (Diğer'in yeni oyunu gruplara vermek için Diğer'i bölün). Gruplara verilmeyen payı kendi tekilinde sayılır; Diğer'in grupsuz yeni oyu pasif tekillere bazlarına göre dağılır.`
         );
       }
-      if (newInactiveList.length > 0) {
+      if (baseOls.length > 0) {
         notes.push(
-          `Pasif <strong>${newInactiveList.map((p) => escapeHtml(p.short)).join(', ')}</strong> (yeni): pasifken hesaba katılmaz; aktifleştirildiğinde bu grubun yeni üyesi olur.`
+          `Ortak Liste <strong>${baseOls
+            .map((p) => {
+              const ms = PARTY_MAP[njlAllInfo[p.id].mainPartyId]?.short || njlAllInfo[p.id].mainPartyId;
+              return `${escapeHtml(p.short)} (${escapeHtml(ms)} bazından)`;
+            })
+            .join(', ')}</strong> (baz): baz oyu ana partiden ayrılıp bu grubun bazına sayılır; atanmayan payı ana partinin bazında kalır.`
+        );
+      }
+      const newAllPids = (grp.members || []).filter((pid) => PARTY_MAP[pid]);
+      const newOls = newAllPids.filter((pid) => Boolean(njlAllInfo[pid])).map((pid) => PARTY_MAP[pid]);
+      const newInactiveRegular = newInactiveList.filter((p) => !njlAllInfo[p.id]);
+      if (newInactiveRegular.length > 0) {
+        notes.push(
+          `Pasif <strong>${newInactiveRegular.map((p) => escapeHtml(p.short)).join(', ')}</strong> (yeni): pasifken hesaba katılmaz; aktifleştirildiğinde bu grubun yeni üyesi olur.`
+        );
+      }
+      if (newOls.length > 0) {
+        notes.push(
+          `Ortak Liste <strong>${newOls
+            .map((p) => {
+              const ms = PARTY_MAP[njlAllInfo[p.id].mainPartyId]?.short || njlAllInfo[p.id].mainPartyId;
+              return `${escapeHtml(p.short)} (${escapeHtml(ms)} ile birleşik)`;
+            })
+            .join(', ')}</strong> (yeni): oyu ana partiye entegre olduğu için yeni tarafta pasif parti gibi davranır; listeden çıkarılırsa bu grubun yeni üyesi olur.`
         );
       }
       // Bölünmüş üyeler: taraf başına pay toplamı ve tekil grupta kalan pay
       for (const side of ['new', 'base']) {
         const parts = getVoteGroupSideList(grp, side)
-          .filter((pid) => PARTY_MAP[pid] && (side === 'base' || isPartyActive(pid)))
+          .filter((pid) => PARTY_MAP[pid] && (side === 'base' || (isPartyActive(pid) && !njlAllInfo[pid])))
           .map((pid) => ({ pid, sp: getPartySideSplit(layer, side, pid), sh: getVoteGroupUiShare(grp, side, pid) }))
           .filter((x) => x.sp.count > 1 || x.sh < 100);
         if (parts.length === 0) continue;
         notes.push(
           `Bölünmüş (${side === 'base' ? 'baz' : 'yeni'}): ${parts
             .map(({ pid, sp, sh }) => {
+              const njl = njlAllInfo[pid];
+              const restTarget =
+                side === 'base' && njl && PARTY_MAP[njl.mainPartyId]
+                  ? `${escapeHtml(PARTY_MAP[njl.mainPartyId].short)} bazında`
+                  : 'tekil grupta';
               const rest =
                 sp.total > 100.05
                   ? `toplam %${fmtSharePct(sp.total)} → %100'e oranlanır`
                   : sp.total < 99.95
-                    ? `toplam %${fmtSharePct(sp.total)}, kalan %${fmtSharePct(100 - sp.total)} tekil grupta`
+                    ? `toplam %${fmtSharePct(sp.total)}, kalan %${fmtSharePct(100 - sp.total)} ${restTarget}`
                     : 'toplam %100';
               return `<strong>${escapeHtml(PARTY_MAP[pid].short)}</strong> bu grupta %${fmtSharePct(sh)} (${rest})`;
             })
@@ -949,7 +1004,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
       }
       if (g) {
         const memberPids = [...new Set(g.members.map((m) => (g.memberParty && g.memberParty[m]) || m))].filter(
-          (pid) => isPartyActive(pid)
+          (pid) => isPartyActive(pid) && !njlAllInfo[pid]
         );
         const remnants = memberPids.filter((pid) => {
           const info = ctx.partInfo && ctx.partInfo[pid];
@@ -965,8 +1020,8 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
               .join(', ')}</strong> bazda (kısmen) grupsuz: bu baz oyu gruplar arası hesapta kendi başına (hedefi 0) sayılır, oyu yeni gruplarının hedefine katılır.`
           );
         }
-        if (g.members.length === 0 && g.baseMembers.length > 0) {
-          notes.push('Yeni tarafta üye yok: grubun baz oyunun tamamı diğer gruplara dağılır.');
+        if (g.members.length === 0 && (g.baseMembers.length > 0 || (g.inactiveBaseMembers || []).length > 0)) {
+          notes.push('Yeni tarafta aktif hedef üye yok: grubun baz oyunun tamamı diğer gruplara dağılır.');
         }
       }
       const notesHtml = notes.length
