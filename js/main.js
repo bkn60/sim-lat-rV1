@@ -142,8 +142,18 @@ function setMapLevel(level) {
   }
 }
 
+function resolveSimOrLiveParty(partyId) {
+  if (!partyId) return null;
+  if (PARTY_MAP[partyId]) return PARTY_MAP[partyId];
+  if (state.simHasRun && Array.isArray(simStateSnapshot?.customParties)) {
+    const sc = simStateSnapshot.customParties.find((c) => c.id === partyId);
+    if (sc) return { id: sc.id, name: sc.name, short: sc.short, color: sc.color, isCustom: true };
+  }
+  return null;
+}
+
 function setMainMapParty(partyId) {
-  if (!PARTY_MAP[partyId]) return;
+  if (!resolveSimOrLiveParty(partyId)) return;
   state.mapPartyId = partyId;
   state.mapMode = 'party';
   renderSummaryCards();
@@ -152,7 +162,8 @@ function setMainMapParty(partyId) {
 }
 
 function focusPartyOnMaps(partyId) {
-  if (!PARTY_MAP[partyId]) return;
+  const partyMeta = resolveSimOrLiveParty(partyId);
+  if (!partyMeta) return;
   const alreadyFocused =
     state.electionView === 'parliament' &&
     state.mapMode === 'party' &&
@@ -180,7 +191,7 @@ function focusPartyOnMaps(partyId) {
   renderDistrictDemoPanel();
   renderProvinceDetail();
   renderTableBody();
-  showToast(`MV haritasında ${PARTY_MAP[partyId].short} oy dağılımı gösteriliyor.`);
+  showToast(`MV haritasında ${partyMeta.short} oy dağılımı gösteriliyor.`);
 }
 
 function syncColorsInCurrentSim() {
@@ -325,28 +336,15 @@ function focusAllianceOnMaps(allianceId) {
  *************************************************************************/
 function sanitizePresidentialCandidatesForActiveParties() {
   const activeSet = new Set(getActivePartyIds());
-  let removedNames = [];
-  let detachedNames = [];
+  const detachedNames = [];
 
-  for (let i = state.presCandidates.length - 1; i >= 0; i--) {
-    const c = state.presCandidates[i];
+  for (const c of state.presCandidates) {
     if (c.directPartyId && !activeSet.has(c.directPartyId)) {
-      if (state.presCandidates.length > 2) {
-        removedNames.push(c.name);
-        state.presCandidates.splice(i, 1);
-        for (const p of PARTIES) {
-          if (state.presTransfers[p.id]) delete state.presTransfers[p.id][c.id];
-        }
-        if (state.presNonVoterTransfers) delete state.presNonVoterTransfers[c.id];
-        if (state.presMapCandId === c.id) state.presMapCandId = state.presCandidates[0]?.id || null;
-        if (state.presDistMapCandId === c.id) state.presDistMapCandId = state.presCandidates[0]?.id || null;
-      } else {
-        detachedNames.push(c.name);
-        c.directPartyId = null;
-      }
+      detachedNames.push(c.name);
+      c.directPartyId = null;
     }
   }
-  return { removedNames, detachedNames };
+  return { removedNames: [], detachedNames };
 }
 
 function activateParty(partyId) {
@@ -493,9 +491,14 @@ function deleteCustomParty(id) {
   state.targetVotes.diger = Number(((Number(state.targetVotes.diger) || 0) + prevTarget).toFixed(2));
   for (const a of state.alliances || []) a.members = (a.members || []).filter((m) => m !== id);
   delete state.presTransfers[id];
+  const cbInfo = sanitizePresidentialCandidatesForActiveParties();
   sanitizeBaseMergesAndJointLists();
   afterCustomPartyChange();
-  showToast(`${cp.short} silindi; hedefi Diğer'e aktarıldı.`);
+  const extra =
+    cbInfo.detachedNames.length > 0
+      ? ` · CB adayı (${cbInfo.detachedNames.join(', ')}) bağımsız yapıldı.`
+      : '';
+  showToast(`${cp.short} silindi; hedefi Diğer'e aktarıldı.${extra}`);
 }
 
 function deactivateParty(partyId) {
@@ -523,10 +526,8 @@ function deactivateParty(partyId) {
   recomputeAndRender();
 
   let extra = '';
-  if (cbInfo.removedNames.length > 0) {
-    extra = ` · CB adayı (${cbInfo.removedNames.join(', ')}) kaldırıldı.`;
-  } else if (cbInfo.detachedNames.length > 0) {
-    extra = ` · CB adayı (${cbInfo.detachedNames.join(', ')}) partisiz yapıldı.`;
+  if (cbInfo.detachedNames.length > 0) {
+    extra = ` · CB adayı (${cbInfo.detachedNames.join(', ')}) bağımsız yapıldı.`;
   }
   showToast(`${party.short} çıkarıldı; oyları Diğer havuzuna aktarıldı.${extra}`);
 }
@@ -1376,12 +1377,14 @@ function withSimState(fn, args) {
   if (!simStateSnapshot || simRenderMode === 'sim') return fn.apply(null, args);
   simLiveSaved = pickSimState();
   Object.assign(state, simStateSnapshot);
+  if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
   simRenderMode = 'sim';
   try {
     return fn.apply(null, args);
   } finally {
     simStateSnapshot = pickSimState();
     Object.assign(state, simLiveSaved);
+    if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
     simLiveSaved = null;
     simRenderMode = 'live';
   }
@@ -1392,12 +1395,14 @@ function withLiveState(fn, args) {
   if (simRenderMode !== 'sim' || !simLiveSaved) return fn.apply(null, args);
   const snap = pickSimState();
   Object.assign(state, simLiveSaved);
+  if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
   simRenderMode = 'live';
   try {
     return fn.apply(null, args);
   } finally {
     simLiveSaved = pickSimState();
     Object.assign(state, snap);
+    if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
     simRenderMode = 'sim';
   }
 }

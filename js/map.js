@@ -1584,18 +1584,18 @@ function showMapTooltip(event, provId) {
   if (!res) return;
   const prov = res.province;
 
-  const winParty = PARTY_MAP[res.winnerId];
-  const baseWinParty = PARTY_MAP[res.baseWinnerId];
+  const winParty = getPartyMeta(res.winnerId);
+  const baseWinParty = getPartyMeta(res.baseWinnerId);
   const changeLine = res.flipped
     ? `<div class="mt-1.5 text-[10.5px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200">
-         El Değiştirdi: ${baseWinParty.short} → ${winParty.short}
+         El Değiştirdi: ${escapeHtml(baseWinParty.short)} → ${escapeHtml(winParty.short)}
        </div>`
     : '';
 
   const top4Html = res.ranked
     .slice(0, 4)
     .map((item) => {
-      const p = PARTY_MAP[item.id];
+      const p = getPartyMeta(item.id);
       const sign = item.diff > 0.005 ? '+' : '';
       const diffColor =
         item.diff > 0.005 ? 'text-emerald-400' : item.diff < -0.005 ? 'text-rose-400' : 'text-slate-400';
@@ -1603,7 +1603,7 @@ function showMapTooltip(event, provId) {
         <div class="flex items-center justify-between gap-2 py-0.5 tabular-nums">
           <div class="flex items-center gap-1.5 min-w-0">
             <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-            <span class="truncate text-slate-200">${p.short}</span>
+            <span class="truncate text-slate-200">${escapeHtml(p.short)}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <span class="font-bold text-white">%${item.val.toFixed(2)}</span>
@@ -1886,8 +1886,8 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
   if (!res) return;
 
   const dist = res.district;
-  const winP = PARTY_MAP[res.winnerId];
-  const baseWinP = PARTY_MAP[res.baseWinnerId];
+  const winP = getPartyMeta(res.winnerId);
+  const baseWinP = getPartyMeta(res.baseWinnerId);
   const provObj = PROVINCE_MAP[provId];
   const sourceBadge = distSim.isPlaceholder
     ? '<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">Yer Tutucu</span>'
@@ -1895,14 +1895,14 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
 
   const changeLine = res.flipped
     ? `<div class="mt-1.5 text-[10.5px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200">
-         El Değiştirdi: ${baseWinP.short} → ${winP.short}
+         El Değiştirdi: ${escapeHtml(baseWinP.short)} → ${escapeHtml(winP.short)}
        </div>`
     : '';
 
   const top4Html = res.ranked
     .slice(0, 4)
     .map((item) => {
-      const p = PARTY_MAP[item.id];
+      const p = getPartyMeta(item.id);
       const sign = item.diff > 0.005 ? '+' : '';
       const diffColor =
         item.diff > 0.005 ? 'text-emerald-400' : item.diff < -0.005 ? 'text-rose-400' : 'text-slate-400';
@@ -1910,7 +1910,7 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
         <div class="flex items-center justify-between gap-2 py-0.5 tabular-nums">
           <div class="flex items-center gap-1.5 min-w-0">
             <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-            <span class="truncate text-slate-200">${p.short}</span>
+            <span class="truncate text-slate-200">${escapeHtml(p.short)}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <span class="font-bold text-white">%${item.val.toFixed(2)}</span>

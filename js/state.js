@@ -153,6 +153,28 @@ function syncCustomPartyRegistry() {
   }
 }
 
+function getPartyMeta(pid) {
+  if (pid && PARTY_MAP[pid]) return PARTY_MAP[pid];
+  const custom = getCustomParties().find((c) => c.id === pid);
+  if (custom) {
+    return {
+      id: custom.id,
+      name: custom.name || String(pid),
+      short: custom.short || String(pid),
+      color: custom.color || '#64748b',
+      isCustom: true,
+      base: 0,
+    };
+  }
+  return {
+    id: pid || 'unknown',
+    name: String(pid || 'Bilinmiyor'),
+    short: String(pid || '?'),
+    color: '#94a3b8',
+    base: 0,
+  };
+}
+
 function isPartyActive(pid) {
   if (pid === 'diger') return true;
   if (isCustomParty(pid)) return true;

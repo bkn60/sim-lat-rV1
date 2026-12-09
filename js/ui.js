@@ -421,7 +421,7 @@ function formatUncertaintyLabel(val) {
  *************************************************************************/
 /** Katılım panelinde YEP'in (id: chp) ayarı "CHP" olarak gösterilir; başka yerde ad değişmez. */
 function turnoutLabel(pid) {
-  return pid === 'chp' ? 'CHP' : PARTY_MAP[pid].short;
+  return pid === 'chp' ? 'CHP' : getPartyMeta(pid).short;
 }
 
 function buildTurnoutControlsOnce() {
@@ -487,7 +487,7 @@ function updateTurnoutUI() {
     const inp = document.querySelector(`[data-turnout-party="${pid}"]`);
     if (inp && inp !== focused) inp.value = String(state.turnoutParty[pid] ?? 100);
     const dot = document.querySelector(`[data-turnout-dot="${pid}"]`);
-    if (dot) dot.style.background = PARTY_MAP[pid].color;
+    if (dot) dot.style.background = getPartyMeta(pid).color;
     const nameEl = document.querySelector(`[data-turnout-name="${pid}"]`);
     if (nameEl) nameEl.textContent = turnoutLabel(pid);
     const pas = document.querySelector(`[data-turnout-passive="${pid}"]`);
@@ -2967,12 +2967,13 @@ function populateMapPartySelectorsOnce() {
   if (!isPartyActive(state.mapPartyId)) state.mapPartyId = activeParties[0].id;
   if (!isPartyActive(state.districtMapPartyId)) state.districtMapPartyId = activeParties[0].id;
   const optionsHtml = activeParties.map(
-    (p) => `<option value="${p.id}">${p.short} — ${escapeHtml(p.name)}</option>`
+    (p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}</option>`
   ).join('');
 
   const mainSel = document.getElementById('mapPartySelect');
   if (mainSel) {
     mainSel.innerHTML = optionsHtml;
+    mainSel.setAttribute('data-party-opts-key', activeParties.map((p) => `${p.id}:${p.short}`).join('|'));
     mainSel.value = state.mapPartyId;
   }
 }
@@ -2988,11 +2989,20 @@ function renderMainMapPartyLegend() {
   const isPartyMode = state.mapMode === 'party';
   const activeList = getActiveParties();
   const activePid = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
-  const party = PARTY_MAP[activePid];
+  const party = getPartyMeta(activePid);
 
   if (wrapEl) wrapEl.classList.toggle('hidden', !isPartyMode);
   if (dotEl && party) dotEl.style.background = party.color;
-  if (selEl && selEl.value !== activePid) selEl.value = activePid;
+  if (selEl) {
+    const listKey = activeList.map((p) => `${p.id}:${p.short}`).join('|');
+    if (selEl.getAttribute('data-party-opts-key') !== listKey) {
+      selEl.innerHTML = activeList
+        .map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}</option>`)
+        .join('');
+      selEl.setAttribute('data-party-opts-key', listKey);
+    }
+    if (selEl.value !== activePid) selEl.value = activePid;
+  }
 
   if (!isPartyMode) {
     legendEl.classList.add('hidden');
@@ -3018,7 +3028,7 @@ function renderMainMapPartyLegend() {
         }"
       >
         <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
-        <span>${p.short}</span>
+        <span>${escapeHtml(p.short)}</span>
       </button>
     `;
   }).join('');
@@ -3029,7 +3039,7 @@ function renderMainMapPartyLegend() {
       <div class="flex flex-wrap items-center gap-2">
         <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200 font-extrabold text-slate-900">
           <span class="w-2.5 h-2.5 rounded-full" style="background:${party.color}"></span>
-          <span>${party.short}</span>
+          <span>${escapeHtml(party.short)}</span>
           <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
           ${!isDistLevel ? `<span class="text-indigo-700 font-bold">· ${stats.totalSeats} MV</span>` : ''}
         </span>
@@ -4758,7 +4768,7 @@ function renderMilliBakiyeInspector() {
   sel.innerHTML =
     '<option value="all">Tüm Partiler</option>' +
     sim.eligibleParties
-      .map((pid) => `<option value="${pid}" ${pid === currentVal ? 'selected' : ''}>${PARTY_MAP[pid].short}</option>`)
+      .map((pid) => `<option value="${pid}" ${pid === currentVal ? 'selected' : ''}>${escapeHtml(getPartyMeta(pid).short)}</option>`)
       .join('');
 
   const grid = document.getElementById('mbAssignmentsGrid');
@@ -4775,7 +4785,7 @@ function renderMilliBakiyeInspector() {
     } else {
       itemsHtml = filtered
         .map((a) => {
-          const p = PARTY_MAP[a.partyId];
+          const p = getPartyMeta(a.partyId);
           const isSelected = a.provId === state.selectedProvinceId;
           const allTag = a.allianceName
             ? `<span class="text-[9.5px] opacity-80">(${escapeHtml(a.allianceName)}${a.usedAllianceSlot ? ' ★' : ''})</span>`
@@ -5189,7 +5199,7 @@ function renderMapSideResultsPanel() {
     const dist = dRes.district;
     const top1 = dRes.ranked[0];
     const top2 = dRes.ranked[1];
-    const p1 = PARTY_MAP[top1.id];
+    const p1 = getPartyMeta(top1?.id);
     const regTag = DISTRICT_TO_ELECTORAL_REGION?.[selDistId];
 
     badgeEl.textContent = prov.plate;
@@ -5198,10 +5208,10 @@ function renderMapSideResultsPanel() {
 
     statusRowEl.innerHTML = dRes.flipped
       ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
-           El Değiştirdi: ${PARTY_MAP[dRes.baseWinnerId].short} → ${p1.short}
+           El Değiştirdi: ${escapeHtml(getPartyMeta(dRes.baseWinnerId).short)} → ${escapeHtml(p1.short)}
          </span>`
       : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
-           1. Parti: ${p1.short} (+${(top1.val - top2.val).toFixed(2)})
+           1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
          </span>`;
 
     theadEl.innerHTML = `
@@ -5215,7 +5225,7 @@ function renderMapSideResultsPanel() {
 
     tbodyEl.innerHTML = dRes.ranked
       .map((item) => {
-        const p = PARTY_MAP[item.id];
+        const p = getPartyMeta(item.id);
         const sign = item.diff > 0.005 ? '+' : '';
         const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
         const isFoc = state.mapMode === 'party' && state.mapPartyId === item.id;
@@ -5223,7 +5233,7 @@ function renderMapSideResultsPanel() {
           <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
             <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-              <span>${p.short}</span>
+              <span>${escapeHtml(p.short)}</span>
             </td>
             <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
             <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
@@ -5251,7 +5261,7 @@ function renderMapSideResultsPanel() {
     const rRes = res.regionById[selRegId];
     const top1 = rRes.ranked[0];
     const top2 = rRes.ranked[1];
-    const p1 = PARTY_MAP[top1.id];
+    const p1 = getPartyMeta(top1?.id);
 
     badgeEl.textContent = `${rRes.regionNo}.B`;
     titleEl.textContent = rRes.name;
@@ -5259,10 +5269,10 @@ function renderMapSideResultsPanel() {
 
     statusRowEl.innerHTML = rRes.flipped
       ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
-           El Değiştirdi: ${PARTY_MAP[rRes.baseWinnerId].short} → ${p1.short}
+           El Değiştirdi: ${escapeHtml(getPartyMeta(rRes.baseWinnerId).short)} → ${escapeHtml(p1.short)}
          </span>`
       : `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-bold">
-           1. Parti: ${p1.short} (+${(top1.val - top2.val).toFixed(2)})
+           1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
          </span>`;
 
     theadEl.innerHTML = `
@@ -5277,7 +5287,7 @@ function renderMapSideResultsPanel() {
 
     tbodyEl.innerHTML = rRes.ranked
       .map((item) => {
-        const p = PARTY_MAP[item.id];
+        const p = getPartyMeta(item.id);
         const mv = rRes.seats[item.id] || 0;
         const s1 = rRes.stage1Seats ? (rRes.stage1Seats[item.id] || 0) : mv;
         const s3 = rRes.stage3Seats ? (rRes.stage3Seats[item.id] || 0) : 0;
@@ -5294,7 +5304,7 @@ function renderMapSideResultsPanel() {
           <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
             <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-              <span>${p.short}</span>
+              <span>${escapeHtml(p.short)}</span>
             </td>
             <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
             <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
@@ -5337,7 +5347,7 @@ function renderMapSideResultsPanel() {
   // MV: İL GENELİ SONUÇLARI
   const top1 = res.ranked[0];
   const top2 = res.ranked[1];
-  const p1 = PARTY_MAP[top1.id];
+  const p1 = getPartyMeta(top1?.id);
 
   badgeEl.textContent = prov.plate;
   titleEl.textContent = prov.name;
@@ -5345,10 +5355,10 @@ function renderMapSideResultsPanel() {
 
   statusRowEl.innerHTML = res.flipped
     ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
-         El Değiştirdi: ${PARTY_MAP[res.baseWinnerId].short} → ${p1.short}
+         El Değiştirdi: ${escapeHtml(getPartyMeta(res.baseWinnerId).short)} → ${escapeHtml(p1.short)}
        </span>`
     : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
-         1. Parti: ${p1.short} (+${(top1.val - top2.val).toFixed(2)})
+         1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
        </span>`;
 
   theadEl.innerHTML = `
@@ -5363,7 +5373,7 @@ function renderMapSideResultsPanel() {
 
   tbodyEl.innerHTML = res.ranked
     .map((item) => {
-      const p = PARTY_MAP[item.id];
+      const p = getPartyMeta(item.id);
       const mv = res.seats[item.id] || 0;
       const s3 = res.stage3Seats ? (res.stage3Seats[item.id] || 0) : 0;
       const sign = item.diff > 0.005 ? '+' : '';
@@ -5379,7 +5389,7 @@ function renderMapSideResultsPanel() {
         <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
           <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
             <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-            <span>${p.short}</span>
+            <span>${escapeHtml(p.short)}</span>
           </td>
           <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
           <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
@@ -5470,13 +5480,13 @@ function renderProvinceDetail() {
   if (activeTarget.flipped) {
     changeBadge.innerHTML = `
       <span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
-        El Değiştirdi: ${PARTY_MAP[activeTarget.baseWinnerId].short} → ${PARTY_MAP[activeTarget.winnerId].short}
+        El Değiştirdi: ${escapeHtml(getPartyMeta(activeTarget.baseWinnerId).short)} → ${escapeHtml(getPartyMeta(activeTarget.winnerId).short)}
       </span>
     `;
   } else {
     changeBadge.innerHTML = `
       <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 border border-slate-200">
-        1. Parti: ${PARTY_MAP[activeTarget.winnerId].short}
+        1. Parti: ${escapeHtml(getPartyMeta(activeTarget.winnerId).short)}
       </span>
     `;
   }
@@ -5538,7 +5548,7 @@ function renderPresidentialProvinceProof(pRes, presSim) {
     .filter((pp) => pp.locVote > 0.05)
     .sort((a, b) => b.locVote - a.locVote)
     .map((pp) => {
-      const p = PARTY_MAP[pp.partyId];
+      const p = getPartyMeta(pp.partyId);
       const homeC = presSim.candById[pp.homeCandId];
       const sharesHtml = presSim.candidates
         .concat([PRES_NONE_PSEUDO])
@@ -5637,7 +5647,7 @@ function renderProvinceProof(res, selReg = null) {
           } space-y-1 tabular-nums" data-proof-region-pick="${escapeHtml(r.id)}">
             <div class="flex items-center justify-between gap-2 font-bold text-slate-900 text-[11px]">
               <span>${escapeHtml(r.name)} (${r.mv} MV · ${r.districtIds.length} İlçe)</span>
-              <span class="text-[10px] font-semibold text-slate-500">1. ${PARTY_MAP[r.winnerId].short} (%${r.ranked[0].val.toFixed(1)})</span>
+              <span class="text-[10px] font-semibold text-slate-500">1. ${escapeHtml(getPartyMeta(r.winnerId).short)} (%${r.ranked[0].val.toFixed(1)})</span>
             </div>
             <div class="flex flex-wrap gap-1">${rChips}</div>
           </li>
@@ -5737,7 +5747,7 @@ function renderProvinceProof(res, selReg = null) {
       .map((ab) => {
         const innerChips = ab.members
           .map((m) => {
-            const mp = PARTY_MAP[m];
+            const mp = getPartyMeta(m);
             const ms = ab.memberSeats[m] || 0;
             const md = ab.memberDirectSeats ? (ab.memberDirectSeats[m] || 0) : ms;
             const mmb = ab.memberMBSeats ? (ab.memberMBSeats[m] || 0) : 0;
@@ -5745,7 +5755,7 @@ function renderProvinceProof(res, selReg = null) {
             const seatDetail = isMB && mmb > 0 ? `${ms} MV (${md}D+${mmb}MB)` : `${ms} MV`;
             return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-[10px] font-semibold text-slate-700">
               <span class="w-1.5 h-1.5 rounded-full" style="background:${mp.color}"></span>
-              ${mp.short}: <strong>${seatDetail}</strong> (%${mvPct.toFixed(1)})
+              ${escapeHtml(mp.short)}: <strong>${seatDetail}</strong> (%${mvPct.toFixed(1)})
             </span>`;
           })
           .join('');
@@ -5791,13 +5801,13 @@ function renderProvinceProof(res, selReg = null) {
 
   // Milli Bakiye aktifse il/bölge 1.-4. Aşama kanıt kutusu
   if (sim.seatSystem === 'milliBakiye') {
-    const lockedP = seatScope.lockedPartyId ? PARTY_MAP[seatScope.lockedPartyId] : null;
+    const lockedP = seatScope.lockedPartyId ? getPartyMeta(seatScope.lockedPartyId) : null;
     const scopeMv = selReg ? selReg.mv : prov.mv;
     const mbListHtml =
       seatScope.mbAssignments && seatScope.mbAssignments.length > 0
         ? seatScope.mbAssignments
             .map((a) => {
-              const p = PARTY_MAP[a.partyId];
+              const p = getPartyMeta(a.partyId);
               const slotTag = a.usedAllianceSlot
                 ? `<span class="px-1 py-0.2 rounded bg-amber-100 text-amber-900 text-[9.5px] font-bold">İttifak Kont.</span>`
                 : '';
@@ -5810,7 +5820,7 @@ function renderProvinceProof(res, selReg = null) {
                 <li class="flex items-center justify-between gap-1 text-[11px] py-0.5 tabular-nums">
                   <span class="inline-flex items-center gap-1 font-bold text-indigo-950">
                     <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
-                    ${regPrefix}${p.short}${a.allianceName ? ` (${escapeHtml(a.allianceName)})` : ''} ${slotTag}
+                    ${regPrefix}${escapeHtml(p.short)}${a.allianceName ? ` (${escapeHtml(a.allianceName)})` : ''} ${slotTag}
                   </span>
                   <span class="font-mono text-[10px] text-indigo-800 text-right">
                     ${proxDetailHtml}
@@ -6014,8 +6024,8 @@ function renderProvinceProof(res, selReg = null) {
   // Yumuşak / Keskin Geçiş Karışımı & İl Yarış Özet Kanıtı
   const top1 = res.ranked[0];
   const top2 = res.ranked[1];
-  const p1 = PARTY_MAP[top1.id];
-  const p2 = PARTY_MAP[top2.id];
+  const p1 = getPartyMeta(top1?.id);
+  const p2 = getPartyMeta(top2?.id);
   const gap = top1.val - top2.val;
   const dropPool = res.provDropPool || 0;
   // Çok katmanlıda yumuşak geçiş payı: herhangi bir katmanda yumuşak geçiş varsa düşüş havuzu gösterilir
@@ -6251,7 +6261,7 @@ function renderTableBody() {
   tbody.innerHTML = rows
     .map((prov) => {
       const res = sim.provinceResults[prov.id];
-      const winP = PARTY_MAP[res.winnerId];
+      const winP = getPartyMeta(res.winnerId);
       const isSelected = prov.id === state.selectedProvinceId;
 
       const seatsSummary = PARTIES.filter((p) => (res.seats[p.id] || 0) > 0)
@@ -6260,7 +6270,7 @@ function renderTableBody() {
           (p) => `
             <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
               <span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span>
-              ${p.short}:${res.seats[p.id]}
+              ${escapeHtml(p.short)}:${res.seats[p.id]}
             </span>
           `
         )
@@ -6280,7 +6290,7 @@ function renderTableBody() {
           <td class="py-2 px-2 whitespace-nowrap">
             <span class="inline-flex items-center gap-1 font-bold text-slate-900">
               <span class="w-2 h-2 rounded-full" style="background:${winP.color}"></span>
-              ${winP.short}
+              ${escapeHtml(winP.short)}
             </span>
           </td>
           ${top5Cols.map((p) => `<td class="py-2 px-2 text-right">${(res.simVotes[p.id] || 0).toFixed(1)}</td>`).join('')}
@@ -6585,7 +6595,7 @@ function renderDistrictDemoPanel() {
   const rowsHtml = sortedDistricts
     .map((dist) => {
       const r = distSim.districtResults[dist.id];
-      const winP = PARTY_MAP[r.winnerId];
+      const winP = getPartyMeta(r.winnerId);
       const isSelected = dist.id === state.selectedDistrictId;
       const inReg = !selRegDistSet || selRegDistSet.has(dist.id);
       const regInfo = hasRegions ? DISTRICT_TO_ELECTORAL_REGION?.[dist.id] : null;
@@ -6611,7 +6621,7 @@ function renderDistrictDemoPanel() {
           <td class="py-1.5 px-2 whitespace-nowrap">
             <span class="inline-flex items-center gap-1 font-bold text-slate-900">
               <span class="w-2 h-2 rounded-full" style="background:${winP.color}"></span>
-              ${winP.short}
+              ${escapeHtml(winP.short)}
             </span>
           </td>
           ${top6DistCols.map((p) => `<td class="py-1.5 px-2 text-right">${(r.simVotes[p.id] || 0).toFixed(1)}</td>`).join('')}
