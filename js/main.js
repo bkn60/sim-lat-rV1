@@ -463,19 +463,33 @@ function updateCustomParty(id, patch) {
   afterCustomPartyChange(patch.name !== undefined || patch.short !== undefined || patch.color !== undefined);
 }
 
+function getJointListPartyDefaultBase(pid) {
+  if (!pid || !PARTY_MAP[pid]) return 0;
+  if (PARTY_MAP[pid].isCustom) {
+    const customP = typeof getCustomParties === 'function' ? getCustomParties().find((c) => c.id === pid) : null;
+    return Math.max(0, Number(customP?.base) || 0);
+  }
+  return Math.max(0, Number(PARTY_MAP[pid].base) || 0);
+}
+
+function restoreNationalJointPartnerVotes(mainPartyId, pid) {
+  if (!pid || !mainPartyId || pid === mainPartyId) return;
+  if (!isPartyActive(pid) || !isPartyActive(mainPartyId)) return;
+  const want = getJointListPartyDefaultBase(pid);
+  const mainCur = Math.max(0, Number(state.targetVotes[mainPartyId]) || 0);
+  const give = Math.min(mainCur, want);
+  state.targetVotes[mainPartyId] = Number((mainCur - give).toFixed(2));
+  state.targetVotes[pid] = Number(((Number(state.targetVotes[pid]) || 0) + give).toFixed(2));
+}
+
 function restoreNationalJointPartnersOnMainRemoval(mainPartyId) {
   if (!mainPartyId) return;
   for (const list of state.nationalJointLists || []) {
     if (!list || list.mainPartyId !== mainPartyId) continue;
     for (const m of list.members || []) {
       const pid = m && m.partyId;
-      if (!pid || pid === mainPartyId || !isPartyActive(pid)) continue;
-      const customP = PARTY_MAP[pid]?.isCustom ? getCustomParties().find((c) => c.id === pid) : null;
-      const want = Math.max(0, Number(customP ? customP.base : PARTY_MAP[pid]?.base) || 0);
-      const mainCur = Math.max(0, Number(state.targetVotes[mainPartyId]) || 0);
-      const give = Math.min(mainCur, want);
-      state.targetVotes[mainPartyId] = Number((mainCur - give).toFixed(2));
-      state.targetVotes[pid] = Number(((Number(state.targetVotes[pid]) || 0) + give).toFixed(2));
+      if (!pid || pid === mainPartyId) continue;
+      restoreNationalJointPartnerVotes(mainPartyId, pid);
     }
   }
 }
@@ -547,7 +561,12 @@ function resetActivePartiesToDefault() {
  * TABAN BİRLEŞTİRME & ORTAK LİSTE AKSİYONLARI
  *************************************************************************/
 function sanitizeBaseMergesAndJointLists() {
-  const activeSet = new Set(getActivePartyIds());
+  const activeIds = getActivePartyIds();
+  const activeSet = new Set(activeIds);
+  const { byParty, multiAlliances, multiById } =
+    typeof getActiveAllianceRegistry === 'function'
+      ? getActiveAllianceRegistry(activeIds)
+      : { byParty: {}, multiAlliances: [], multiById: {} };
 
   // 1) Taban birleştirme: sadece pasif, custom olmayan -> aktif, custom olmayan
   const cleanBm = {};
@@ -561,18 +580,30 @@ function sanitizeBaseMergesAndJointLists() {
   }
   state.baseMerges = cleanBm;
 
-  // 2) Ulusal Ortak Liste: yalnızca aktif partiler; ana parti pasifleştirilirse liste silinir
+  // 2) Ulusal Ortak Liste: yalnızca aynı ittifak içindeki (en az 2 aktif üyeli) aktif partiler
   const cleanNjl = [];
   for (const list of state.nationalJointLists || []) {
     if (!list) continue;
     const mainPid = list.mainPartyId;
-    if (!mainPid || !PARTY_MAP[mainPid] || mainPid === 'diger' || !activeSet.has(mainPid)) {
+    const mainAll = mainPid && activeSet.has(mainPid) ? byParty[mainPid] : null;
+    if (!mainPid || !PARTY_MAP[mainPid] || mainPid === 'diger' || !activeSet.has(mainPid) || !mainAll || mainAll.members.length < 2) {
+      if (mainPid && activeSet.has(mainPid)) {
+        for (const m of list.members || []) {
+          if (m && m.partyId && m.partyId !== mainPid && activeSet.has(m.partyId)) {
+            restoreNationalJointPartnerVotes(mainPid, m.partyId);
+          }
+        }
+      }
       continue;
     }
     const validMembers = [];
     const seen = new Set();
     for (const m of list.members || []) {
       if (!m || !m.partyId || !PARTY_MAP[m.partyId] || m.partyId === 'diger' || !activeSet.has(m.partyId)) continue;
+      if (m.partyId !== mainPid && byParty[m.partyId]?.id !== mainAll.id) {
+        restoreNationalJointPartnerVotes(mainPid, m.partyId);
+        continue;
+      }
       if (seen.has(m.partyId)) continue;
       seen.add(m.partyId);
       validMembers.push({ partyId: m.partyId, quota: Math.max(0, Math.round(Number(m.quota) || 0)) });
@@ -584,22 +615,38 @@ function sanitizeBaseMergesAndJointLists() {
   }
   state.nationalJointLists = cleanNjl;
 
-  // 3) Bölgesel Ortak Liste: sadece aktif partiler; bir bölgenin ana partisi pasifleştirilirse o bölge (veya liste) kaldırılır
+  // 3) Bölgesel Ortak Liste: yalnızca aynı ittifak içindeki (en az 2 müsait aktif üyeli) aktif partiler
   const njlPartnerSet = new Set(
-    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap(activeIds) : {})
   );
   const cleanRjl = [];
   for (const rj of state.regionalJointLists || []) {
     if (!rj) continue;
-    const validMem = (rj.members || []).filter(
-      (pid, idx, arr) => pid && pid !== 'diger' && PARTY_MAP[pid] && activeSet.has(pid) && !njlPartnerSet.has(pid) && arr.indexOf(pid) === idx
+    const candMem = (rj.members || []).filter(
+      (pid, idx, arr) =>
+        pid &&
+        pid !== 'diger' &&
+        PARTY_MAP[pid] &&
+        activeSet.has(pid) &&
+        !njlPartnerSet.has(pid) &&
+        byParty[pid] &&
+        multiById[byParty[pid].id] &&
+        arr.indexOf(pid) === idx
     );
+    const anchorAllId =
+      rj.allianceId && multiById[rj.allianceId] ? rj.allianceId : candMem.length > 0 ? byParty[candMem[0]]?.id || null : null;
+    const validMem = anchorAllId ? candMem.filter((pid) => byParty[pid]?.id === anchorAllId) : [];
+
+    if (validMem.length === 0 && ((rj.members || []).length > 0 || (rj.regions || []).length > 0 || multiAlliances.length === 0)) {
+      continue;
+    }
+
     const oldRegions = Array.isArray(rj.regions) ? rj.regions : [];
     const nextRegions = [];
     const nextPer = {};
     for (const rid of oldRegions) {
       const oldCfg = (rj.perRegion && rj.perRegion[rid]) || {};
-      if (oldCfg.mainPartyId && !activeSet.has(oldCfg.mainPartyId)) continue;
+      if (oldCfg.mainPartyId && !validMem.includes(oldCfg.mainPartyId) && validMem.length === 0) continue;
       const rMain = validMem.includes(oldCfg.mainPartyId) ? oldCfg.mainPartyId : validMem[0] || '';
       const slots = Array.isArray(oldCfg.slots)
         ? oldCfg.slots.map((sp) => (validMem.includes(sp) ? sp : rMain))
@@ -608,14 +655,153 @@ function sanitizeBaseMergesAndJointLists() {
       nextPer[rid] = { mainPartyId: rMain, slots };
     }
     if (oldRegions.length > 0 && nextRegions.length === 0) continue;
-    cleanRjl.push({ ...rj, members: validMem, regions: nextRegions, perRegion: nextPer });
+    cleanRjl.push({
+      ...rj,
+      allianceId: validMem.length > 0 ? anchorAllId : null,
+      members: validMem,
+      regions: nextRegions,
+      perRegion: nextPer,
+    });
   }
   state.regionalJointLists = cleanRjl;
+
+  // Bölgesel Ortak Liste'nin kullandığı (bölge, parti) çiftlerini kaydet
+  const usedPartyRegionPairs = new Set();
+  for (const rj of cleanRjl) {
+    for (const rid of rj.regions || []) {
+      for (const pid of rj.members || []) usedPartyRegionPairs.add(`${rid}::${pid}`);
+    }
+  }
+
+  // 4) Bölgesel Taban Birleştirme: aktif partiler (custom dahil, njlPartner hariç), ittifak şartsız, kontenjansız
+  const cleanRbm = [];
+  for (const rbm of state.regionalBaseMerges || []) {
+    if (!rbm) continue;
+    const validMem = (rbm.members || []).filter(
+      (pid, idx, arr) =>
+        pid &&
+        pid !== 'diger' &&
+        PARTY_MAP[pid] &&
+        activeSet.has(pid) &&
+        !njlPartnerSet.has(pid) &&
+        arr.indexOf(pid) === idx
+    );
+    if (validMem.length === 0 && ((rbm.members || []).length > 0 || (rbm.regions || []).length > 0)) {
+      continue;
+    }
+
+    const oldRegions = Array.isArray(rbm.regions) ? rbm.regions : [];
+    const nextRegions = [];
+    const nextPer = {};
+    for (const rid of oldRegions) {
+      if (validMem.some((pid) => usedPartyRegionPairs.has(`${rid}::${pid}`))) continue;
+      const oldCfg = (rbm.perRegion && rbm.perRegion[rid]) || {};
+      const rMain = validMem.includes(oldCfg.mainPartyId) ? oldCfg.mainPartyId : validMem[0] || '';
+      nextRegions.push(rid);
+      nextPer[rid] = { mainPartyId: rMain };
+      for (const pid of validMem) usedPartyRegionPairs.add(`${rid}::${pid}`);
+    }
+    if (oldRegions.length > 0 && nextRegions.length === 0) continue;
+    cleanRbm.push({
+      ...rbm,
+      members: validMem,
+      regions: nextRegions,
+      perRegion: nextPer,
+    });
+  }
+  state.regionalBaseMerges = cleanRbm;
 
   // Ulusal Ortak Liste aktif ortaklarının hedef oyları her zaman 0 tutulur (ana partiye entegredir)
   for (const pid of njlPartnerSet) {
     state.targetVotes[pid] = 0;
   }
+}
+
+function hasRegionalPartyConflict(partyId, regionId, ignoreListId = null) {
+  if (!partyId || !regionId) return false;
+  for (const rj of state.regionalJointLists || []) {
+    if (!rj || rj.id === ignoreListId) continue;
+    if ((rj.regions || []).includes(regionId) && (rj.members || []).includes(partyId)) return true;
+  }
+  for (const rbm of state.regionalBaseMerges || []) {
+    if (!rbm || rbm.id === ignoreListId) continue;
+    if ((rbm.regions || []).includes(regionId) && (rbm.members || []).includes(partyId)) return true;
+  }
+  return false;
+}
+
+function addRegionalBaseMerge() {
+  if (!Array.isArray(state.regionalBaseMerges)) state.regionalBaseMerges = [];
+  const njlPartners = new Set(
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+  );
+  const eligCount = getActiveParties().filter((p) => p.id !== 'diger' && !njlPartners.has(p.id)).length;
+  if (eligCount < 2) {
+    showToast('Bölgesel taban birleştirme için en az 2 müsait aktif parti olmalıdır.');
+    return;
+  }
+  const seq = state.nextRegionalBaseMergeSeq || 1;
+  state.nextRegionalBaseMergeSeq = seq + 1;
+  state.regionalBaseMerges.push({
+    id: `rbm_${seq}_${Date.now()}`,
+    name: `Bölgesel Taban ${seq}`,
+    members: [],
+    regions: [],
+    perRegion: {},
+  });
+  recomputeAndRender();
+}
+
+function toggleRegionalBaseMergeMember(listId, pid) {
+  const rbm = (state.regionalBaseMerges || []).find((l) => l.id === listId);
+  if (!rbm || !PARTY_MAP[pid] || pid === 'diger' || !isPartyActive(pid)) return;
+  const idx = (rbm.members || []).indexOf(pid);
+  if (idx >= 0) {
+    rbm.members.splice(idx, 1);
+  } else {
+    const njlPartners = new Set(
+      Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+    );
+    if (njlPartners.has(pid)) {
+      showToast('Ulusal ortak listedeki ortak partiler bölgesel taban birleştirmeye eklenemez.');
+      return;
+    }
+    for (const rid of rbm.regions || []) {
+      if (hasRegionalPartyConflict(pid, rid, rbm.id)) {
+        showToast('Bu parti seçili bölgelerden birinde zaten başka bir bölgesel birleştirmede veya ortak listede kullanılıyor.');
+        return;
+      }
+    }
+    rbm.members.push(pid);
+  }
+  sanitizeBaseMergesAndJointLists();
+  recomputeAndRender();
+}
+
+function addRegionalBaseMergeRegion(listId, regionId) {
+  const rbm = (state.regionalBaseMerges || []).find((l) => l.id === listId);
+  if (!rbm || !regionId) return;
+  if (!Array.isArray(rbm.regions)) rbm.regions = [];
+  if (rbm.regions.includes(regionId)) return;
+  for (const m of rbm.members || []) {
+    if (hasRegionalPartyConflict(m, regionId, rbm.id)) {
+      showToast('Seçili partilerden biri bu bölgede zaten başka bir bölgesel birleştirmede veya ortak listede kullanılıyor.');
+      return;
+    }
+  }
+  const mainPid = rbm.members[0] || '';
+  rbm.regions.push(regionId);
+  if (!rbm.perRegion || typeof rbm.perRegion !== 'object') rbm.perRegion = {};
+  rbm.perRegion[regionId] = { mainPartyId: mainPid };
+  recomputeAndRender();
+}
+
+function removeRegionalBaseMergeRegion(listId, regionId) {
+  const rbm = (state.regionalBaseMerges || []).find((l) => l.id === listId);
+  if (!rbm) return;
+  rbm.regions = (rbm.regions || []).filter((r) => r !== regionId);
+  if (rbm.perRegion) delete rbm.perRegion[regionId];
+  recomputeAndRender();
 }
 
 function addBaseMerge(srcId, tgtId) {
@@ -647,10 +833,23 @@ function removeBaseMerge(srcId) {
 
 function addNationalJointList() {
   if (!Array.isArray(state.nationalJointLists)) state.nationalJointLists = [];
+  const { byParty, multiAlliances } = getActiveAllianceRegistry();
+  if (multiAlliances.length === 0) {
+    showToast('Ortak liste için önce en az 2 aktif partili bir ittifak kurun.');
+    return;
+  }
   const usedMains = new Set(state.nationalJointLists.map((l) => l.mainPartyId));
-  const activeNonDiger = getActiveParties().filter((p) => p.id !== 'diger');
-  const mainP = activeNonDiger.find((p) => !usedMains.has(p.id)) || activeNonDiger[0];
-  if (!mainP) return;
+  const njlPartners = new Set(
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+  );
+  const eligibleMains = getActiveParties().filter(
+    (p) => p.id !== 'diger' && byParty[p.id] && byParty[p.id].members.length >= 2 && !njlPartners.has(p.id)
+  );
+  const mainP = eligibleMains.find((p) => !usedMains.has(p.id)) || eligibleMains[0];
+  if (!mainP) {
+    showToast('Ortak liste için en az 2 aktif partili bir ittifak kurun.');
+    return;
+  }
   const seq = state.nextNationalJointListSeq || 1;
   state.nextNationalJointListSeq = seq + 1;
   state.nationalJointLists.push({
@@ -665,21 +864,41 @@ function addNationalJointList() {
 function setNationalJointListMainParty(listId, newMainPid) {
   const list = (state.nationalJointLists || []).find((l) => l.id === listId);
   if (!list || !PARTY_MAP[newMainPid] || newMainPid === 'diger' || !isPartyActive(newMainPid)) return;
+  const { byParty } = getActiveAllianceRegistry();
+  const newAll = byParty[newMainPid];
+  if (!newAll || newAll.members.length < 2) {
+    showToast('Ana parti en az 2 aktif partili bir ittifakta olmalıdır.');
+    return;
+  }
   const oldMainPid = list.mainPartyId;
   for (const o of state.nationalJointLists || []) {
-    if (o.id !== listId) {
+    if (o.id !== listId && (o.members || []).some((m) => m.partyId === newMainPid)) {
+      restoreNationalJointPartnerVotes(o.mainPartyId, newMainPid);
       o.members = (o.members || []).filter((m) => m.partyId !== newMainPid);
     }
   }
-  list.mainPartyId = newMainPid;
-  if (!list.members.some((m) => m.partyId === newMainPid)) {
-    list.members.unshift({ partyId: newMainPid, quota: 0 });
-  }
-  if (oldMainPid && oldMainPid !== newMainPid && isPartyActive(oldMainPid) && list.members.some((m) => m.partyId === oldMainPid)) {
-    const prevOld = Math.max(0, Number(state.targetVotes[oldMainPid]) || 0);
-    const prevNew = Math.max(0, Number(state.targetVotes[newMainPid]) || 0);
-    state.targetVotes[newMainPid] = Number((prevNew + prevOld).toFixed(2));
-    state.targetVotes[oldMainPid] = 0;
+  const sameAlliance = oldMainPid && byParty[oldMainPid]?.id === newAll.id;
+  if (!sameAlliance) {
+    if (oldMainPid && isPartyActive(oldMainPid)) {
+      for (const m of list.members || []) {
+        if (m && m.partyId && m.partyId !== oldMainPid) {
+          restoreNationalJointPartnerVotes(oldMainPid, m.partyId);
+        }
+      }
+    }
+    list.mainPartyId = newMainPid;
+    list.members = [{ partyId: newMainPid, quota: 600 }];
+  } else {
+    list.mainPartyId = newMainPid;
+    if (!list.members.some((m) => m.partyId === newMainPid)) {
+      list.members.unshift({ partyId: newMainPid, quota: 0 });
+    }
+    if (oldMainPid && oldMainPid !== newMainPid && isPartyActive(oldMainPid) && list.members.some((m) => m.partyId === oldMainPid)) {
+      const prevOld = Math.max(0, Number(state.targetVotes[oldMainPid]) || 0);
+      const prevNew = Math.max(0, Number(state.targetVotes[newMainPid]) || 0);
+      state.targetVotes[newMainPid] = Number((prevNew + prevOld).toFixed(2));
+      state.targetVotes[oldMainPid] = 0;
+    }
   }
   sanitizeBaseMergesAndJointLists();
   recomputeAndRender();
@@ -695,20 +914,23 @@ function toggleNationalJointListMember(listId, pid) {
   }
   if (idx >= 0) {
     list.members.splice(idx, 1);
-    if (isPartyActive(pid) && isPartyActive(list.mainPartyId)) {
-      const want = Math.max(0, Number(PARTY_MAP[pid].base) || 0);
-      const mainCur = Math.max(0, Number(state.targetVotes[list.mainPartyId]) || 0);
-      const give = Math.min(mainCur, want);
-      state.targetVotes[list.mainPartyId] = Number((mainCur - give).toFixed(2));
-      state.targetVotes[pid] = Number(give.toFixed(2));
-    }
+    restoreNationalJointPartnerVotes(list.mainPartyId, pid);
   } else {
+    const { byParty } = getActiveAllianceRegistry();
+    const mainAll = byParty[list.mainPartyId];
+    const memberAll = byParty[pid];
+    if (!mainAll || mainAll.members.length < 2 || !memberAll || memberAll.id !== mainAll.id) {
+      showToast('Ortak listeye yalnızca aynı ittifaktaki partiler eklenebilir.');
+      return;
+    }
     for (const o of state.nationalJointLists || []) {
-      if (o.id !== listId) {
+      if (o.id !== listId && (o.members || []).some((m) => m.partyId === pid)) {
+        restoreNationalJointPartnerVotes(o.mainPartyId, pid);
         o.members = (o.members || []).filter((m) => m.partyId !== pid);
       }
     }
-    const defaultQuota = Math.max(5, Math.min(300, Math.round((PARTY_MAP[pid].base || 1) * 6)));
+    const basePct = getJointListPartyDefaultBase(pid);
+    const defaultQuota = Math.max(5, Math.min(300, Math.round((basePct || 1) * 6)));
     list.members.push({ partyId: pid, quota: defaultQuota });
     if (isPartyActive(pid) && isPartyActive(list.mainPartyId)) {
       const prev = Math.max(0, Number(state.targetVotes[pid]) || 0);
@@ -729,12 +951,8 @@ function deleteNationalJointList(listId) {
   if (mainPid && isPartyActive(mainPid)) {
     for (const m of list.members || []) {
       const pid = m && m.partyId;
-      if (!pid || pid === mainPid || !isPartyActive(pid)) continue;
-      const want = Math.max(0, Number(PARTY_MAP[pid]?.base) || 0);
-      const mainCur = Math.max(0, Number(state.targetVotes[mainPid]) || 0);
-      const give = Math.min(mainCur, want);
-      state.targetVotes[mainPid] = Number((mainCur - give).toFixed(2));
-      state.targetVotes[pid] = Number(give.toFixed(2));
+      if (!pid || pid === mainPid) continue;
+      restoreNationalJointPartnerVotes(mainPid, pid);
     }
   }
   state.nationalJointLists = (state.nationalJointLists || []).filter((l) => l.id !== listId);
@@ -756,11 +974,21 @@ function normalizeNationalJointListQuotas(listId) {
 
 function addRegionalJointList() {
   if (!Array.isArray(state.regionalJointLists)) state.regionalJointLists = [];
+  const { multiAlliances } = getActiveAllianceRegistry();
+  const njlPartners = new Set(
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+  );
+  const hasEligibleAll = multiAlliances.some((a) => a.members.filter((m) => !njlPartners.has(m)).length >= 2);
+  if (!hasEligibleAll) {
+    showToast('Bölgesel ortak liste için aynı ittifakta en az 2 müsait aktif parti olmalıdır.');
+    return;
+  }
   const seq = state.nextRegionalJointListSeq || 1;
   state.nextRegionalJointListSeq = seq + 1;
   state.regionalJointLists.push({
     id: `rjl_${seq}_${Date.now()}`,
     name: `Bölgesel Liste ${seq}`,
+    allianceId: null,
     members: [],
     regions: [],
     perRegion: {},
@@ -774,7 +1002,34 @@ function toggleRegionalJointListMember(listId, pid) {
   const idx = (rj.members || []).indexOf(pid);
   if (idx >= 0) {
     rj.members.splice(idx, 1);
+    if (rj.members.length === 0) rj.allianceId = null;
   } else {
+    const { byParty, multiById } = getActiveAllianceRegistry();
+    const njlPartners = new Set(
+      Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+    );
+    if (njlPartners.has(pid)) {
+      showToast('Ulusal ortak listedeki ortak partiler bölgesel listeye eklenemez.');
+      return;
+    }
+    const pAll = byParty[pid];
+    if (!pAll || !multiById[pAll.id]) {
+      showToast('Ortak liste için parti en az 2 aktif partili bir ittifakta olmalıdır.');
+      return;
+    }
+    const currentAllId =
+      rj.members.length > 0 ? (rj.allianceId && multiById[rj.allianceId] ? rj.allianceId : byParty[rj.members[0]]?.id) : null;
+    if (currentAllId && pAll.id !== currentAllId) {
+      showToast('Ortak listeye yalnızca aynı ittifaktaki partiler eklenebilir.');
+      return;
+    }
+    for (const rid of rj.regions || []) {
+      if (hasRegionalPartyConflict(pid, rid, rj.id)) {
+        showToast('Bu parti seçili bölgelerden birinde zaten bölgesel taban birleştirmede kullanılıyor.');
+        return;
+      }
+    }
+    rj.allianceId = pAll.id;
     rj.members.push(pid);
   }
   sanitizeBaseMergesAndJointLists();
@@ -786,6 +1041,12 @@ function addRegionalJointListRegion(listId, regionId) {
   if (!rj || !regionId) return;
   if (!Array.isArray(rj.regions)) rj.regions = [];
   if (rj.regions.includes(regionId)) return;
+  for (const m of rj.members || []) {
+    if (hasRegionalPartyConflict(m, regionId, rj.id)) {
+      showToast('Seçili partilerden biri bu bölgede zaten bölgesel taban birleştirmede kullanılıyor.');
+      return;
+    }
+  }
   const meta = typeof getAllConstituencyMetaList === 'function' ? getAllConstituencyMetaList().find((c) => c.id === regionId) : null;
   const mv = meta ? meta.mv : 1;
   const mainPid = rj.members[0] || '';
@@ -1283,8 +1544,14 @@ function setShowProvinceDistrictPanel(visible, scrollIntoView = false) {
 
 function applyPreset(presetName) {
   if (presetName === 'reset') {
+    state.customParties = [];
+    state.nextCustomPartySeq = 1;
+    if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
     state.activePartyIds = [...DEFAULT_ACTIVE_PARTY_IDS];
     state.targetVotes = { ...PRESETS.base2023 };
+    state.seatSystem = 'dhondt';
+    state.thresholdEnabled = true;
+    state.thresholdPct = 7;
     state.turnoutParty = Object.fromEntries([...TURNOUT_PARTY_IDS, 'diger'].map((id) => [id, 100]));
     state.turnoutNonVoters = 0;
     state.uncertaintyNational = 0;
@@ -1292,15 +1559,33 @@ function applyPreset(presetName) {
     state.uncertaintyDistrict = 0;
     state.ipfEnabled = true;
     state.alliances = [];
+    state.allianceMode = 'allianceSeats';
+    state.nextAllianceSeq = 1;
     state.baseMerges = {};
+    state.baseMergeUiTab = 'national';
+    state.regionalBaseMerges = [];
+    state.nextRegionalBaseMergeSeq = 1;
     state.nationalJointLists = [];
     state.nextNationalJointListSeq = 1;
     state.regionalJointLists = [];
     state.nextRegionalJointListSeq = 1;
+    state.jointListUiTab = 'national';
     state.voteLayers = [
       { id: 'vl_1', name: 'Katman 1', weight: 100, swingSharpRatio: 50, swingSharpRatioGroups: 50, swingSharpRatioClusters: 50, swingSharpRatioSections: 50, groups: [], clusters: [] },
     ];
     state.nextVoteLayerSeq = 2;
+    state.nextVoteGroupSeq = 1;
+    if (typeof clonePresidentialPreset === 'function') {
+      const p23 = clonePresidentialPreset('preset2023');
+      state.presCandidates = p23.candidates;
+      state.presTransfers = p23.transfers;
+      state.nextPresCandSeq = p23.nextCandSeq;
+      state.presRunoffShares = {};
+      state.presRunoffNone = {};
+      state.presNonVoterTransfers = { __none: 100 };
+    }
+    const pc = document.getElementById('partyControlsList');
+    if (pc) pc.removeAttribute('data-active-parties-key');
     populateMapPartySelectorsOnce();
     populatePresidentialStaticSelectorsOnce();
   } else if (presetName === 'base2023') {
@@ -1356,7 +1641,7 @@ function syncDigerRemainder() {
  *************************************************************************/
 // Sonucu etkileyen ayarlar: gösterilen sonuçlar, hesaplandıkları andaki bu ayarlarla çizilir
 const SIM_STATE_KEYS = [
-  'targetVotes', 'activePartyIds', 'customParties', 'baseMerges', 'nationalJointLists', 'regionalJointLists',
+  'targetVotes', 'activePartyIds', 'customParties', 'baseMerges', 'regionalBaseMerges', 'nationalJointLists', 'regionalJointLists',
   'seatSystem', 'thresholdEnabled', 'thresholdPct',
   'turnoutParty', 'turnoutNonVoters', 'alliances', 'allianceMode', 'voteLayers',
   'uncertaintyNational', 'uncertaintyProvince', 'uncertaintyDistrict',
@@ -1416,13 +1701,13 @@ function updateSimStatusUI() {
   const text = document.getElementById('simStatusText');
   if (banner && text) {
     if (pending) {
-      banner.className = 'flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl border-2 border-emerald-300 bg-emerald-50 text-emerald-950 text-xs font-semibold';
+      banner.className = 'flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-[14px] border border-emerald-200/90 bg-emerald-50/75 text-emerald-950 text-xs font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
       text.innerHTML = "Henüz sonuç yok. Ayarlarını yapıp parti listesinin altındaki <strong>▶ Simüle Et</strong>'e bas.";
     } else if (stale) {
-      banner.className = 'flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-950 text-xs font-semibold';
+      banner.className = 'flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-[14px] border border-amber-300/90 bg-amber-50/85 text-amber-950 text-xs font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
       text.innerHTML = "⚠️ Ayarlar değişti; gösterilen sonuçlar <strong>güncel değil</strong>. Yeni sonuç için parti listesinin altındaki <strong>▶ Simüle Et</strong>'e bas.";
     } else {
-      banner.className = 'flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl border border-slate-200 bg-white text-slate-600 text-xs font-semibold';
+      banner.className = 'flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-[14px] border border-slate-200/90 bg-white text-slate-600 text-xs font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
       text.innerHTML = '✓ Sonuçlar güncel ayarlarla hesaplandı.';
     }
   }
@@ -1441,21 +1726,21 @@ function setModelSettingsView(open) {
   const modelView = document.getElementById('modelSettingsView');
   if (simView) simView.classList.toggle('hidden', state.modelSettingsOpen);
   if (modelView) modelView.classList.toggle('hidden', !state.modelSettingsOpen);
-  const ON = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white transition';
-  const OFF = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition';
+  const ON = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold text-white transition';
+  const OFF = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold border transition';
   const simBtn = document.getElementById('simulationViewBtn');
   if (simBtn) {
     simBtn.setAttribute('aria-pressed', state.modelSettingsOpen ? 'false' : 'true');
     simBtn.className = state.modelSettingsOpen
-      ? `${OFF} bg-white hover:bg-indigo-50 text-indigo-900 border-indigo-200`
-      : `${ON} bg-indigo-700 hover:bg-indigo-800 border border-indigo-700`;
+      ? `${OFF} bg-white hover:bg-slate-50 text-slate-800 border-slate-200/90`
+      : `${ON} bg-slate-900 hover:bg-slate-800 border border-slate-900 shadow-xs`;
   }
   const modelBtn = document.getElementById('modelSettingsBtn');
   if (modelBtn) {
     modelBtn.setAttribute('aria-pressed', state.modelSettingsOpen ? 'true' : 'false');
     modelBtn.className = state.modelSettingsOpen
-      ? `${ON} bg-teal-700 hover:bg-teal-800 border border-teal-700`
-      : `${OFF} bg-teal-50 hover:bg-teal-100 text-teal-900 border-teal-200`;
+      ? `${ON} bg-teal-700 hover:bg-teal-800 border border-teal-700 shadow-xs`
+      : `${OFF} bg-white hover:bg-slate-50 text-teal-900 border-slate-200/90`;
   }
   window.scrollTo({ top: 0 });
 }
@@ -1733,6 +2018,7 @@ function bindAllEvents() {
   document.getElementById('alliancePreset2023Btn').addEventListener('click', applyAlliancePreset2023);
   document.getElementById('allianceClearBtn').addEventListener('click', () => {
     state.alliances = [];
+    sanitizeBaseMergesAndJointLists();
     recomputeAndRender();
   });
   document.getElementById('addAllianceBtn').addEventListener('click', () => {
@@ -1755,20 +2041,74 @@ function bindAllEvents() {
     });
   });
 
-  // Taban Birleştirme olayları
+  // Taban Birleştirme (Ulusal & Bölgesel) olayları
+  document.querySelectorAll('.bm-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.baseMergeUiTab = btn.getAttribute('data-bm-tab') === 'regional' ? 'regional' : 'national';
+      if (typeof renderBaseMergesUI === 'function') renderBaseMergesUI();
+    });
+  });
   document.getElementById('addBaseMergeBtn')?.addEventListener('click', () => {
     const srcSel = document.getElementById('baseMergeSourceSelect');
     const tgtSel = document.getElementById('baseMergeTargetSelect');
     addBaseMerge(srcSel?.value || '', tgtSel?.value || '');
   });
+  document.getElementById('addRegionalBaseMergeBtn')?.addEventListener('click', () => {
+    addRegionalBaseMerge();
+  });
   document.getElementById('clearBaseMergesBtn')?.addEventListener('click', () => {
-    state.baseMerges = {};
+    if (state.baseMergeUiTab === 'regional') state.regionalBaseMerges = [];
+    else state.baseMerges = {};
     recomputeAndRender();
   });
   document.getElementById('baseMergeListContainer')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-bm-remove]');
     if (btn) removeBaseMerge(btn.getAttribute('data-bm-remove'));
   });
+
+  const rbmContainer = document.getElementById('regionalBaseMergeListContainer');
+  if (rbmContainer) {
+    rbmContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-rbm-delete],[data-rbm-toggle-member],[data-rbm-remove-region]');
+      if (!btn) return;
+      if (btn.hasAttribute('data-rbm-delete')) {
+        const rid = btn.getAttribute('data-rbm-delete');
+        state.regionalBaseMerges = (state.regionalBaseMerges || []).filter((l) => l.id !== rid);
+        recomputeAndRender();
+      } else if (btn.hasAttribute('data-rbm-toggle-member')) {
+        toggleRegionalBaseMergeMember(btn.getAttribute('data-rbm-toggle-member'), btn.getAttribute('data-party-id'));
+      } else if (btn.hasAttribute('data-rbm-remove-region')) {
+        removeRegionalBaseMergeRegion(btn.getAttribute('data-rbm-remove-region'), btn.getAttribute('data-region-id'));
+      }
+    });
+
+    rbmContainer.addEventListener('change', (e) => {
+      const el = e.target;
+      if (el.matches('[data-rbm-rename]')) {
+        const rbm = (state.regionalBaseMerges || []).find((l) => l.id === el.getAttribute('data-rbm-rename'));
+        if (rbm) {
+          rbm.name = el.value.trim() || rbm.name;
+          recomputeAndRender();
+        }
+      } else if (el.matches('[data-rbm-add-region]')) {
+        if (el.value) addRegionalBaseMergeRegion(el.getAttribute('data-rbm-add-region'), el.value);
+      } else if (el.matches('[data-rbm-reg-main]')) {
+        const rbm = (state.regionalBaseMerges || []).find((l) => l.id === el.getAttribute('data-rbm-reg-main'));
+        const rid = el.getAttribute('data-region-id');
+        if (rbm && rbm.perRegion && rbm.perRegion[rid]) {
+          rbm.perRegion[rid].mainPartyId = el.value;
+          recomputeAndRender();
+        }
+      }
+    });
+
+    rbmContainer.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.matches('[data-rbm-rename]')) {
+        e.preventDefault();
+        e.target.blur();
+      }
+    });
+  }
 
   // Ortak Liste (Ulusal & Bölgesel) olayları
   document.querySelectorAll('.jl-tab-btn').forEach((btn) => {

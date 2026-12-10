@@ -47,7 +47,7 @@ function renderAddPartyDrawer() {
           type="button"
           data-activate-party="${p.id}"
           title="${escapeHtml(p.name)} (Baz: ${baseTxt}) — Eklemek için tıklayın"
-          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-600 hover:text-white text-slate-800 border border-emerald-200 hover:border-emerald-600 text-[10.5px] font-bold transition shadow-xs group"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-emerald-600 hover:text-white text-slate-800 border border-slate-200/90 hover:border-emerald-600 text-[10.5px] font-bold transition group"
         >
           <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
           <span>${escapeHtml(p.short)}</span>
@@ -76,7 +76,7 @@ function renderCustomPartiesPanel() {
   }
   const srcOptions = PARTIES.filter((p) => !p.isCustom);
   const inp =
-    'px-1.5 py-0.5 rounded-md border border-emerald-200 bg-white text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500';
+    'px-1.5 py-0.5 rounded-md border border-slate-200/90 bg-white text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500';
   const cards = cps
     .map((cp) => {
       const srcIds = Object.keys(cp.sources || {}).filter((pid) => PARTY_MAP[pid]);
@@ -111,7 +111,7 @@ function renderCustomPartiesPanel() {
           : Math.abs(total - 100) > 0.05
             ? `<span class="text-amber-700 font-bold">Toplam %${fmtSharePct(total)} → %100'e oranlanır.</span>`
             : '<span class="text-emerald-800">Toplam %100</span>';
-      return `<div class="p-2 rounded-lg bg-white border border-emerald-200 space-y-1.5" data-cp-card="${cp.id}">
+      return `<div class="p-2.5 ui-inner-card space-y-1.5" data-cp-card="${cp.id}">
           <div class="flex items-center gap-1.5">
             <input type="color" value="${cp.color}" data-cp-id="${cp.id}" data-cp-field="color" class="color-dot-input w-3.5 h-3.5 shrink-0" aria-label="Renk" />
             <input type="text" value="${escapeHtml(cp.short)}" maxlength="8" data-cp-id="${cp.id}" data-cp-field="short" class="w-16 ${inp} font-extrabold" aria-label="Kısa ad" />
@@ -186,7 +186,7 @@ function buildPartyControlsOnce() {
             >✕</button>`;
 
       return `
-      <div class="p-2 rounded-xl border ${njlInfo ? 'border-fuchsia-200/80 bg-fuchsia-50/35' : 'border-slate-200/90 bg-slate-50/60 hover:bg-white'} transition space-y-1.5" data-party-row="${p.id}">
+      <div class="p-2 rounded-[10px] border ${njlInfo ? 'border-fuchsia-200/90 bg-fuchsia-50/35' : 'border-slate-200/90 bg-slate-50/50 hover:bg-white hover:border-slate-300'} transition space-y-1.5" data-party-row="${p.id}">
         <div class="flex items-center justify-between gap-1.5">
           <div class="flex items-center gap-1.5 min-w-0">
             <input
@@ -210,7 +210,7 @@ function buildPartyControlsOnce() {
               data-party-num="${p.id}"
               value="${tVal.toFixed(1)}"
               ${p.id === 'diger' ? 'readonly tabindex="-1" title="Otomatik: 100 − diğer partilerin toplamı"' : njlInfo ? `disabled readonly tabindex="-1" title="${escapeHtml(njlInfo.listName)} Ulusal Ortak Listesi'nde (${escapeHtml(mainShort)}) olduğu için oy girilemez"` : ''}
-              class="w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none ${isLocked ? 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed' : 'text-slate-900 bg-white border-slate-300 focus:ring-2 focus:ring-slate-900'}"
+              class="w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none ${isLocked ? 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed' : 'text-slate-900 bg-white border-slate-200/90 focus:border-slate-400 focus:ring-2 focus:ring-slate-900'}"
             />
             <span data-party-sim="${p.id}" class="text-[10px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded-md w-12 text-right" title="Simülasyonda çıkan ülke geneli oy oranı"></span>
             ${removeBtn}
@@ -274,8 +274,8 @@ function updatePartyControlsUI(activeInputPartyId = null) {
   badge.textContent = `Toplam: %${total.toFixed(1)}`;
   badge.className =
     diff100 <= 0.15
-      ? 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums'
-      : 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 tabular-nums';
+      ? 'text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/90 tabular-nums'
+      : 'text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300/90 tabular-nums';
   const overEl = document.getElementById('totalOverWarning');
   if (overEl) {
     const over = total > 100.05;
@@ -287,6 +287,13 @@ function updatePartyControlsUI(activeInputPartyId = null) {
   }
   const thrWarn = document.getElementById('thresholdIgnoredWarning');
   if (thrWarn) thrWarn.classList.toggle('hidden', !sim.thresholdIgnored);
+  const thrChk = document.getElementById('thresholdToggle');
+  if (thrChk) thrChk.checked = Boolean(state.thresholdEnabled);
+  const thrPctEl = document.getElementById('thresholdPctInput');
+  if (thrPctEl) {
+    thrPctEl.disabled = !state.thresholdEnabled;
+    if (document.activeElement !== thrPctEl) thrPctEl.value = String(state.thresholdPct);
+  }
 
   const eligibleSet = new Set(sim.eligibleParties);
   const activeParties = getActiveParties();
@@ -311,8 +318,8 @@ function updatePartyControlsUI(activeInputPartyId = null) {
     }
     if (rowEl) {
       rowEl.className = njlInfo
-        ? 'p-2 rounded-xl border border-fuchsia-200/80 bg-fuchsia-50/35 transition space-y-1.5'
-        : 'p-2 rounded-xl border border-slate-200/90 bg-slate-50/60 hover:bg-white transition space-y-1.5';
+        ? 'p-2 rounded-[10px] border border-fuchsia-200/90 bg-fuchsia-50/35 transition space-y-1.5'
+        : 'p-2 rounded-[10px] border border-slate-200/90 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition space-y-1.5';
     }
     if (numEl) {
       if (njlInfo) {
@@ -326,7 +333,7 @@ function updatePartyControlsUI(activeInputPartyId = null) {
         numEl.disabled = false;
         numEl.readOnly = false;
         numEl.tabIndex = 0;
-        numEl.className = 'w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none text-slate-900 bg-white border-slate-300 focus:ring-2 focus:ring-slate-900';
+        numEl.className = 'w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none text-slate-900 bg-white border-slate-200/90 focus:border-slate-400 focus:ring-2 focus:ring-slate-900';
         if (activeInputPartyId !== p.id) {
           numEl.value = (state.targetVotes[p.id] || 0).toFixed(1);
         }
@@ -432,7 +439,7 @@ function buildTurnoutControlsOnce() {
     .map((pid) => {
       const p = PARTY_MAP[pid];
       return `
-      <label class="flex items-center justify-between gap-1.5 p-1.5 rounded-lg bg-white/80 border border-cyan-200/80" data-turnout-row="${pid}">
+      <label class="flex items-center justify-between gap-1.5 p-1.5 ui-inner-card" data-turnout-row="${pid}">
         <span class="inline-flex items-center gap-1.5 min-w-0">
           <span data-turnout-dot="${pid}" class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
           <span data-turnout-name="${pid}" class="font-extrabold text-slate-900 truncate">${escapeHtml(turnoutLabel(pid))}</span>
@@ -441,7 +448,7 @@ function buildTurnoutControlsOnce() {
         <span class="inline-flex items-center gap-0.5 tabular-nums shrink-0">
           <span class="text-slate-400">%</span>
           <input type="number" min="0" max="100" step="1" inputmode="decimal" data-turnout-party="${pid}" value="100"
-            class="w-12 px-1 py-0.5 text-right text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-cyan-600" />
+            class="w-12 px-1 py-0.5 text-right text-xs font-bold text-slate-900 bg-white border border-slate-200/90 rounded-md focus:outline-none focus:ring-2 focus:ring-cyan-600" />
         </span>
       </label>`;
     })
@@ -675,25 +682,25 @@ function renderLayerSwingBlock(layer, target) {
   const presetBtn = (val, label) => {
     const active = sharp === val;
     return `<button type="button" data-vl-swing-preset="${val}" data-vl-swing="${target}" data-layer-id="${layer.id}" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
-      active ? 'bg-sky-600 text-white border-sky-600 shadow-xs' : 'bg-white hover:bg-sky-100 text-sky-900 border-sky-200'
+      active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200/90'
     }">${label}</button>`;
   };
   return `
-    <div class="p-2.5 rounded-lg bg-white/70 border border-sky-200 space-y-1.5">
+    <div class="p-2.5 ui-inner-card space-y-1.5">
       <div class="flex flex-wrap items-center justify-between gap-1.5">
         <div class="min-w-0">
-          <div class="text-[11px] font-extrabold text-sky-950">${title}</div>
-          <div class="text-[9.5px] text-sky-900/70 leading-snug">${desc}</div>
+          <div class="text-[11px] font-extrabold text-slate-900">${title}</div>
+          <div class="text-[9.5px] text-slate-500 leading-snug">${desc}</div>
         </div>
         <div class="flex items-center gap-1">
           ${presetBtn(0, 'Yumuşak')}${presetBtn(50, '50/50')}${presetBtn(100, 'Keskin')}
         </div>
       </div>
       <div class="flex items-center justify-between font-bold tabular-nums text-[11px]">
-        <span data-vl-soft-label="${target}" data-layer-id="${layer.id}" class="text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Yumuşak: %${100 - sharp}</span>
-        <span data-vl-sharp-label="${target}" data-layer-id="${layer.id}" class="text-sky-900 bg-white border border-sky-200 px-2 py-0.5 rounded-md">Keskin: %${sharp}</span>
+        <span data-vl-soft-label="${target}" data-layer-id="${layer.id}" class="text-emerald-800 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-md">Yumuşak: %${100 - sharp}</span>
+        <span data-vl-sharp-label="${target}" data-layer-id="${layer.id}" class="text-sky-900 bg-sky-50/70 border border-sky-200/90 px-2 py-0.5 rounded-md">Keskin: %${sharp}</span>
       </div>
-      <input type="range" min="0" max="100" step="1" value="${sharp}" data-vl-swing="${target}" data-layer-id="${layer.id}" aria-label="${title} Yumuşak ↔ Keskin oranı" class="w-full h-1.5 bg-sky-200 rounded-lg cursor-pointer" />
+      <input type="range" min="0" max="100" step="1" value="${sharp}" data-vl-swing="${target}" data-layer-id="${layer.id}" aria-label="${title} Yumuşak ↔ Keskin oranı" class="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer" />
     </div>
   `;
 }
@@ -718,7 +725,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
   const groups = layer.groups || [];
   if (groups.length === 0) {
     return `
-      <div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-teal-300 text-[11px] text-slate-600 leading-snug sm:col-span-2 2xl:col-span-3">
+      <div class="p-2.5 rounded-[10px] bg-white/80 border border-dashed border-slate-300 text-[11px] text-slate-600 leading-snug sm:col-span-2 2xl:col-span-3">
         Bu katmanda oy grubu yok: tüm partiler tek başına hesaplanıyor. <strong>Blok Şablonu</strong> ile hızlıca deneyebilirsiniz.
       </div>
     `;
@@ -1029,7 +1036,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
         : '';
 
       return `
-        <div class="p-2.5 rounded-lg bg-white border border-teal-200/90 space-y-2 shadow-xs" ${
+        <div class="p-2.5 ui-inner-card space-y-2" ${
           clusterOfGroup[grp.id] ? `style="box-shadow: inset 3px 0 0 ${clusterOfGroup[grp.id].color}"` : ''
         }>
           <div class="flex items-center justify-between gap-1.5">
@@ -1209,7 +1216,7 @@ function renderVoteGroupsUI() {
   if (summary) {
     summary.innerHTML = layers
       .map(
-        (l, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-bold text-slate-700 tabular-nums">
+        (l, i) => `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200/90 text-[10px] font-bold text-slate-700 tabular-nums">
           <span class="w-1.5 h-1.5 rounded-full" style="background:${VOTE_GROUP_COLORS[i % VOTE_GROUP_COLORS.length]}"></span>${escapeHtml(l.name)}: %${(l.share * 100).toFixed(1)}</span>`
       )
       .join('');
@@ -1225,7 +1232,7 @@ function renderVoteGroupsUI() {
   }
 
   const moveBtnCls =
-    'w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 transition disabled:opacity-30 disabled:cursor-not-allowed';
+    'w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold border border-slate-200/90 bg-white text-slate-600 hover:bg-slate-100 transition disabled:opacity-30 disabled:cursor-not-allowed';
 
   container.innerHTML = layers
     .map((layer, i) => {
@@ -1234,7 +1241,7 @@ function renderVoteGroupsUI() {
       const sharePct = layer.share * 100;
       const collapsed = collapsedVoteLayerIds.has(layer.id);
       return `
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden transition" data-layer-card="${layer.id}" data-layer-index="${i}">
+        <div class="ui-card overflow-hidden transition" data-layer-card="${layer.id}" data-layer-index="${i}">
           <div class="h-1" style="background:${accent}"></div>
           <div class="${collapsed ? 'px-4 py-2.5 space-y-1.5' : 'p-4 space-y-3'}">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1300,16 +1307,16 @@ function renderVoteGroupsUI() {
             }
             <div class="grid gap-3 lg:grid-cols-3 items-start ${collapsed ? 'hidden' : ''}">
               <div class="space-y-3 lg:col-span-1 min-w-0">
-              <div class="p-3 rounded-xl border border-sky-200 bg-sky-50/45 space-y-2">
+              <div class="p-3 ui-subcard space-y-2">
                 <div class="flex items-center gap-1.5">
                   <span class="w-2 h-2 rounded-full bg-sky-600"></span>
-                  <span class="text-xs font-extrabold text-sky-950">Oy Geçişi (Yumuşak ↔ Keskin)</span>
+                  <span class="text-xs font-extrabold text-slate-900">Oy Geçişi (Yumuşak ↔ Keskin)</span>
                 </div>
                 ${renderLayerSwingBlock(layer, 'party')}
                 ${renderLayerSwingBlock(layer, 'group')}
                 ${(layer.clusters || []).length > 0 ? renderLayerSwingBlock(layer, 'cluster') : ''}
                 ${(layer.clusters || []).some((c) => getVoteClusterSections(c).length > 1) ? renderLayerSwingBlock(layer, 'section') : ''}
-                <div class="flex justify-between text-[9.5px] text-sky-900/70">
+                <div class="flex justify-between text-[9.5px] text-slate-500">
                   <span>%100 Yumuşak (Kayıp-Paylaşım)</span>
                   <span>%100 Keskin (Katsayılı)</span>
                 </div>
@@ -1317,11 +1324,11 @@ function renderVoteGroupsUI() {
               ${collapsed ? '' : renderVoteLayerMapBox(layer)}
               </div>
 
-              <div class="p-3 rounded-xl border border-teal-200 bg-teal-50/50 space-y-2.5 lg:col-span-2">
+              <div class="p-3 ui-subcard space-y-2.5 lg:col-span-2">
                 <div class="flex flex-wrap items-center justify-between gap-1.5">
                   <div class="flex items-center gap-1.5">
                     <span class="w-2 h-2 rounded-full bg-teal-600"></span>
-                    <span class="text-xs font-extrabold text-teal-950">Oy Dağıtım Grupları</span>
+                    <span class="text-xs font-extrabold text-slate-900">Oy Dağıtım Grupları</span>
                   </div>
                   <div class="flex flex-wrap items-center gap-1">
                     <button
@@ -1331,12 +1338,12 @@ function renderVoteGroupsUI() {
                       class="px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
                         splitVoteLayerIds.has(layer.id)
                           ? 'bg-teal-700 text-white border-teal-700 hover:bg-teal-800'
-                          : 'bg-white text-teal-900 border-teal-300 hover:bg-teal-100'
+                          : 'bg-white text-slate-700 border-slate-200/90 hover:border-teal-400 hover:text-teal-900'
                       }"
                       title="Açıkken başka gruptaki partiye tıklamak onu taşımaz, bu gruba da ekler; partinin her gruptaki payı % kutusuyla ayarlanır (baz ve yeni ayrı). Toplam %100'den azsa kalan pay partinin tekil grubunda kalır."
                     >✂ Bölerek üyelik</button>
-                    <button type="button" data-vl-preset="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-teal-100 text-teal-900 border border-teal-300 transition">Blok Şablonu</button>
-                    <button type="button" data-vl-clear="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 transition">Temizle</button>
+                    <button type="button" data-vl-preset="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 hover:border-teal-400 transition">Blok Şablonu</button>
+                    <button type="button" data-vl-clear="${layer.id}" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200/90 transition">Temizle</button>
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5">
@@ -1345,9 +1352,9 @@ function renderVoteGroupsUI() {
                     maxlength="28"
                     data-vl-newgroup="${layer.id}"
                     placeholder="Yeni grup adı (örn. Milliyetçi Blok)..."
-                    class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-white text-[11px] font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200/90 bg-white text-[11px] font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
-                  <button type="button" data-vl-addgroup="${layer.id}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-teal-600 hover:bg-teal-700 text-white transition shrink-0 shadow-xs">+ Ekle</button>
+                  <button type="button" data-vl-addgroup="${layer.id}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-teal-600 hover:bg-teal-700 text-white transition shrink-0">+ Ekle</button>
                 </div>
                 ${renderLayerClustersBar(layer)}
                 <div class="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3 items-start">
@@ -1400,9 +1407,9 @@ function renderVoteLayerMapBox(layer) {
   if (!units.some((u) => u.key === sel)) sel = units[0].key;
   voteLayerMapSel.set(layer.id, sel);
   return `
-    <div class="p-3 rounded-xl border border-teal-200 bg-white/80 space-y-1.5" data-vl-mapbox="${layer.id}">
+    <div class="p-3 ui-subcard space-y-1.5" data-vl-mapbox="${layer.id}">
       <div class="flex items-center justify-between gap-1.5">
-        <span class="text-xs font-extrabold text-teal-950">İl Bazları Haritası</span>
+        <span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900"><span class="w-2 h-2 rounded-full bg-teal-600"></span>İl Bazları Haritası</span>
         <span class="text-[9.5px] font-bold text-slate-500">${voteGroupBaseViewCard === 'calc' ? 'Hesap bazı' : '2023 bazı'}</span>
       </div>
       <select data-vl-mapsel="${layer.id}" aria-label="Haritada gösterilecek birim" class="w-full px-1.5 py-1 rounded-md border border-slate-200 bg-white text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-500">
@@ -1655,7 +1662,7 @@ function renderLayerClustersBar(layer) {
             </span>`;
         })
         .join('');
-      return `<div class="flex flex-col gap-1 p-1.5 rounded-md border bg-white" style="border-color:${c.color}" data-vc-box="${c.id}">
+      return `<div class="flex flex-col gap-1 p-1.5 rounded-lg border bg-white" style="border-color:${c.color}" data-vc-box="${c.id}">
           <div class="flex items-center gap-1 text-[10px] font-bold">
             ${nC > 1 ? moveBtn('data-vc-move', c.id, -1, `data-layer-id="${layer.id}"`, ci > 0, 'Kümeyi sola taşı') : ''}
             ${posBadge(cPos)}
@@ -1692,8 +1699,8 @@ function renderLayerClustersBar(layer) {
         </div>`;
     })
     .join('');
-  return `<div class="flex flex-wrap items-start gap-1.5 p-2 rounded-lg bg-white/70 border border-dashed border-teal-300">
-      <span class="self-center text-[10px] font-extrabold uppercase tracking-wide text-teal-900" title="Kümeler grupların üst seviyesidir: önce kümeler arası, sonra küme içinde bölmeler arası, sonra bölme içinde gruplar arası, sonra grup içinde partiler arası hesaplanır. Kümeye konmayan gruplar ve grupsuz partiler kendi başlarına sayılır. Konum (Sol / Merkez / Sağ) sıraya göredir ve Yumuşak geçişin yönünü belirler; ◀ ▶ ile sıra değiştirilir. Kümesizler Yumuşak geçişte Merkez kümenin Merkez bölmesi sayılır.">Kümeler</span>
+  return `<div class="flex flex-wrap items-start gap-1.5 p-2 rounded-[10px] bg-white/80 border border-dashed border-slate-300">
+      <span class="self-center text-[10px] font-extrabold uppercase tracking-wide text-slate-700" title="Kümeler grupların üst seviyesidir: önce kümeler arası, sonra küme içinde bölmeler arası, sonra bölme içinde gruplar arası, sonra grup içinde partiler arası hesaplanır. Kümeye konmayan gruplar ve grupsuz partiler kendi başlarına sayılır. Konum (Sol / Merkez / Sağ) sıraya göredir ve Yumuşak geçişin yönünü belirler; ◀ ▶ ile sıra değiştirilir. Kümesizler Yumuşak geçişte Merkez kümenin Merkez bölmesi sayılır.">Kümeler</span>
       ${boxes || '<span class="self-center text-[10px] text-slate-500">Yok — grupları en fazla 3 kümede toplayabilirsiniz (3 aşamalı hesap); kümeler en fazla 3 bölmeye ayrılabilir.</span>'}
       <button
         type="button"
@@ -2176,7 +2183,7 @@ function renderAlliancesUI() {
 
   if (state.alliances.length === 0) {
     container.innerHTML = `
-      <div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-amber-300 text-[11px] text-slate-600 leading-snug">
+      <div class="p-2.5 rounded-[10px] bg-white/80 border border-dashed border-slate-300 text-[11px] text-slate-600 leading-snug">
         Henüz ittifak oluşturulmadı. Yukarıdan <strong>2023 İttifakları</strong>'nı tek tıkla yükleyebilir veya kendi ittifakınızı ekleyebilirsiniz.
       </div>
     `;
@@ -2230,7 +2237,7 @@ function renderAlliancesUI() {
         .join('');
 
       return `
-        <div class="p-2.5 rounded-lg bg-white border border-amber-200/90 space-y-2 shadow-xs">
+        <div class="p-2.5 ui-inner-card space-y-2">
           <div class="flex items-center justify-between gap-1.5">
             <div class="flex items-center gap-1.5 min-w-0 flex-1">
               <input
@@ -2278,6 +2285,7 @@ function renderAlliancesUI() {
     btn.addEventListener('click', () => {
       const allId = btn.getAttribute('data-all-delete');
       state.alliances = state.alliances.filter((a) => a.id !== allId);
+      if (typeof sanitizeBaseMergesAndJointLists === 'function') sanitizeBaseMergesAndJointLists();
       recomputeAndRender();
     });
   });
@@ -2328,6 +2336,7 @@ function togglePartyInAlliance(allianceId, partyId) {
   if (!alreadyIn) {
     targetAll.members.push(partyId);
   }
+  if (typeof sanitizeBaseMergesAndJointLists === 'function') sanitizeBaseMergesAndJointLists();
   recomputeAndRender();
 }
 
@@ -2336,6 +2345,7 @@ function applyAlliancePreset2023() {
     ...a,
     members: [...a.members],
   }));
+  if (typeof sanitizeBaseMergesAndJointLists === 'function') sanitizeBaseMergesAndJointLists();
   recomputeAndRender();
   showToast('2023 ittifak şablonu (Cumhur, Millet, Emek ve Özgürlük) yüklendi.');
 }
@@ -2373,58 +2383,211 @@ function getAllConstituencyMetaList() {
 }
 
 function renderBaseMergesUI() {
+  const tab = state.baseMergeUiTab === 'regional' ? 'regional' : 'national';
+  document.querySelectorAll('.bm-tab-btn').forEach((btn) => {
+    const isAct = btn.getAttribute('data-bm-tab') === tab;
+    btn.className = isAct
+      ? 'bm-tab-btn px-2 py-1 rounded-md font-bold bg-teal-600 text-white shadow-xs transition text-center'
+      : 'bm-tab-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-teal-50 transition text-center';
+  });
+
+  const natSec = document.getElementById('baseMergeNationalSection');
+  const regSec = document.getElementById('baseMergeRegionalSection');
+  if (natSec) natSec.classList.toggle('hidden', tab !== 'national');
+  if (regSec) regSec.classList.toggle('hidden', tab !== 'regional');
+
   const srcSel = document.getElementById('baseMergeSourceSelect');
   const tgtSel = document.getElementById('baseMergeTargetSelect');
   const listEl = document.getElementById('baseMergeListContainer');
-  if (!srcSel || !tgtSel || !listEl) return;
+  if (srcSel && tgtSel && listEl) {
+    const activeSet = new Set(getActivePartyIds());
+    const bmMap = typeof getBaseMergeMap === 'function' ? getBaseMergeMap() : {};
+    const passiveNjlMap = typeof getPassiveNationalJointMergeMap === 'function' ? getPassiveNationalJointMergeMap() : {};
 
-  const activeSet = new Set(getActivePartyIds());
-  const bmMap = typeof getBaseMergeMap === 'function' ? getBaseMergeMap() : {};
-  const passiveNjlMap = typeof getPassiveNationalJointMergeMap === 'function' ? getPassiveNationalJointMergeMap() : {};
+    // Pasif + custom olmayan + halihazırda eşlenmemiş partiler
+    const availSources = PARTIES.filter(
+      (p) => p.id !== 'diger' && !p.isCustom && !activeSet.has(p.id) && !bmMap[p.id] && !passiveNjlMap[p.id]
+    );
+    // Aktif + custom olmayan hedefler
+    const availTargets = getActiveParties().filter((p) => p.id !== 'diger' && !p.isCustom);
 
-  // Pasif + custom olmayan + halihazırda eşlenmemiş partiler
-  const availSources = PARTIES.filter(
-    (p) => p.id !== 'diger' && !p.isCustom && !activeSet.has(p.id) && !bmMap[p.id] && !passiveNjlMap[p.id]
+    const prevSrc = srcSel.value;
+    srcSel.innerHTML = [
+      `<option value="">Pasif parti seçin (${availSources.length})...</option>`,
+      ...availSources.map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)} (%${p.base.toFixed(2)})</option>`),
+    ].join('');
+    if (availSources.some((p) => p.id === prevSrc)) srcSel.value = prevSrc;
+
+    const prevTgt = tgtSel.value;
+    tgtSel.innerHTML = [
+      `<option value="">Hedef aktif parti seçin...</option>`,
+      ...availTargets.map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}</option>`),
+    ].join('');
+    if (availTargets.some((p) => p.id === prevTgt)) tgtSel.value = prevTgt;
+
+    const entries = Object.entries(bmMap);
+    if (entries.length === 0) {
+      listEl.innerHTML = `<div class="p-2 rounded-[10px] bg-white/80 border border-dashed border-slate-300 text-[10.5px] text-slate-600 leading-snug">Henüz ulusal taban birleştirme eklenmedi. Pasif partiler seçilmedikçe otomatik <strong>Diğer</strong>'e gider.</div>`;
+    } else {
+      listEl.innerHTML = entries
+        .map(([srcId, tgtId]) => {
+          const sp = PARTY_MAP[srcId];
+          const tp = PARTY_MAP[tgtId];
+          if (!sp || !tp) return '';
+          return `
+            <div class="flex items-center justify-between gap-1.5 px-2 py-1.5 ui-inner-card text-[10.5px]">
+              <div class="flex items-center gap-1 min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${sp.color}"></span>
+                <span class="font-extrabold text-slate-900 truncate">${escapeHtml(sp.short)}</span>
+                <span class="text-[9.5px] text-slate-400 tabular-nums">(%${sp.base.toFixed(2)})</span>
+                <span class="text-teal-700 font-black">→</span>
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${tp.color}"></span>
+                <span class="font-extrabold text-teal-950 truncate">${escapeHtml(tp.short)}</span>
+              </div>
+              <button type="button" data-bm-remove="${srcId}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Taban birleştirmeyi kaldır">✕</button>
+            </div>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  renderRegionalBaseMergesTab();
+}
+
+function renderRegionalBaseMergesTab() {
+  const container = document.getElementById('regionalBaseMergeListContainer');
+  const addBtn = document.getElementById('addRegionalBaseMergeBtn');
+  if (!container) return;
+
+  const njlPartners = new Set(
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
   );
-  // Aktif + custom olmayan hedefler
-  const availTargets = getActiveParties().filter((p) => p.id !== 'diger' && !p.isCustom);
+  // Kural: Bölgesel taban birleştirmede sadece aktif partiler (yeni partiler dahil) yer alır; ittifak şartı yoktur.
+  const eligibleParties = getActiveParties().filter((p) => p.id !== 'diger' && !njlPartners.has(p.id));
+  if (addBtn) {
+    const ok = eligibleParties.length >= 2;
+    addBtn.className = ok
+      ? 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-teal-600 hover:bg-teal-700 text-white transition shrink-0 shadow-xs'
+      : 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-teal-600/60 hover:bg-teal-600 text-white transition shrink-0 shadow-xs';
+    addBtn.title = ok ? 'Yeni bölgesel taban birleştirme ekle' : 'En az 2 müsait aktif parti gerekir';
+  }
 
-  const prevSrc = srcSel.value;
-  srcSel.innerHTML = [
-    `<option value="">Pasif parti seçin (${availSources.length})...</option>`,
-    ...availSources.map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)} (%${p.base.toFixed(2)})</option>`),
-  ].join('');
-  if (availSources.some((p) => p.id === prevSrc)) srcSel.value = prevSrc;
-
-  const prevTgt = tgtSel.value;
-  tgtSel.innerHTML = [
-    `<option value="">Hedef aktif parti seçin...</option>`,
-    ...availTargets.map((p) => `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}</option>`),
-  ].join('');
-  if (availTargets.some((p) => p.id === prevTgt)) tgtSel.value = prevTgt;
-
-  const entries = Object.entries(bmMap);
-  if (entries.length === 0) {
-    listEl.innerHTML = `<div class="p-2 rounded-lg bg-white/80 border border-dashed border-teal-300 text-[10.5px] text-slate-600 leading-snug">Henüz taban birleştirme eklenmedi. Pasif partiler seçilmedikçe otomatik <strong>Diğer</strong>'e gider.</div>`;
+  const lists = Array.isArray(state.regionalBaseMerges) ? state.regionalBaseMerges : [];
+  if (lists.length === 0) {
+    container.innerHTML = `<div class="p-2.5 rounded-[10px] bg-white/80 border border-dashed border-slate-300 text-[10.5px] text-slate-600 leading-snug">Henüz Bölgesel Taban Birleştirme yok. <strong>+ Ekle</strong> ile farklı veya aynı ittifaktaki aktif partileri kontenjan vermeden seçili bölgelerde birleştirin.</div>`;
     return;
   }
 
-  listEl.innerHTML = entries
-    .map(([srcId, tgtId]) => {
-      const sp = PARTY_MAP[srcId];
-      const tp = PARTY_MAP[tgtId];
-      if (!sp || !tp) return '';
+  const allConsts = getAllConstituencyMetaList();
+  const constById = Object.fromEntries(allConsts.map((c) => [c.id, c]));
+  const { byParty } = typeof getActiveAllianceRegistry === 'function' ? getActiveAllianceRegistry() : { byParty: {} };
+
+  container.innerHTML = lists
+    .map((rbm) => {
+      const members = (rbm.members || []).filter((pid) => eligibleParties.some((p) => p.id === pid));
+      const regions = (rbm.regions || []).filter((rid) => constById[rid]);
+
+      const memberPillsHtml = eligibleParties
+        .map((p) => {
+          const inList = members.includes(p.id);
+          const allName = byParty[p.id]?.name;
+          return `
+            <button
+              type="button"
+              data-rbm-toggle-member="${rbm.id}"
+              data-party-id="${p.id}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                inList
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-teal-500'
+              }"
+              title="${escapeHtml(p.name)}${allName ? ` · ${escapeHtml(allName)}` : ''}"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span>${escapeHtml(p.short)}</span>
+              ${p.isCustom ? '<span class="text-[8.5px] opacity-75">(y)</span>' : ''}
+            </button>
+          `;
+        })
+        .join('');
+
+      const availRegions = allConsts.filter((c) => {
+        if (regions.includes(c.id)) return false;
+        if (typeof hasRegionalPartyConflict === 'function' && members.some((m) => hasRegionalPartyConflict(m, c.id, rbm.id))) {
+          return false;
+        }
+        return true;
+      });
+      const regSelectOpts = [
+        `<option value="">+ Seçim bölgesi ekle (${availRegions.length})...</option>`,
+        ...availRegions.map((c) => `<option value="${c.id}">${escapeHtml(c.plate)} · ${escapeHtml(c.name)} (${c.mv} MV)</option>`),
+      ].join('');
+
+      const regConfigsHtml = regions
+        .map((rid) => {
+          const c = constById[rid];
+          if (!c) return '';
+          const cfg = (rbm.perRegion && rbm.perRegion[rid]) || {};
+          const rMain = members.includes(cfg.mainPartyId) ? cfg.mainPartyId : members[0] || '';
+          const mainSelOpts = members
+            .map((pid) => `<option value="${pid}" ${pid === rMain ? 'selected' : ''}>${escapeHtml(PARTY_MAP[pid]?.short || pid)}</option>`)
+            .join('');
+          const mainMeta = PARTY_MAP[rMain];
+
+          return `
+            <div class="p-2 ui-subcard space-y-1.5">
+              <div class="flex items-center justify-between gap-1.5">
+                <span class="text-[10.5px] font-extrabold text-slate-900 truncate">${escapeHtml(c.name)} <span class="text-slate-500 font-semibold">(${c.mv} MV)</span></span>
+                <button type="button" data-rbm-remove-region="${rbm.id}" data-region-id="${rid}" class="w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Bölgeyi çıkar">✕</button>
+              </div>
+              ${
+                members.length >= 2
+                  ? `<div class="flex items-center justify-between gap-1.5 text-[10px]">
+                       <span class="font-bold text-slate-600 shrink-0">Ana Parti:</span>
+                       <select data-rbm-reg-main="${rbm.id}" data-region-id="${rid}" class="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-200/90 bg-white font-bold text-slate-900">
+                         ${mainSelOpts}
+                       </select>
+                     </div>
+                     <div class="text-[9.5px] text-teal-900 bg-teal-50/70 border border-teal-200/80 rounded px-1.5 py-1 leading-snug">
+                       Kontenjansız: oylar ayrı hesaplanıp <strong>${escapeHtml(mainMeta?.short || rMain)}</strong> çatısında birleşir; çıkan tüm vekiller bu partiye yazılır.
+                     </div>`
+                  : `<div class="text-[9.5px] text-amber-800">En az 2 aktif parti seçin.</div>`
+              }
+            </div>
+          `;
+        })
+        .join('');
+
       return `
-        <div class="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg bg-white border border-teal-200 text-[10.5px] shadow-xs">
-          <div class="flex items-center gap-1 min-w-0">
-            <span class="w-2 h-2 rounded-full shrink-0" style="background:${sp.color}"></span>
-            <span class="font-extrabold text-slate-900 truncate">${escapeHtml(sp.short)}</span>
-            <span class="text-[9.5px] text-slate-400 tabular-nums">(%${sp.base.toFixed(2)})</span>
-            <span class="text-teal-700 font-black">→</span>
-            <span class="w-2 h-2 rounded-full shrink-0" style="background:${tp.color}"></span>
-            <span class="font-extrabold text-teal-950 truncate">${escapeHtml(tp.short)}</span>
+        <div class="p-2.5 ui-inner-card space-y-2">
+          <div class="flex items-center justify-between gap-1.5">
+            <input
+              type="text"
+              value="${escapeHtml(rbm.name || 'Bölgesel Taban')}"
+              data-rbm-rename="${rbm.id}"
+              maxlength="32"
+              class="flex-1 min-w-0 text-[11px] font-extrabold text-slate-900 bg-transparent border-b border-transparent focus:border-teal-600 focus:outline-none truncate"
+              aria-label="Bölgesel taban birleştirme adı"
+            />
+            <button type="button" data-rbm-delete="${rbm.id}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Birleştirmeyi sil">✕</button>
           </div>
-          <button type="button" data-bm-remove="${srcId}" class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Taban birleştirmeyi kaldır">✕</button>
+
+          <div class="space-y-1">
+            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Birleşecek Partiler (Aktif · İttifak Şartsız)</div>
+            <div class="flex flex-wrap gap-1">${memberPillsHtml}</div>
+          </div>
+
+          <div class="space-y-1.5">
+            <select data-rbm-add-region="${rbm.id}" class="w-full px-2 py-1 rounded-md border border-slate-200/90 bg-white text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-600">
+              ${regSelectOpts}
+            </select>
+            ${
+              regions.length > 0
+                ? `<div class="space-y-1.5">${regConfigsHtml}</div>`
+                : `<div class="text-[10px] text-slate-500">Birleştirmenin uygulanacağı seçim bölgesini seçin.</div>`
+            }
+          </div>
         </div>
       `;
     })
@@ -2434,6 +2597,7 @@ function renderBaseMergesUI() {
 function renderJointListsUI() {
   const container = document.getElementById('jointListsContainer');
   const descEl = document.getElementById('jointListTabDesc');
+  const addBtn = document.getElementById('addJointListBtn');
   if (!container) return;
 
   const tab = state.jointListUiTab === 'regional' ? 'regional' : 'national';
@@ -2447,8 +2611,27 @@ function renderJointListsUI() {
   if (descEl) {
     descEl.innerHTML =
       tab === 'national'
-        ? 'Yalnızca aktif partileri (yeni partiler dahil) ana partide birleştirir. Kontenjanlar <strong>HESAP</strong> bazıyla 87 bölgeye otomatik dağıtılır.'
-        : 'Seçili bölgelerde oylar ve vekil hesabı ana partide birleşir (sadece aktif partiler, yeni partiler dahil). Ülke geneli ve diğer bölgeler normal hesapta korunur.';
+        ? 'Yalnızca <strong>aynı ittifaktaki</strong> aktif partileri (yeni partiler dahil) ana partide birleştirir. Kontenjanlar <strong>HESAP</strong> bazıyla 87 bölgeye otomatik dağıtılır.'
+        : 'Seçili bölgelerde <strong>aynı ittifaktaki</strong> aktif partilerin oyları ve vekil hesabı ana partide birleşir. Ülke geneli ve diğer bölgeler normal hesapta korunur.';
+  }
+
+  if (addBtn) {
+    const { multiAlliances } = typeof getActiveAllianceRegistry === 'function' ? getActiveAllianceRegistry() : { multiAlliances: [] };
+    const njlPartners = new Set(
+      Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {})
+    );
+    const hasEligibleAll =
+      tab === 'national'
+        ? multiAlliances.length > 0
+        : multiAlliances.some((a) => a.members.filter((m) => !njlPartners.has(m)).length >= 2);
+    addBtn.className = hasEligibleAll
+      ? 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-fuchsia-700 hover:bg-fuchsia-800 text-white transition shrink-0 shadow-xs'
+      : 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-fuchsia-700/60 hover:bg-fuchsia-700 text-white transition shrink-0 shadow-xs';
+    addBtn.title = hasEligibleAll
+      ? tab === 'national'
+        ? 'Yeni ulusal ortak liste ekle'
+        : 'Yeni bölgesel ortak liste ekle'
+      : 'Önce en az 2 aktif partili bir ittifak kurun';
   }
 
   if (tab === 'national') {
@@ -2460,13 +2643,18 @@ function renderJointListsUI() {
 
 function renderNationalJointListsTab(container) {
   const lists = Array.isArray(state.nationalJointLists) ? state.nationalJointLists : [];
+  const { byParty, multiAlliances } =
+    typeof getActiveAllianceRegistry === 'function' ? getActiveAllianceRegistry() : { byParty: {}, multiAlliances: [] };
+
   if (lists.length === 0) {
-    container.innerHTML = `<div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-fuchsia-300 text-[11px] text-slate-600 leading-snug">Henüz Ulusal Ortak Liste yok. <strong>+ Liste Ekle</strong> ile partileri kontenjan vererek tek listede birleştirin.</div>`;
+    container.innerHTML =
+      multiAlliances.length === 0
+        ? `<div class="p-2.5 rounded-[10px] bg-amber-50/70 border border-dashed border-amber-300 text-[11px] text-amber-900 leading-snug">Ortak liste yalnızca <strong>aynı ittifaktaki</strong> en az 2 aktif parti arasında kurulabilir. Önce yukarıdan bir ittifak kurun.</div>`
+        : `<div class="p-2.5 rounded-[10px] bg-white/80 border border-dashed border-slate-300 text-[11px] text-slate-600 leading-snug">Henüz Ulusal Ortak Liste yok. <strong>+ Liste Ekle</strong> ile aynı ittifaktaki partileri kontenjan vererek tek listede birleştirin.</div>`;
     return;
   }
 
-  const activeMains = getActiveParties().filter((p) => p.id !== 'diger');
-  const allCandidates = activeMains;
+  const activeMains = getActiveParties().filter((p) => p.id !== 'diger' && byParty[p.id] && byParty[p.id].members.length >= 2);
   let livePlans = {};
   try {
     livePlans = typeof computeNationalJointListPlans === 'function' ? computeNationalJointListPlans() : {};
@@ -2477,8 +2665,16 @@ function renderNationalJointListsTab(container) {
 
   container.innerHTML = lists
     .map((list) => {
-      const mainPid = PARTY_MAP[list.mainPartyId] && isPartyActive(list.mainPartyId) ? list.mainPartyId : activeMains[0]?.id || '';
-      const members = Array.isArray(list.members) ? list.members.filter((m) => m && isPartyActive(m.partyId)) : [];
+      const mainPid =
+        PARTY_MAP[list.mainPartyId] && isPartyActive(list.mainPartyId) && byParty[list.mainPartyId]?.members.length >= 2
+          ? list.mainPartyId
+          : activeMains[0]?.id || '';
+      const mainAll = mainPid ? byParty[mainPid] || null : null;
+      const sameAllianceIds = new Set(mainAll ? mainAll.members : []);
+      const allCandidates = activeMains.filter((p) => sameAllianceIds.has(p.id));
+      const members = Array.isArray(list.members)
+        ? list.members.filter((m) => m && isPartyActive(m.partyId) && sameAllianceIds.has(m.partyId))
+        : [];
       const memberIds = members.map((m) => m.partyId);
       const totalQuota = members.reduce((a, m) => a + Math.max(0, Number(m.quota) || 0), 0);
       const plan = livePlans[list.id] || null;
@@ -2491,7 +2687,10 @@ function renderNationalJointListsTab(container) {
       }
 
       const mainOpts = activeMains
-        .map((p) => `<option value="${p.id}" ${p.id === mainPid ? 'selected' : ''}>${escapeHtml(p.short)} — ${escapeHtml(p.name)}${p.isCustom ? ' (Yeni)' : ''}</option>`)
+        .map(
+          (p) =>
+            `<option value="${p.id}" ${p.id === mainPid ? 'selected' : ''}>${escapeHtml(p.short)} — ${escapeHtml(p.name)}${p.isCustom ? ' (Yeni)' : ''}${byParty[p.id] ? ` · ${escapeHtml(byParty[p.id].name)}` : ''}</option>`
+        )
         .join('');
 
       const memberPills = allCandidates
@@ -2536,7 +2735,7 @@ function renderNationalJointListsTab(container) {
           const fac = plan ? plan.factorByParty[m.partyId] || 1 : 1;
           const wonCnt = simSum ? simSum.electedByParty[m.partyId] || 0 : null;
           return `
-            <div class="p-1.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-1">
+            <div class="p-1.5 rounded-lg bg-slate-50/70 border border-slate-200/80 space-y-1">
               <div class="flex items-center justify-between gap-1.5">
                 <div class="flex items-center gap-1.5 min-w-0">
                   <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
@@ -2553,7 +2752,7 @@ function renderNationalJointListsTab(container) {
                     value="${qVal}"
                     data-njl-quota="${list.id}"
                     data-party-id="${m.partyId}"
-                    class="w-14 px-1.5 py-0.5 text-right text-[10.5px] font-bold bg-white border border-fuchsia-200 rounded-md focus:outline-none focus:ring-1 focus:ring-fuchsia-600"
+                    class="w-14 px-1.5 py-0.5 text-right text-[10.5px] font-bold bg-white border border-slate-200/90 rounded-md focus:outline-none focus:ring-1 focus:ring-fuchsia-600"
                     aria-label="${escapeHtml(p.short)} kontenjan"
                   />
                   <span class="text-[9.5px] text-slate-500 font-semibold">MV</span>
@@ -2573,7 +2772,7 @@ function renderNationalJointListsTab(container) {
         .join('');
 
       return `
-        <div class="p-2.5 rounded-lg bg-white border border-fuchsia-200 space-y-2 shadow-xs">
+        <div class="p-2.5 ui-inner-card space-y-2">
           <div class="flex items-center justify-between gap-1.5">
             <input
               type="text"
@@ -2588,13 +2787,13 @@ function renderNationalJointListsTab(container) {
 
           <label class="block space-y-0.5">
             <span class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ana Parti (Oy &amp; Seçim Çatısı)</span>
-            <select data-njl-main="${list.id}" class="w-full px-2 py-1 rounded-md border border-fuchsia-200 bg-fuchsia-50/40 text-[10.5px] font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-fuchsia-600">
+            <select data-njl-main="${list.id}" class="w-full px-2 py-1 rounded-md border border-slate-200/90 bg-white text-[10.5px] font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-fuchsia-600">
               ${mainOpts}
             </select>
           </label>
 
           <div class="space-y-1">
-            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Liste Partileri (Aktif &amp; Yeni)</div>
+            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Liste Partileri ${mainAll ? `(${escapeHtml(mainAll.name)})` : '(Aynı İttifak)'}</div>
             <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scroll p-0.5">${memberPills}</div>
           </div>
 
@@ -2611,7 +2810,7 @@ function renderNationalJointListsTab(container) {
               ? `<button type="button" data-njl-inspect="${list.id}" class="w-full py-1.5 rounded-lg text-[10.5px] font-extrabold bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-950 border border-fuchsia-200 transition">
                    87 Bölge Liste Sırası &amp; Katsayı Önizleme →
                  </button>`
-              : `<div class="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">Dağıtım için ana partiye ek olarak en az 1 ortak parti seçin.</div>`
+              : `<div class="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">Dağıtım için aynı ittifaktan en az 1 ortak parti seçin.</div>`
           }
         </div>
       `;
@@ -2621,14 +2820,23 @@ function renderNationalJointListsTab(container) {
 
 function renderRegionalJointListsTab(container) {
   const lists = Array.isArray(state.regionalJointLists) ? state.regionalJointLists : [];
+  const { byParty, multiAlliances, multiById } =
+    typeof getActiveAllianceRegistry === 'function' ? getActiveAllianceRegistry() : { byParty: {}, multiAlliances: [], multiById: {} };
+  const njlPartners = new Set(Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {}));
+  // Kural: Bölgesel ortak listede sadece aynı ittifak içindeki aktif partiler olabilir (NJL ortakları hariç)
+  const eligibleParties = getActiveParties().filter(
+    (p) => p.id !== 'diger' && !njlPartners.has(p.id) && byParty[p.id] && multiById[byParty[p.id].id]
+  );
+  const eligAlliances = multiAlliances.filter((a) => a.members.filter((m) => !njlPartners.has(m)).length >= 2);
+
   if (lists.length === 0) {
-    container.innerHTML = `<div class="p-2.5 rounded-lg bg-white/80 border border-dashed border-fuchsia-300 text-[11px] text-slate-600 leading-snug">Henüz Bölgesel Ortak Liste yok. <strong>+ Liste Ekle</strong> ile seçili seçim çevrelerinde ortak liste kurun.</div>`;
+    container.innerHTML =
+      eligAlliances.length === 0
+        ? `<div class="p-2.5 rounded-[10px] bg-amber-50/70 border border-dashed border-amber-300 text-[11px] text-amber-900 leading-snug">Bölgesel ortak liste için aynı ittifakta en az 2 müsait aktif parti olmalıdır. Önce yukarıdan bir ittifak kurun.</div>`
+        : `<div class="p-2.5 rounded-[10px] bg-white/80 border border-dashed border-slate-300 text-[11px] text-slate-600 leading-snug">Henüz Bölgesel Ortak Liste yok. <strong>+ Liste Ekle</strong> ile aynı ittifaktaki partiler için seçili seçim çevrelerinde ortak liste kurun.</div>`;
     return;
   }
 
-  const njlPartners = new Set(Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {}));
-  // Kural: Bölgesel ortak listede sadece aktif partiler olabilir, oluşturulan (isCustom) partiler kullanılabilir
-  const eligibleParties = getActiveParties().filter((p) => p.id !== 'diger' && !njlPartners.has(p.id));
   const allConsts = getAllConstituencyMetaList();
   const constById = Object.fromEntries(allConsts.map((c) => [c.id, c]));
 
@@ -2637,34 +2845,66 @@ function renderRegionalJointListsTab(container) {
     for (const rid of rj.regions || []) usedRegionsElsewhere.add(rid);
   }
 
+  const renderRjPill = (rjId, p, inList) => `
+    <button
+      type="button"
+      data-rj-toggle-member="${rjId}"
+      data-party-id="${p.id}"
+      class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+        inList
+          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+          : 'bg-white text-slate-700 border-slate-200 hover:border-fuchsia-400'
+      }"
+    >
+      <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+      <span>${escapeHtml(p.short)}</span>
+      ${p.isCustom ? '<span class="text-[8.5px] opacity-75">(y)</span>' : ''}
+    </button>
+  `;
+
   container.innerHTML = lists
     .map((rj) => {
-      const members = (rj.members || []).filter((pid) => eligibleParties.some((p) => p.id === pid));
+      const rawMembers = (rj.members || []).filter((pid) => eligibleParties.some((p) => p.id === pid));
+      const anchorAllId =
+        rj.allianceId && multiById[rj.allianceId] && eligAlliances.some((a) => a.id === rj.allianceId)
+          ? rj.allianceId
+          : rawMembers[0] && byParty[rawMembers[0]]
+            ? byParty[rawMembers[0]].id
+            : null;
+      const members = anchorAllId ? rawMembers.filter((pid) => byParty[pid]?.id === anchorAllId) : [];
+      const anchorAll = anchorAllId ? multiById[anchorAllId] || null : null;
       const regions = (rj.regions || []).filter((rid) => constById[rid]);
 
-      const memberPills = eligibleParties
-        .map((p) => {
-          const inList = members.includes(p.id);
-          return `
-            <button
-              type="button"
-              data-rj-toggle-member="${rj.id}"
-              data-party-id="${p.id}"
-              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
-                inList
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-fuchsia-400'
-              }"
-            >
-              <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
-              <span>${escapeHtml(p.short)}</span>
-              ${p.isCustom ? '<span class="text-[8.5px] opacity-75">(y)</span>' : ''}
-            </button>
-          `;
-        })
-        .join('');
+      let memberSelectionHtml = '';
+      if (anchorAll) {
+        const candParties = eligibleParties.filter((p) => byParty[p.id]?.id === anchorAll.id);
+        memberSelectionHtml = `<div class="flex flex-wrap gap-1">${candParties.map((p) => renderRjPill(rj.id, p, members.includes(p.id))).join('')}</div>`;
+      } else if (eligAlliances.length > 0) {
+        memberSelectionHtml = `<div class="space-y-1.5">${eligAlliances
+          .map((all) => {
+            const cands = eligibleParties.filter((p) => byParty[p.id]?.id === all.id);
+            return `
+              <div class="p-1.5 rounded-md bg-slate-50/80 border border-slate-200/80 space-y-1">
+                <div class="flex items-center gap-1 text-[9.5px] font-bold text-slate-700">
+                  <span class="w-2 h-2 rounded-full shrink-0" style="background:${all.color}"></span>
+                  <span class="truncate">${escapeHtml(all.name)}</span>
+                </div>
+                <div class="flex flex-wrap gap-1">${cands.map((p) => renderRjPill(rj.id, p, false)).join('')}</div>
+              </div>
+            `;
+          })
+          .join('')}</div>`;
+      } else {
+        memberSelectionHtml = `<div class="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">Uygun ittifak bulunamadı (en az 2 müsait aktif partili ittifak gerekir).</div>`;
+      }
 
-      const availRegions = allConsts.filter((c) => !regions.includes(c.id) && !usedRegionsElsewhere.has(c.id));
+      const availRegions = allConsts.filter((c) => {
+        if (regions.includes(c.id) || usedRegionsElsewhere.has(c.id)) return false;
+        if (typeof hasRegionalPartyConflict === 'function' && members.some((m) => hasRegionalPartyConflict(m, c.id, rj.id))) {
+          return false;
+        }
+        return true;
+      });
       const regSelectOpts = [
         `<option value="">+ Seçim bölgesi ekle (${availRegions.length})...</option>`,
         ...availRegions.map((c) => `<option value="${c.id}">${escapeHtml(c.plate)} · ${escapeHtml(c.name)} (${c.mv} MV)</option>`),
@@ -2738,7 +2978,7 @@ function renderRegionalJointListsTab(container) {
             .join('');
 
           return `
-            <div class="p-2 rounded-lg bg-fuchsia-50/45 border border-fuchsia-200/80 space-y-1.5">
+            <div class="p-2 ui-subcard space-y-1.5">
               <div class="flex items-center justify-between gap-1.5">
                 <span class="text-[10.5px] font-extrabold text-slate-900 truncate">${escapeHtml(c.name)} <span class="text-slate-500 font-semibold">(${c.mv} MV)</span></span>
                 <button type="button" data-rj-remove-region="${rj.id}" data-region-id="${rid}" class="w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0" title="Bölgeyi çıkar">✕</button>
@@ -2747,7 +2987,7 @@ function renderRegionalJointListsTab(container) {
                 members.length >= 2
                   ? `<div class="flex items-center justify-between gap-1.5 text-[10px]">
                        <span class="font-bold text-slate-600 shrink-0">Ana Parti:</span>
-                       <select data-rj-reg-main="${rj.id}" data-region-id="${rid}" class="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-fuchsia-200 bg-white font-bold text-slate-900">
+                       <select data-rj-reg-main="${rj.id}" data-region-id="${rid}" class="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-200/90 bg-white font-bold text-slate-900">
                          ${mainSelOpts}
                        </select>
                      </div>
@@ -2767,7 +3007,7 @@ function renderRegionalJointListsTab(container) {
         .join('');
 
       return `
-        <div class="p-2.5 rounded-lg bg-white border border-fuchsia-200 space-y-2 shadow-xs">
+        <div class="p-2.5 ui-inner-card space-y-2">
           <div class="flex items-center justify-between gap-1.5">
             <input
               type="text"
@@ -2781,12 +3021,19 @@ function renderRegionalJointListsTab(container) {
           </div>
 
           <div class="space-y-1">
-            <div class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Partiler (Yalnızca Aktif · Yeni Dahil)</div>
-            <div class="flex flex-wrap gap-1">${memberPills}</div>
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-[9.5px] font-bold text-slate-500 uppercase tracking-wide">Ortak Partiler (Aynı İttifak)</span>
+              ${
+                anchorAll
+                  ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[9px] font-bold text-slate-700"><span class="w-1.5 h-1.5 rounded-full" style="background:${anchorAll.color}"></span>${escapeHtml(anchorAll.name)}</span>`
+                  : ''
+              }
+            </div>
+            ${memberSelectionHtml}
           </div>
 
           <div class="space-y-1.5">
-            <select data-rj-add-region="${rj.id}" class="w-full px-2 py-1 rounded-md border border-fuchsia-200 bg-fuchsia-50/40 text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-fuchsia-600">
+            <select data-rj-add-region="${rj.id}" class="w-full px-2 py-1 rounded-md border border-slate-200/90 bg-white text-[10.5px] font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-fuchsia-600">
               ${regSelectOpts}
             </select>
             ${
@@ -2911,7 +3158,7 @@ function openJointListInspectorModal(listId) {
         .join('');
 
       return `
-        <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1.5">
+        <div class="p-2.5 ui-subcard space-y-1.5">
           <div class="flex flex-wrap items-center justify-between gap-1.5">
             <div class="font-extrabold text-slate-900 text-[11px]">
               <span class="font-mono text-slate-400 mr-1">${escapeHtml(c.plate)}</span>${escapeHtml(c.name)}
@@ -2929,9 +3176,9 @@ function openJointListInspectorModal(listId) {
     .join('');
 
   bodyEl.innerHTML = `
-    <div class="rounded-xl border border-fuchsia-200 bg-fuchsia-50/30 overflow-x-auto">
+    <div class="rounded-[10px] border border-slate-200/90 bg-white overflow-x-auto">
       <table class="w-full text-left border-collapse text-[11px]">
-        <thead class="bg-fuchsia-100/70 text-fuchsia-950 font-extrabold text-[10px] uppercase">
+        <thead class="bg-slate-50 text-slate-700 font-extrabold text-[10px] uppercase border-b border-slate-200/80">
           <tr>
             <th class="py-1.5 px-2">Parti</th>
             <th class="py-1.5 px-2 text-right">Girilen</th>
@@ -3120,7 +3367,7 @@ function renderMainMapAllianceLegend() {
       class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${
         stats.focusId === 'all'
           ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-          : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400'
+          : 'bg-white text-slate-700 border-slate-200/90 hover:border-amber-400'
       }"
     >
       <span>Tümü (Kazanan)</span>
@@ -3134,7 +3381,7 @@ function renderMainMapAllianceLegend() {
           class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${
             active
               ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-              : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400'
+              : 'bg-white text-slate-700 border-slate-200/90 hover:border-amber-400'
           }"
         >
           <span class="w-2 h-2 rounded-full shrink-0" style="background:${a.color}"></span>
@@ -3153,7 +3400,7 @@ function renderMainMapAllianceLegend() {
     legendEl.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-amber-200 font-extrabold text-slate-900">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200/90 font-extrabold text-slate-900">
             <span class="w-2.5 h-2.5 rounded-full" style="background:${blk.color}"></span>
             <span>${escapeHtml(blk.name)}</span>
             <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
@@ -3186,7 +3433,7 @@ function renderMainMapAllianceLegend() {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-amber-200/70">
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-200/80">
         <span class="text-[10px] font-bold text-amber-900 mr-1">İttifak Görünümü:</span>
         ${pillsHtml}
       </div>
@@ -3197,7 +3444,7 @@ function renderMainMapAllianceLegend() {
       .sort((a, b) => (stats.winnersCount[b.id] || 0) - (stats.winnersCount[a.id] || 0))
       .map(
         (b) => `
-          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-amber-200 font-bold text-slate-800">
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200/90 font-bold text-slate-800">
             <span class="w-2 h-2 rounded-full" style="background:${b.color}"></span>
             <span>${escapeHtml(b.short)}: ${stats.winnersCount[b.id]}</span>
           </span>
@@ -3216,7 +3463,7 @@ function renderMainMapAllianceLegend() {
         </span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-amber-200/70">
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-200/80">
         <span class="text-[10px] font-bold text-amber-900 mr-1">Tek İttifak Odakla:</span>
         ${pillsHtml}
       </div>
@@ -3257,15 +3504,15 @@ function renderPresidentialTopCard() {
     if (presSim.firstRoundWinner) {
       roundBadge.textContent = `🏆 1. Turda Kazandı: ${presSim.firstRoundWinner.cand.name} (%${presSim.firstRoundWinner.pct.toFixed(2)})`;
       roundBadge.className =
-        'text-xs font-extrabold px-3 py-1 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-300 tabular-nums';
+        'text-xs font-extrabold px-3 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200/90 tabular-nums';
     } else if (runoff && runoff.winner) {
       roundBadge.textContent = `🏆 2. Turda Kazandı: ${runoff.winner.cand.name} (%${runoff.winner.pct.toFixed(2)}) · (1. Turda %50 Geçilemedi)`;
       roundBadge.className =
-        'text-xs font-extrabold px-3 py-1 rounded-xl bg-indigo-50 text-indigo-950 border border-indigo-300 tabular-nums';
+        'text-xs font-extrabold px-3 py-1 rounded-lg bg-indigo-50 text-indigo-950 border border-indigo-200/90 tabular-nums';
     } else if (top1 && top2) {
       roundBadge.textContent = `2. Tura Kaldı: ${top1.cand.name} (%${top1.pct.toFixed(1)}) vs ${top2.cand.name} (%${top2.pct.toFixed(1)})`;
       roundBadge.className =
-        'text-xs font-extrabold px-3 py-1 rounded-xl bg-amber-50 text-amber-950 border border-amber-300 tabular-nums';
+        'text-xs font-extrabold px-3 py-1 rounded-lg bg-amber-50 text-amber-950 border border-amber-200/90 tabular-nums';
     } else {
       roundBadge.textContent = '—';
     }
@@ -3312,7 +3559,7 @@ function renderPresidentialTopCard() {
             class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition cursor-pointer ${
               isFocused
                 ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                : 'bg-slate-50 text-slate-900 border-slate-200/80 hover:border-violet-400'
+                : 'bg-slate-50/80 text-slate-900 border-slate-200/90 hover:border-violet-400 hover:bg-white'
             }"
           >
             <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.cand.color}"></span>
@@ -3404,11 +3651,11 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
     if (wonR1 && runoff.firstRoundWinner) {
       decBadge.textContent = `🏆 1. Turda Kazandı: ${runoff.firstRoundWinner.cand.name} (%${runoff.firstRoundWinner.pct.toFixed(2)}) · Olası 2. Tur`;
       decBadge.className =
-        'text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-300 tabular-nums';
+        'text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200/90 tabular-nums';
     } else {
       decBadge.textContent = `🏆 2. Turda Kazandı: ${r2Win.cand.name} (%${r2Win.pct.toFixed(2)})`;
       decBadge.className =
-        'text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-950 border border-indigo-300 tabular-nums';
+        'text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-950 border border-indigo-200/90 tabular-nums';
     }
   }
 
@@ -3462,18 +3709,18 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
       const gainSign = entry.gain >= -0.005 ? '+' : '';
       let statusPill = '';
       if (isR1Win) {
-        statusPill = `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">🏆 1. Turda Kazandı</span>`;
+        statusPill = `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200/90">🏆 1. Turda Kazandı</span>`;
       } else if (!wonR1 && isR2Win) {
-        statusPill = `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-950 border border-indigo-300">🏆 2. Turda Kazandı</span>`;
+        statusPill = `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-950 border border-indigo-200/90">🏆 2. Turda Kazandı</span>`;
       } else if (wonR1 && isR2Win) {
-        statusPill = `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-300">Olası 2. Tur Lideri</span>`;
+        statusPill = `<span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200/90">Olası 2. Tur Lideri</span>`;
       } else {
-        statusPill = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">${slotLabel}</span>`;
+        statusPill = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200/90">${slotLabel}</span>`;
       }
 
       return `
-        <div class="p-3 rounded-xl border ${
-          isR2Win ? 'border-indigo-300 bg-indigo-50/40' : 'border-slate-200 bg-slate-50/60'
+        <div class="p-3 rounded-[10px] border ${
+          isR2Win ? 'border-indigo-300/90 bg-indigo-50/35' : 'border-slate-200/90 bg-slate-50/60'
         } flex items-center justify-between gap-2">
           <div class="min-w-0 space-y-0.5">
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -3591,7 +3838,7 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
         'pres-transfer-input w-14 px-1.5 py-0.5 text-right text-xs font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600';
 
       return `
-        <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 p-2 rounded-xl border ${rowCls} tabular-nums">
+        <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-2 p-2 rounded-[10px] border ${rowCls} tabular-nums">
           <div class="md:col-span-3 flex items-center justify-between md:justify-start gap-1.5 min-w-0">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${t.cand.color}"></span>
@@ -3746,7 +3993,7 @@ function renderPresidentialStudio(activeTransferKey = null) {
             : '<span class="text-[9.5px] text-slate-400">Dolaylı parti yok</span>';
 
         return `
-          <div class="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/90 space-y-2 shadow-xs">
+          <div class="p-2.5 ui-inner-card space-y-2">
             <div class="flex items-center justify-between gap-1.5">
               <div class="flex items-center gap-1.5 min-w-0 flex-1">
                 <input
@@ -4152,7 +4399,7 @@ function renderMainMapPresLegend() {
     legendEl.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-violet-200 font-extrabold text-slate-900">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200/90 font-extrabold text-slate-900">
             <span class="w-2.5 h-2.5 rounded-full" style="background:${activeCand.color}"></span>
             <span>${escapeHtml(activeCand.name)}</span>
             <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
@@ -4183,7 +4430,7 @@ function renderMainMapPresLegend() {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-violet-200/70">
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-200/80">
         <span class="text-[10px] font-bold text-violet-900 mr-1">CB Harita Görünümü:</span>
         ${pillsHtml}
       </div>
@@ -4195,7 +4442,7 @@ function renderMainMapPresLegend() {
       .sort((a, b) => (winCounts[b.id] || 0) - (winCounts[a.id] || 0))
       .map(
         (c) => `
-          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-violet-200 font-bold text-slate-800">
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200/90 font-bold text-slate-800">
             <span class="w-2 h-2 rounded-full" style="background:${c.color}"></span>
             <span>${escapeHtml(c.name)}: ${winCounts[c.id]}</span>
           </span>
@@ -4222,7 +4469,7 @@ function renderMainMapPresLegend() {
         </span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-violet-200/70">
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-200/80">
         <span class="text-[10px] font-bold text-violet-900 mr-1">Tek Aday Odakla:</span>
         ${pillsHtml}
       </div>
@@ -4425,7 +4672,7 @@ function renderSummaryCards() {
         .sort((a, b) => ds.winnersCount[b.id] - ds.winnersCount[a.id])
         .map(
           (p) => `
-            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-indigo-200 font-bold text-slate-800">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200/90 font-bold text-slate-800">
               <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
               <span>${p.short}: ${ds.winnersCount[p.id]}</span>
             </span>
@@ -4495,7 +4742,7 @@ function renderSummaryCards() {
             class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold transition cursor-pointer ${
               isFocused
                 ? 'bg-slate-900 text-white border border-slate-900 shadow-xs'
-                : 'bg-white text-slate-800 border border-amber-200 hover:border-amber-400'
+                : 'bg-white text-slate-800 border border-slate-200/90 hover:border-amber-400'
             }"
           >
             <span class="w-2 h-2 rounded-full" style="background:${a.color}"></span>
@@ -4526,7 +4773,7 @@ function renderSummaryCards() {
             .filter(Boolean)
             .join(' ');
           return `
-            <span class="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded bg-white border border-fuchsia-200 text-slate-800">
+            <span class="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded bg-white border border-slate-200/90 text-slate-800">
               <span class="font-extrabold text-fuchsia-950">${escapeHtml(jl.name)}</span>
               <span class="text-[9.5px] font-semibold px-1 rounded bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200">${jl.kind === 'national' ? 'Ulusal' : 'Bölgesel'}${mp ? ` · Ana: ${escapeHtml(mp.short)}` : ''}</span>
               <strong class="text-slate-950">${jl.totalWon} MV</strong>
@@ -4581,7 +4828,7 @@ function renderSummaryCards() {
         ? `<span class="text-[9px] font-bold px-1 rounded bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200" title="Ortak liste kontenjanından seçilen vekil">OL</span>`
         : '';
       return `
-        <div class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200/80">
+        <div class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50/80 border border-slate-200/90">
           <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
           <span class="font-extrabold text-slate-900">${escapeHtml(p.short)}</span>
           <span class="font-black text-slate-950">${mv}</span>
@@ -4718,12 +4965,12 @@ function renderNationalVotesCard() {
         <div
           data-national-party-card="${p.id}"
           title="${escapeHtml(p.name)} oy dağılımını haritada görmek için tıklayın"
-          class="p-2 rounded-xl border cursor-pointer transition hover:border-slate-400 hover:shadow-xs ${
+          class="p-2 rounded-[10px] border cursor-pointer transition hover:border-slate-400 hover:shadow-xs ${
             isFocusedOnMap
               ? 'ring-2 ring-slate-900 border-slate-900 bg-white'
               : belowThreshold
-                ? 'border-rose-200/80 bg-rose-50/20'
-                : 'border-slate-200 bg-slate-50/60'
+                ? 'border-rose-200/90 bg-rose-50/25'
+                : 'border-slate-200/90 bg-slate-50/60 hover:bg-white'
           } flex flex-col justify-between gap-0.5">
           <div class="flex items-center justify-between gap-1">
             <span class="inline-flex items-center gap-1 min-w-0">
@@ -5332,11 +5579,19 @@ function renderMapSideResultsPanel() {
            Ortak Liste aktif: ${rRes.jointListDetails.map((d) => `${escapeHtml(d.listName)} (${d.wonTotal} MV)`).join(', ')}. Liste sırası için aşağıdaki kanıt kutusuna bakın.
          </div>`
       : '';
+    const rbmFootNote = rRes.regionalBaseMergeDetails && rRes.regionalBaseMergeDetails.length > 0
+      ? `<div class="text-[10px] font-semibold text-teal-900 bg-teal-50 border border-teal-200 rounded px-2 py-1">
+           Bölgesel Taban Birleştirme: ${rRes.regionalBaseMergeDetails
+             .map((d) => `${escapeHtml(d.listName)} → ${escapeHtml(getPartyMeta(d.mainPartyId).short)} (${d.wonTotal} MV)`)
+             .join(', ')}.
+         </div>`
+      : '';
 
     appendSidePanelTurnout(statusRowEl, mvRegionTurnoutInfo(distSim, rRes.districtIds), 'Meclis');
     footerEl.innerHTML = `
       <div class="flex flex-wrap gap-1">${chips}</div>
       ${jlFootNote}
+      ${rbmFootNote}
       <div class="text-[10px] text-indigo-900/80">
         Bölge oyları kapsadığı <strong>${rRes.districtIds.length} ilçenin</strong> sonuçlarından belirlendi ve haritada vurgulandı.
       </div>
@@ -5417,11 +5672,19 @@ function renderMapSideResultsPanel() {
          Ortak Liste aktif: ${res.jointListDetails.map((d) => `${escapeHtml(d.listName)}${res.regions ? ` (${escapeHtml(d.unitName)})` : ''}: ${d.wonTotal} MV`).join(', ')}.
        </div>`
     : '';
+  const rbmProvNote = res.regionalBaseMergeDetails && res.regionalBaseMergeDetails.length > 0
+    ? `<div class="text-[10px] font-semibold text-teal-900 bg-teal-50 border border-teal-200 rounded px-2 py-1">
+         Bölgesel Taban Birleştirme: ${res.regionalBaseMergeDetails
+           .map((d) => `${escapeHtml(d.listName)}${res.regions ? ` (${escapeHtml(d.unitName)})` : ''} → ${escapeHtml(getPartyMeta(d.mainPartyId).short)}: ${d.wonTotal} MV`)
+           .join(', ')}.
+       </div>`
+    : '';
 
   appendSidePanelTurnout(statusRowEl, mvTurnoutInfo(res), 'Meclis');
   footerEl.innerHTML = `
     <div class="flex flex-wrap gap-1">${chips}</div>
     ${jlProvNote}
+    ${rbmProvNote}
     <div class="text-[10px] text-slate-500 leading-snug">
       ${
         regionsList
@@ -5460,7 +5723,7 @@ function renderProvinceDetail() {
 
     const gapTxt = c2 ? ` (+${(top1.val - top2.val).toFixed(2)} puan)` : '';
     document.getElementById('detailChangeBadge').innerHTML = `
-      <span class="px-2.5 py-1 rounded-xl bg-violet-50 text-violet-900 border border-violet-200">
+      <span class="px-2.5 py-1 rounded-lg bg-violet-50 text-violet-900 border border-violet-200/90">
         1. Aday: ${escapeHtml(c1.name)}${gapTxt}
       </span>
     `;
@@ -5479,13 +5742,13 @@ function renderProvinceDetail() {
   const changeBadge = document.getElementById('detailChangeBadge');
   if (activeTarget.flipped) {
     changeBadge.innerHTML = `
-      <span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
+      <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200/90">
         El Değiştirdi: ${escapeHtml(getPartyMeta(activeTarget.baseWinnerId).short)} → ${escapeHtml(getPartyMeta(activeTarget.winnerId).short)}
       </span>
     `;
   } else {
     changeBadge.innerHTML = `
-      <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 border border-slate-200">
+      <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200/90">
         1. Parti: ${escapeHtml(getPartyMeta(activeTarget.winnerId).short)}
       </span>
     `;
@@ -5509,7 +5772,7 @@ function renderPresidentialProvinceProof(pRes, presSim) {
     const trRows = (pRes.runoffTransfers || [])
       .map(
         (t) => `
-          <li class="py-1.5 border-b border-indigo-100 last:border-0 flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
+          <li class="py-1.5 border-b border-slate-200/80 last:border-0 flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
             <span class="inline-flex items-center gap-1.5 font-bold text-slate-900 min-w-0">
               <span class="w-2 h-2 rounded-full shrink-0" style="background:${t.cand.color}"></span>
               <span class="truncate">${escapeHtml(t.cand.name)}</span>
@@ -5524,16 +5787,16 @@ function renderPresidentialProvinceProof(pRes, presSim) {
       .join('');
 
     proofEl.innerHTML = `
-      <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 shadow-xs space-y-1.5">
-        <div class="font-bold text-indigo-950 flex items-center justify-between gap-1">
-          <span>2. Tur İl Hesabı (Oy Sayısı)</span>
-          <span class="text-[10px] font-semibold bg-white px-1.5 py-0.5 rounded border border-indigo-200">Aday → Finalist</span>
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
+        <div class="font-bold text-slate-900 flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-indigo-500"></span>2. Tur İl Hesabı (Oy Sayısı)</span>
+          <span class="text-[10px] font-semibold bg-white px-1.5 py-0.5 rounded-md border border-slate-200/90 text-slate-700">Aday → Finalist</span>
         </div>
-        <p class="text-[11px] text-indigo-900/90 leading-snug tabular-nums">
+        <p class="text-[11px] text-slate-600 leading-snug tabular-nums">
           <strong>${prov.name}</strong> ilinde 2. turda <strong>${escapeHtml(c1.name)}</strong> (%${top1.val.toFixed(2)}), <strong>${escapeHtml(c2.name)}</strong> (%${top2.val.toFixed(2)}) önünde <strong>+${(top1.val - top2.val).toFixed(2)} puan</strong> farkla önde.
         </p>
       </div>
-      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
         <div class="font-bold text-slate-900 text-[11px] flex items-center justify-between">
           <span>Bu İldeki 1. Tur Oylarının Aktarımı</span>
           <span class="text-[9.5px] font-normal text-slate-500">${escapeHtml(fA.cand.name)} / ${escapeHtml(fB.cand.name)}</span>
@@ -5575,7 +5838,7 @@ function renderPresidentialProvinceProof(pRes, presSim) {
           : `<span class="text-[9.5px] font-semibold text-amber-800">Dolaylı${pp.viaAlliance ? ' (İttifak)' : ''}</span>`;
 
       return `
-        <li class="py-1.5 border-b border-violet-100 last:border-0 space-y-1 tabular-nums">
+        <li class="py-1.5 border-b border-slate-200/80 last:border-0 space-y-1 tabular-nums">
           <div class="flex items-center justify-between gap-1.5 text-[10.5px]">
             <span class="inline-flex items-center gap-1 font-bold text-slate-900">
               <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
@@ -5595,12 +5858,12 @@ function renderPresidentialProvinceProof(pRes, presSim) {
     .join('');
 
   proofEl.innerHTML = `
-    <div class="p-3 rounded-xl bg-violet-50/60 border border-violet-200 shadow-xs space-y-1.5">
-      <div class="font-bold text-violet-950 flex items-center justify-between gap-1">
-        <span>Cumhurbaşkanlığı İl Hesap Kanıtı</span>
-        <span class="text-[10px] font-mono bg-white px-1.5 py-0.5 rounded border border-violet-200">IPF: ${presSim.provIpfIterations} adım</span>
+    <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
+      <div class="font-bold text-slate-900 flex items-center justify-between gap-1">
+        <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-violet-500"></span>Cumhurbaşkanlığı İl Hesap Kanıtı</span>
+        <span class="text-[10px] font-mono bg-white px-1.5 py-0.5 rounded-md border border-slate-200/90 text-slate-700">IPF: ${presSim.provIpfIterations} adım</span>
       </div>
-      <p class="text-[11px] text-violet-900/90 leading-snug tabular-nums">
+      <p class="text-[11px] text-slate-600 leading-snug tabular-nums">
         <strong>${prov.name}</strong> ilinde <strong>${escapeHtml(c1.name)}</strong> (%${top1.val.toFixed(2)})${
           c2 ? `, <strong>${escapeHtml(c2.name)}</strong> (%${top2.val.toFixed(2)}) önünde <strong>+${(top1.val - top2.val).toFixed(2)} puan</strong> farkla 1. sırada.` : '.'
         }
@@ -5608,7 +5871,7 @@ function renderPresidentialProvinceProof(pRes, presSim) {
       </p>
     </div>
 
-    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+    <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
       <div class="font-bold text-slate-900 text-[11px] flex items-center justify-between">
         <span>Parti Tabanlarının Bu İldeki Dağılımı (Ham)</span>
         <span class="text-[9.5px] font-normal text-slate-500">k = İl / Ülke</span>
@@ -5642,8 +5905,8 @@ function renderProvinceProof(res, selReg = null) {
           )
           .join('');
         return `
-          <li class="py-1.5 px-2 rounded-lg border transition cursor-pointer ${
-            isSel ? 'bg-indigo-100/80 border-indigo-400' : 'bg-white/80 border-sky-200/80 hover:border-indigo-300'
+          <li class="py-1.5 px-2.5 rounded-lg border transition cursor-pointer ${
+            isSel ? 'bg-indigo-50/80 border-indigo-300' : 'bg-white border-slate-200/90 hover:border-indigo-300'
           } space-y-1 tabular-nums" data-proof-region-pick="${escapeHtml(r.id)}">
             <div class="flex items-center justify-between gap-2 font-bold text-slate-900 text-[11px]">
               <span>${escapeHtml(r.name)} (${r.mv} MV · ${r.districtIds.length} İlçe)</span>
@@ -5656,10 +5919,10 @@ function renderProvinceProof(res, selReg = null) {
       .join('');
 
     htmlParts.push(`
-      <div class="p-3 rounded-xl bg-sky-50/60 border border-sky-200 shadow-xs space-y-1.5">
-        <div class="font-bold text-sky-950 flex items-center justify-between gap-1">
-          <span>Seçim Bölgeleri Bazlı Vekil Hesabı (${res.regions.length} Bölge · ${prov.mv} MV)</span>
-          <span class="text-[10px] font-semibold text-sky-800">İlçelerden Toplandı</span>
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
+        <div class="font-bold text-slate-900 flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Seçim Bölgeleri Bazlı Vekil Hesabı (${res.regions.length} Bölge · ${prov.mv} MV)</span>
+          <span class="text-[10px] font-semibold text-slate-500">İlçelerden Toplandı</span>
         </div>
         <ul class="space-y-1.5">${regRowsHtml}</ul>
       </div>
@@ -5706,7 +5969,7 @@ function renderProvinceProof(res, selReg = null) {
           .join('');
 
         return `
-          <li class="py-2 px-2.5 rounded-lg bg-white/85 border border-fuchsia-200/80 space-y-1.5 tabular-nums">
+          <li class="py-2 px-2.5 ui-inner-card space-y-1.5 tabular-nums">
             <div class="flex flex-wrap items-center justify-between gap-1.5">
               <div class="font-extrabold text-slate-900 text-[11px] flex flex-wrap items-center gap-1.5">
                 <span>${escapeHtml(det.listName)}</span>
@@ -5728,12 +5991,61 @@ function renderProvinceProof(res, selReg = null) {
       .join('');
 
     htmlParts.push(`
-      <div class="p-3 rounded-xl bg-fuchsia-50/60 border border-fuchsia-200 shadow-xs space-y-1.5">
-        <div class="font-bold text-fuchsia-950 flex items-center justify-between gap-1">
-          <span>Ortak Liste &amp; Liste Sırası</span>
-          <span class="text-[10px] font-semibold text-fuchsia-800">${selReg ? escapeHtml(selReg.shortName) : prov.name}</span>
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
+        <div class="font-bold text-slate-900 flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-fuchsia-600"></span>Ortak Liste &amp; Liste Sırası</span>
+          <span class="text-[10px] font-semibold text-slate-500">${selReg ? escapeHtml(selReg.shortName) : prov.name}</span>
         </div>
         <ul class="space-y-1.5">${jlCardsHtml}</ul>
+      </div>
+    `);
+  }
+
+  // Bölgesel Taban Birleştirme kanıt kutusu (kontenjansız)
+  if (seatScope.regionalBaseMergeDetails && seatScope.regionalBaseMergeDetails.length > 0) {
+    const rbmCardsHtml = seatScope.regionalBaseMergeDetails
+      .map((det) => {
+        const mp = PARTY_MAP[det.mainPartyId];
+        const memChips = (det.members || [])
+          .map((mid) => {
+            const p = PARTY_MAP[mid];
+            return p
+              ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                   mid === det.mainPartyId
+                     ? 'bg-teal-50 border-teal-300 text-teal-950'
+                     : 'bg-white border-slate-200 text-slate-700'
+                 }">
+                   <span class="w-1.5 h-1.5 rounded-full" style="background:${p.color}"></span>
+                   <span>${escapeHtml(p.short)}</span>
+                   ${mid === det.mainPartyId ? '<span class="text-[8.5px] font-extrabold text-teal-700">ANA</span>' : ''}
+                 </span>`
+              : '';
+          })
+          .join('');
+        return `
+          <li class="py-2 px-2.5 ui-inner-card space-y-1.5 tabular-nums">
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <div class="font-extrabold text-slate-900 text-[11px] flex flex-wrap items-center gap-1.5">
+                <span>${escapeHtml(det.listName)}</span>
+                <span class="px-1.5 py-0.2 rounded bg-teal-100 text-teal-950 text-[9.5px] font-bold">Kontenjansız</span>
+                ${!selReg && res.regions ? `<span class="text-[10px] font-semibold text-slate-500">(${escapeHtml(det.unitName)})</span>` : ''}
+              </div>
+              <span class="px-1.5 py-0.5 rounded bg-teal-700 text-white font-bold text-[10px]">Ana: ${escapeHtml(mp?.short || det.mainPartyId)} · ${det.wonTotal} MV</span>
+            </div>
+            <div class="text-[10px] text-teal-900">Partiler ayrı hesaplanıp bu bölgede ana partide birleştirildi: <strong>%${(det.mergedPct || 0).toFixed(2)}</strong> (Tüm MV'ler ana partiye yazılır)</div>
+            <div class="flex flex-wrap gap-1">${memChips}</div>
+          </li>
+        `;
+      })
+      .join('');
+
+    htmlParts.push(`
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
+        <div class="font-bold text-slate-900 flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-teal-600"></span>Bölgesel Taban Birleştirme</span>
+          <span class="text-[10px] font-semibold text-slate-500">${selReg ? escapeHtml(selReg.shortName) : prov.name}</span>
+        </div>
+        <ul class="space-y-1.5">${rbmCardsHtml}</ul>
       </div>
     `);
   }
@@ -5770,7 +6082,7 @@ function renderProvinceProof(res, selReg = null) {
             : '';
 
         return `
-          <li class="py-1.5 border-b border-amber-100 last:border-0 tabular-nums space-y-1">
+          <li class="py-1.5 border-b border-slate-200/80 last:border-0 tabular-nums space-y-1">
             <div class="flex items-center justify-between gap-2 font-bold text-slate-900">
               <span class="inline-flex items-center gap-1.5">
                 <span class="w-2.5 h-2.5 rounded-full" style="background:${ab.color}"></span>
@@ -5789,10 +6101,10 @@ function renderProvinceProof(res, selReg = null) {
       .join('');
 
     htmlParts.push(`
-      <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 shadow-xs">
-        <div class="font-bold text-amber-950 mb-1 flex items-center justify-between gap-1">
-          <span>${isMB ? 'İttifak Bazlı Milli Bakiye (İç Hesap)' : "İttifak Bazlı Vekil Hesabı (İç D'Hondt)"}</span>
-          <span class="text-[10px] font-semibold text-amber-800">${selReg ? escapeHtml(selReg.shortName) : 'Ortak Havuz'}</span>
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90">
+        <div class="font-bold text-slate-900 mb-1.5 flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-500"></span>${isMB ? 'İttifak Bazlı Milli Bakiye (İç Hesap)' : "İttifak Bazlı Vekil Hesabı (İç D'Hondt)"}</span>
+          <span class="text-[10px] font-semibold text-slate-500">${selReg ? escapeHtml(selReg.shortName) : 'Ortak Havuz'}</span>
         </div>
         <ul class="space-y-0.5">${allRowsHtml}</ul>
       </div>
@@ -5833,7 +6145,7 @@ function renderProvinceProof(res, selReg = null) {
 
     const dedListHtml =
       seatScope.mbDeductionRecords && seatScope.mbDeductionRecords.length > 0
-        ? `<div class="mt-1.5 pt-1.5 border-t border-indigo-200/70 text-[11px] text-rose-800">
+        ? `<div class="mt-1.5 pt-1.5 border-t border-slate-200/80 text-[11px] text-rose-800">
              <strong>3. Aşama Eksiltme:</strong>
              ${seatScope.mbDeductionRecords
                .map((d) => `${escapeHtml(d.displayName)} (${d.prevDirect}→${d.newDirect}, marj +${d.lastSeatMargin.toFixed(2)}Q)`)
@@ -5843,16 +6155,16 @@ function renderProvinceProof(res, selReg = null) {
 
     const quotaPill =
       seatScope.provQuota > 0
-        ? `<span class="font-mono text-[10.5px] bg-white px-1.5 py-0.5 rounded border border-indigo-200">Q ≈ ${Math.round(seatScope.provQuota).toLocaleString('tr-TR')} oy</span>`
-        : `<span class="font-mono text-[10.5px] bg-white px-1.5 py-0.5 rounded border border-indigo-200">Bölge Bazlı Kota</span>`;
+        ? `<span class="font-mono text-[10.5px] bg-white px-1.5 py-0.5 rounded-md border border-slate-200/90 text-slate-700">Q ≈ ${Math.round(seatScope.provQuota).toLocaleString('tr-TR')} oy</span>`
+        : `<span class="font-mono text-[10.5px] bg-white px-1.5 py-0.5 rounded-md border border-slate-200/90 text-slate-700">Bölge Bazlı Kota</span>`;
 
     htmlParts.push(`
-      <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 shadow-xs space-y-1.5">
-        <div class="font-bold text-indigo-950 flex items-center justify-between">
-          <span>Milli Bakiye ${selReg ? escapeHtml(selReg.shortName) : 'İl'} Kanıtı</span>
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
+        <div class="font-bold text-slate-900 flex items-center justify-between">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-indigo-500"></span>Milli Bakiye ${selReg ? escapeHtml(selReg.shortName) : 'İl'} Kanıtı</span>
           ${quotaPill}
         </div>
-        <div class="text-[11px] text-indigo-900/90 tabular-nums space-y-0.5">
+        <div class="text-[11px] text-slate-600 tabular-nums space-y-0.5">
           <div>Direkt Dağıtılan: <strong>${seatScope.stage1SeatsCount}</strong> · Boş Bakiye Havuzu: <strong>${seatScope.openSeats}</strong></div>
           ${
             scopeMv === 2
@@ -5869,8 +6181,8 @@ function renderProvinceProof(res, selReg = null) {
               : ''
           }
         </div>
-        <div class="pt-1 border-t border-indigo-200/70">
-          <div class="text-[10.5px] font-bold text-indigo-900 mb-0.5">${
+        <div class="pt-1.5 border-t border-slate-200/80">
+          <div class="text-[10.5px] font-bold text-slate-800 mb-0.5">${
             sim.hasMultiMemberAlliance
               ? '4. Aşama Bakiye Atamaları (İttifak Sıralı Yerel Seçim):'
               : '4. Aşama (SPFA) Atamaları:'
@@ -5947,7 +6259,7 @@ function renderProvinceProof(res, selReg = null) {
           .join('');
 
         return `
-          <li class="py-1.5 border-b border-teal-100 last:border-0 tabular-nums space-y-1${vg.isSection ? ' pl-3 border-l-2' : ''}"${vg.isSection ? ` style="border-left-color:${vg.color}"` : ''}>
+          <li class="py-1.5 border-b border-slate-200/80 last:border-0 tabular-nums space-y-1${vg.isSection ? ' pl-3 border-l-2' : ''}"${vg.isSection ? ` style="border-left-color:${vg.color}"` : ''}>
             <div class="flex items-center justify-between gap-2 font-bold text-slate-900">
               <span class="inline-flex items-center gap-1.5">
                 <span class="w-2.5 h-2.5 ${vg.isCluster || vg.isSection ? 'rounded-sm' : 'rounded-full'}" style="background:${vg.color}${vg.isSection ? ';opacity:.6' : ''}"></span>
@@ -5984,7 +6296,7 @@ function renderProvinceProof(res, selReg = null) {
         const simL = (sim.voteLayers || []).find((l) => l.id === list[0].layerId);
         const chainLine =
           simL && simL.chainUnits && simL.chainUnits.length > 1
-            ? `<div class="mb-1 text-[9.5px] text-teal-900/80 leading-snug"><span class="font-bold">Yönlü Yumuşak zincir:</span> ${simL.chainUnits
+            ? `<div class="mb-1 text-[9.5px] text-slate-600 leading-snug"><span class="font-bold">Yönlü Yumuşak zincir:</span> ${simL.chainUnits
                 .map((q) => `<span class="font-semibold">${escapeHtml(q.pos)}</span> (${escapeHtml(q.name)})`)
                 .join(' — ')}${
                 (simL.chainFlows || []).some((f) => f.pts > 0.005)
@@ -6004,18 +6316,18 @@ function renderProvinceProof(res, selReg = null) {
       .join('');
 
     htmlParts.push(`
-      <div class="p-3 rounded-xl bg-teal-50/60 border border-teal-200 shadow-xs">
-        <div class="font-bold text-teal-950 mb-1 flex items-center justify-between gap-1">
-          <span>Oy Grupları · ${
+      <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90">
+        <div class="font-bold text-slate-900 mb-1 flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-teal-600"></span>Oy Grupları · ${
             res.voteGroupBreakdown.some((x) => x.isSection)
               ? '4 Aşamalı (Küme → Bölme → Grup → Parti)'
               : res.voteGroupBreakdown.some((x) => x.isCluster)
                 ? '3 Aşamalı (Küme → Grup → Parti)'
                 : '2 Aşamalı'
           } İl Dağıtımı${multiLayer ? ' (katman sonuçları, belirsizlik öncesi)' : ''}</span>
-          <span class="text-[10px] font-semibold text-teal-800 shrink-0">Grup → Parti</span>
+          <span class="text-[10px] font-semibold text-slate-500 shrink-0">Grup → Parti</span>
         </div>
-        <div class="mb-1">${renderVoteGroupBaseViewToggle('panel', voteGroupBaseViewPanel)}</div>
+        <div class="mb-1.5">${renderVoteGroupBaseViewToggle('panel', voteGroupBaseViewPanel)}</div>
         ${vgSectionsHtml}
       </div>
     `);
@@ -6075,10 +6387,10 @@ function renderProvinceProof(res, selReg = null) {
       : '';
 
   htmlParts.push(`
-    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+    <div class="p-3.5 rounded-[10px] bg-slate-50/70 border border-slate-200/90 space-y-1.5">
       <div class="font-bold text-slate-900 flex items-center justify-between gap-2">
-        <span>Oy Geçişi &amp; Hesap Yöntemi Özeti</span>
-        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-200">${blendBadgeText}</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-700"></span>Oy Geçişi &amp; Hesap Yöntemi Özeti</span>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-900 border border-sky-200/90">${blendBadgeText}</span>
       </div>
       <p class="text-[11px] text-slate-600 leading-relaxed tabular-nums">
         <strong>${prov.name}</strong> ilinde <strong>${p1.short}</strong> (%${top1.val.toFixed(2)}), en yakın rakibi
@@ -6367,29 +6679,29 @@ function renderDistrictDemoPanel() {
   const noticeBar = document.getElementById('districtDataNoticeBar');
   const noticeText = document.getElementById('districtDataNoticeText');
   if (distSim.isPlaceholder) {
-    card.className = 'bg-white rounded-2xl border-2 border-indigo-200/90 p-4 shadow-xs space-y-3';
+    card.className = 'ui-card p-4 space-y-3';
     if (sourceBadge) {
       sourceBadge.textContent = 'YER TUTUCU · İL ORT.';
       sourceBadge.className =
-        'text-[10px] font-black uppercase tracking-wide px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-300';
+        'text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90';
     }
     if (noticeBar) {
       noticeBar.className =
-        'px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2';
+        'px-3 py-2 ui-strip text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2';
     }
     if (noticeText) {
       noticeText.innerHTML = `<strong>Yer Tutucu Veri:</strong> ${escapeHtml(distSim.provName)} için 2023 ilçe sonuçları henüz yüklenmediğinden başlangıçta il ortalaması kullanılıyor. <strong>İlçe Belirsizliği (0–100)</strong> ile ilçe farklarını test edebilirsiniz.`;
     }
   } else {
-    card.className = 'bg-white rounded-2xl border-2 border-amber-300/90 p-4 shadow-xs space-y-3';
+    card.className = 'ui-card p-4 space-y-3';
     if (sourceBadge) {
       sourceBadge.textContent = '2023 GERÇEK VERİ';
       sourceBadge.className =
-        'text-[10px] font-black uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300';
+        'text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200/90';
     }
     if (noticeBar) {
       noticeBar.className =
-        'px-3 py-2 rounded-xl bg-emerald-50/60 border border-emerald-200 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-2';
+        'px-3 py-2 rounded-[10px] bg-emerald-50/55 border border-emerald-200/90 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-2';
     }
     if (noticeText) {
       noticeText.innerHTML = `<strong>2023 Gerçek İlçe Verisi Aktif:</strong> ${escapeHtml(distSim.provName)} ilinin ${distSim.districts.length} ilçesi hesap bazlarıyla hesaplanıyor; karşılaştırmalar 14 Mayıs 2023 ilçe sonuçlarına göredir.`;

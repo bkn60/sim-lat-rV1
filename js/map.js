@@ -1469,7 +1469,7 @@ function applyTurnoutMapOverlay() {
   const scaleRow = (stats, scale, title) => `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-teal-200 font-extrabold text-slate-900">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200/90 font-extrabold text-slate-900">
             <span class="w-2.5 h-2.5 rounded-full" style="background:${TURNOUT_MAP_COLOR}"></span>
             <span>${title}</span>
           </span>
@@ -1493,7 +1493,7 @@ function applyTurnoutMapOverlay() {
   legendEl.innerHTML = `
     ${scaleRow(mainStats, mainScale, `${acc.label} Katılımı · Türkiye %${acc.national !== null ? Number(acc.national).toFixed(2) : '—'}`)}
     ${zoomedPid && zoomStats ? scaleRow(zoomStats, zoomScale, `${escapeHtml(PROVINCE_MAP[zoomedPid]?.name || '')} ilçeleri (ayrı ölçek)`) : ''}
-    <div class="text-[10px] text-slate-500 pt-1 border-t border-teal-200/70">
+    <div class="text-[10px] text-slate-500 pt-1 border-t border-slate-200/80">
       Katılım = oy kullanan / kayıtlı seçmen (yurt içi, geçersiz oylar dahil). Renk ölçeği haritadaki en düşük ve en yüksek ${unitName} değerine göre gerilir.
     </div>
   `;
@@ -1652,6 +1652,22 @@ function showMapTooltip(event, provId) {
          </div>`
       : '';
 
+  const regionalBaseTipHtml =
+    res.regionalBaseMergeDetails && res.regionalBaseMergeDetails.length > 0
+      ? `<div class="mt-2 pt-1.5 border-t border-slate-800 space-y-1">
+           ${res.regionalBaseMergeDetails
+             .map((det) => {
+               const mp = PARTY_MAP[det.mainPartyId];
+               return `
+               <div class="flex flex-wrap items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-teal-500/20 border border-teal-400/40 text-[10px] font-bold text-teal-200 tabular-nums">
+                 <span>${escapeHtml(det.listName)}${res.regions ? ` (${escapeHtml(det.unitName)})` : ''}</span>
+                 <span>→ ${escapeHtml(mp?.short || det.mainPartyId)}: ${det.wonTotal} MV</span>
+               </div>`;
+             })
+             .join('')}
+         </div>`
+      : '';
+
   const seatChipsHtml = PARTIES
     .filter((p) => (res.seats[p.id] || 0) > 0)
     .sort((a, b) => (res.seats[b.id] || 0) - (res.seats[a.id] || 0))
@@ -1769,6 +1785,7 @@ function showMapTooltip(event, provId) {
     <div class="mt-2 space-y-0.5">${top4Html}</div>
     ${allianceTipHtml}
     ${jointListTipHtml}
+    ${regionalBaseTipHtml}
     ${
       seatChipsHtml
         ? `<div class="mt-2 pt-1.5 border-t border-slate-800 flex flex-wrap gap-1">${seatChipsHtml}</div>`

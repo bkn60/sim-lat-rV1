@@ -305,7 +305,8 @@ function getMilliBakiyeDeductionTier(mv) {
   return 2;
 }
 
-function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities) {
+function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities, unitElevatedByProv = null, baseEligibleIds = null) {
+  const baseEligibleSet = new Set(baseEligibleIds || eligibleIds);
   const entityList = entities && entities.length > 0
     ? entities
     : eligibleIds.map((pid) => ({
@@ -341,9 +342,11 @@ function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities
     const partyAbsVotes = {};
     const entityAbsVotes = {};
     let eligibleVotesSum = 0;
+    const unitExtra = unitElevatedByProv ? unitElevatedByProv[prov.id] : null;
 
     for (const pid of eligibleIds) {
-      const v = ((pctObj[pid] || 0) / 100) * prov.votes;
+      const isPidEligHere = !unitElevatedByProv || baseEligibleSet.has(pid) || Boolean(unitExtra && unitExtra.has(pid));
+      const v = isPidEligHere ? ((pctObj[pid] || 0) / 100) * prov.votes : 0;
       partyAbsVotes[pid] = v;
       totalNationalPartyVotes[pid] += v;
       eligibleVotesSum += v;
@@ -3472,7 +3475,12 @@ function computeNationalJointListPlans(adjInput = null) {
   if (lists.length === 0) return {};
 
   const adj = adjInput || computeTurnoutAdjustedData(getTurnoutSettings());
-  const activeSet = typeof activePartyIdSet === 'function' ? activePartyIdSet() : new Set(PARTIES.map((p) => p.id));
+  const activeIds = typeof getActivePartyIds === 'function' ? getActivePartyIds() : PARTIES.map((p) => p.id);
+  const activeSet = new Set(activeIds);
+  const { byParty } =
+    typeof getActiveAllianceRegistry === 'function'
+      ? getActiveAllianceRegistry(activeIds)
+      : { byParty: {} };
   const rawUnits = buildRawCalcConstituencies(adj);
 
   // Gerçek ülke geneli baz HESAP oyları (tüm partiler, aktif+pasif+özel)
@@ -3496,8 +3504,16 @@ function computeNationalJointListPlans(adjInput = null) {
   for (const list of lists) {
     const mainPid = list?.mainPartyId;
     if (!mainPid || mainPid === 'diger' || !PARTY_MAP[mainPid] || !activeSet.has(mainPid)) continue;
+    const mainAll = byParty[mainPid];
+    if (!mainAll || mainAll.members.length < 2) continue;
     const rawMembers = (list.members || []).filter(
-      (m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger' && activeSet.has(m.partyId)
+      (m) =>
+        m &&
+        m.partyId &&
+        PARTY_MAP[m.partyId] &&
+        m.partyId !== 'diger' &&
+        activeSet.has(m.partyId) &&
+        byParty[m.partyId]?.id === mainAll.id
     );
     // Üyeleri tekilleştir
     const seen = new Set();
@@ -3847,16 +3863,25 @@ function buildRegionalJointListMap(activePartyIds, constituencies) {
   const njlPartners = new Set(
     Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap(activePartyIds) : {})
   );
+  const { byParty, multiById } =
+    typeof getActiveAllianceRegistry === 'function'
+      ? getActiveAllianceRegistry(activePartyIds)
+      : { byParty: {}, multiById: {} };
   const unitById = Object.fromEntries((constituencies || []).map((u) => [u.id, u]));
   const out = {};
 
   for (const rj of state.regionalJointLists || []) {
-    const cleanMembers = [];
+    const candMembers = [];
     for (const pid of rj.members || []) {
       if (!pid || pid === 'diger' || !PARTY_MAP[pid]) continue;
       if (!activeSet.has(pid) || njlPartners.has(pid)) continue;
-      if (!cleanMembers.includes(pid)) cleanMembers.push(pid);
+      if (!byParty[pid] || !multiById[byParty[pid].id]) continue;
+      if (!candMembers.includes(pid)) candMembers.push(pid);
     }
+    const anchorAllId =
+      rj.allianceId && multiById[rj.allianceId] ? rj.allianceId : byParty[candMembers[0]]?.id || null;
+    if (!anchorAllId || !multiById[anchorAllId]) continue;
+    const cleanMembers = candMembers.filter((pid) => byParty[pid]?.id === anchorAllId);
     if (cleanMembers.length < 2) continue;
 
     for (const unitId of rj.regions || []) {
@@ -3887,6 +3912,57 @@ function buildRegionalJointListMap(activePartyIds, constituencies) {
         slots,
         quotas,
       };
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Bölgesel Taban Birleştirme haritasını döndürür: { [unitId]: [ { listId, listName, mainPartyId, members } ] }
+ * Kural: Sadece aktif partiler olabilir (custom dahil), ittifak şartı yoktur, kontenjan verilmez.
+ * Aynı bölgede Bölgesel Ortak Liste veya başka bir Bölgesel Taban Birleştirme'deki partilerle çakışmaz.
+ */
+function buildRegionalBaseMergeMap(activePartyIds, constituencies, regionalJointMap = null) {
+  const activeSet = new Set(activePartyIds || []);
+  const njlPartners = new Set(
+    Object.keys(typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap(activePartyIds) : {})
+  );
+  const unitById = Object.fromEntries((constituencies || []).map((u) => [u.id, u]));
+  const rjMap = regionalJointMap || {};
+  const usedPartyByUnit = {};
+  for (const [uid, rj] of Object.entries(rjMap)) {
+    usedPartyByUnit[uid] = new Set(rj.members || []);
+  }
+  const out = {};
+
+  for (const rbm of state.regionalBaseMerges || []) {
+    if (!rbm) continue;
+    const cleanMembers = [];
+    for (const pid of rbm.members || []) {
+      if (!pid || pid === 'diger' || !PARTY_MAP[pid]) continue;
+      if (!activeSet.has(pid) || njlPartners.has(pid)) continue;
+      if (!cleanMembers.includes(pid)) cleanMembers.push(pid);
+    }
+    if (cleanMembers.length < 2) continue;
+
+    for (const unitId of rbm.regions || []) {
+      const unit = unitById[unitId];
+      if (!unit) continue;
+      if (!usedPartyByUnit[unitId]) usedPartyByUnit[unitId] = new Set();
+      if (cleanMembers.some((m) => usedPartyByUnit[unitId].has(m))) continue;
+
+      const cfg = (rbm.perRegion && rbm.perRegion[unitId]) || {};
+      const mainPartyId = cleanMembers.includes(cfg.mainPartyId) ? cfg.mainPartyId : cleanMembers[0];
+      for (const m of cleanMembers) usedPartyByUnit[unitId].add(m);
+
+      if (!out[unitId]) out[unitId] = [];
+      out[unitId].push({
+        listId: rbm.id,
+        listName: rbm.name || 'Bölgesel Taban Birleştirme',
+        mainPartyId,
+        members: cleanMembers,
+      });
     }
   }
 
@@ -5294,6 +5370,7 @@ function runSimulationCore(njlPlansInput = null) {
       allianceBreakdown: [],
       voteGroupBreakdown,
       jointListDetails: [],
+      regionalBaseMergeDetails: [],
     };
   }
 
@@ -5362,10 +5439,12 @@ function runSimulationCore(njlPlansInput = null) {
   // 6. 87 Seçim Çevresi (İstanbul 3, Ankara 3, İzmir 2, Bursa 2 + 77 İl), Baraj ve Vekil Hesabı
   const constituencies = buildElectoralConstituencies(provinceResults, districtDemos, false);
 
-  // 6B. Bölgesel Ortak Liste: Sadece ortak olunan bölgelerde, normal uyumlanmış simülasyon sonrasında
-  //     o bölgenin illerinde, seçim çevrelerinde ve ilçelerinde oylar ana parti nezdinde birleştirilir ve
-  //     birleşik gösterilir (ülke geneli ve diğer bölgeler sonradan yeniden uyumlanmaz).
+  // 6B. Bölgesel Taban Birleştirme & Bölgesel Ortak Liste:
+  //     Sadece seçilen bölgelerde, normal uyumlanmış simülasyon sonrasında o bölgenin illerinde,
+  //     seçim çevrelerinde ve ilçelerinde oylar ana parti nezdinde birleştirilir (ülke geneli ve diğer
+  //     bölgeler sonradan yeniden uyumlanmaz). Bölgesel Taban Birleştirme kontenjan dağıtmaz.
   const regionalJointMap = buildRegionalJointListMap(allPartyIds, constituencies);
+  const regionalBaseMergeMap = buildRegionalBaseMergeMap(allPartyIds, constituencies, regionalJointMap);
   const applyRegionalMergeToVoteObj = (obj, rj) => {
     if (!obj || !rj) return 0;
     const mergedPct = rj.members.reduce((acc, m) => acc + (obj[m] || 0), 0);
@@ -5375,6 +5454,15 @@ function runSimulationCore(njlPlansInput = null) {
   };
 
   for (const unit of constituencies) {
+    const rbmList = regionalBaseMergeMap[unit.id] || [];
+    if (rbmList.length > 0) {
+      unit.regionalBaseMerges = rbmList.map((rbm) => {
+        const mergedPct = applyRegionalMergeToVoteObj(unit.simVotes, rbm);
+        return { ...rbm, mergedPct };
+      });
+    } else {
+      unit.regionalBaseMerges = [];
+    }
     const rj = regionalJointMap[unit.id];
     if (rj) {
       const mergedPct = applyRegionalMergeToVoteObj(unit.simVotes, rj);
@@ -5386,7 +5474,7 @@ function runSimulationCore(njlPlansInput = null) {
     }
   }
 
-  if (Object.keys(regionalJointMap).length > 0) {
+  if (Object.keys(regionalJointMap).length > 0 || Object.keys(regionalBaseMergeMap).length > 0) {
     const rjUnitsByProvId = {};
     for (const unit of constituencies) {
       if (!rjUnitsByProvId[unit.provId]) rjUnitsByProvId[unit.provId] = [];
@@ -5395,23 +5483,31 @@ function runSimulationCore(njlPlansInput = null) {
 
     for (const prov of PROVINCES) {
       const pUnits = rjUnitsByProvId[prov.id] || [];
-      if (!pUnits.some((u) => Boolean(regionalJointMap[u.id]))) continue;
+      if (!pUnits.some((u) => Boolean(regionalJointMap[u.id]) || (regionalBaseMergeMap[u.id] && regionalBaseMergeMap[u.id].length > 0))) continue;
 
       const res = provinceResults[prov.id];
       const dSim = districtDemos[prov.id];
       const isSingleProvUnit = pUnits.length === 1 && !pUnits[0].isMultiRegionUnit;
 
-      // İlçeler: ortak liste yapılan seçim bölgesine düşen tüm ilçelerde oyları ana partide birleştir
+      // İlçeler: birleştirme yapılan seçim bölgesine düşen tüm ilçelerde oyları ana partide birleştir
       if (dSim && dSim.districtResults) {
+        const rbmByDistId = {};
         const rjByDistId = {};
         if (isSingleProvUnit) {
+          const singleRbm = regionalBaseMergeMap[pUnits[0].id] || [];
           const singleRj = regionalJointMap[pUnits[0].id];
-          for (const d of dSim.districts || []) rjByDistId[d.id] = singleRj;
+          for (const d of dSim.districts || []) {
+            if (singleRbm.length > 0) rbmByDistId[d.id] = singleRbm;
+            if (singleRj) rjByDistId[d.id] = singleRj;
+          }
         } else {
           for (const u of pUnits) {
+            const uRbm = regionalBaseMergeMap[u.id] || [];
             const uRj = regionalJointMap[u.id];
-            if (!uRj) continue;
-            for (const did of u.districtIds || []) rjByDistId[did] = uRj;
+            for (const did of u.districtIds || []) {
+              if (uRbm.length > 0) rbmByDistId[did] = uRbm;
+              if (uRj) rjByDistId[did] = uRj;
+            }
           }
         }
 
@@ -5423,9 +5519,11 @@ function runSimulationCore(njlPlansInput = null) {
         for (const d of dSim.districts || []) {
           const dr = dSim.districtResults[d.id];
           if (!dr) continue;
+          const drRbms = rbmByDistId[d.id] || [];
           const drRj = rjByDistId[d.id];
-          if (drRj) {
-            applyRegionalMergeToVoteObj(dr.simVotes, drRj);
+          if (drRbms.length > 0 || drRj) {
+            for (const rbm of drRbms) applyRegionalMergeToVoteObj(dr.simVotes, rbm);
+            if (drRj) applyRegionalMergeToVoteObj(dr.simVotes, drRj);
             dr.ranked = activeParties.map((p) => ({
               id: p.id,
               val: dr.simVotes[p.id] || 0,
@@ -5452,11 +5550,20 @@ function runSimulationCore(njlPlansInput = null) {
       // İl sonucu: tek bölgeli ilde doğrudan birleştir; çok bölgeli ilde bölgelerden seçmen ağırlıklı topla
       if (res) {
         if (isSingleProvUnit) {
+          const singleRbms = regionalBaseMergeMap[pUnits[0].id] || [];
           const singleRj = regionalJointMap[pUnits[0].id];
-          applyRegionalMergeToVoteObj(res.simVotes, singleRj);
-          applyRegionalMergeToVoteObj(res.softVotes, singleRj);
-          applyRegionalMergeToVoteObj(res.sharpVotes, singleRj);
-          applyRegionalMergeToVoteObj(res.mashupVotes, singleRj);
+          for (const rbm of singleRbms) {
+            applyRegionalMergeToVoteObj(res.simVotes, rbm);
+            applyRegionalMergeToVoteObj(res.softVotes, rbm);
+            applyRegionalMergeToVoteObj(res.sharpVotes, rbm);
+            applyRegionalMergeToVoteObj(res.mashupVotes, rbm);
+          }
+          if (singleRj) {
+            applyRegionalMergeToVoteObj(res.simVotes, singleRj);
+            applyRegionalMergeToVoteObj(res.softVotes, singleRj);
+            applyRegionalMergeToVoteObj(res.sharpVotes, singleRj);
+            applyRegionalMergeToVoteObj(res.mashupVotes, singleRj);
+          }
         } else {
           const sums = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
           let sumU = 0;
@@ -5552,11 +5659,41 @@ function runSimulationCore(njlPlansInput = null) {
   const unitOutputs = {};
 
   if (state.seatSystem === 'milliBakiye') {
+    const activePoolSet = new Set(activePool);
+    const mbUnitElevatedByProv = {};
+    const mbAddedExtra = new Set();
+    const mbEligibleIds = [...activePool];
+    const mbEntities = [...entities];
+    for (const unit of constituencies) {
+      const unitMerges = [...(unit.regionalBaseMerges || [])];
+      if (unit.regionalJointInfo) unitMerges.push(unit.regionalJointInfo);
+      for (const rm of unitMerges) {
+        if (rm && !activePoolSet.has(rm.mainPartyId) && rm.members.some((m) => activePoolSet.has(m))) {
+          if (!mbUnitElevatedByProv[unit.id]) mbUnitElevatedByProv[unit.id] = new Set();
+          mbUnitElevatedByProv[unit.id].add(rm.mainPartyId);
+          if (!mbAddedExtra.has(rm.mainPartyId)) {
+            mbAddedExtra.add(rm.mainPartyId);
+            mbEligibleIds.push(rm.mainPartyId);
+            const mp = PARTY_MAP[rm.mainPartyId];
+            mbEntities.push({
+              type: 'party',
+              id: rm.mainPartyId,
+              name: mp ? mp.name : rm.mainPartyId,
+              short: mp ? mp.short : rm.mainPartyId,
+              color: mp ? mp.color : '#64748b',
+              members: [rm.mainPartyId],
+            });
+          }
+        }
+      }
+    }
     const mb = computeMilliBakiye(
       constituencies,
       (unit) => unit.seatSimVotes || unit.simVotes,
-      activePool,
-      entities
+      mbEligibleIds,
+      mbEntities,
+      Object.keys(mbUnitElevatedByProv).length > 0 ? mbUnitElevatedByProv : null,
+      activePool
     );
     nationalTargetSeats = mb.nationalTargetSeats;
     stage1RawSeatsByParty = mb.stage1RawSeatsByParty;
@@ -5581,10 +5718,19 @@ function runSimulationCore(njlPlansInput = null) {
     for (const unit of constituencies) {
       let unitEligible = activePool;
       let unitEntities = entities;
-      const rj = unit.regionalJointInfo;
-      if (rj && !activePoolSet.has(rj.mainPartyId) && rj.members.some((m) => activePoolSet.has(m))) {
-        unitEligible = [...activePool, rj.mainPartyId];
-        unitEntities = [...entities, { type: 'party', id: rj.mainPartyId, members: [rj.mainPartyId] }];
+      const addedExtra = new Set();
+      const unitMerges = [...(unit.regionalBaseMerges || [])];
+      if (unit.regionalJointInfo) unitMerges.push(unit.regionalJointInfo);
+      for (const rm of unitMerges) {
+        if (rm && !activePoolSet.has(rm.mainPartyId) && !addedExtra.has(rm.mainPartyId) && rm.members.some((m) => activePoolSet.has(m))) {
+          if (unitEligible === activePool) {
+            unitEligible = [...activePool];
+            unitEntities = [...entities];
+          }
+          addedExtra.add(rm.mainPartyId);
+          unitEligible.push(rm.mainPartyId);
+          unitEntities.push({ type: 'party', id: rm.mainPartyId, members: [rm.mainPartyId] });
+        }
       }
       const { seats: unitSeats, allianceBreakdown } = computeDHondtWithAlliances(
         unit.seatSimVotes || unit.simVotes,
@@ -5628,6 +5774,7 @@ function runSimulationCore(njlPlansInput = null) {
     uOut.rawSeats = { ...uOut.seats };
     for (const p of PARTIES) rawSeatsTotal[p.id] += uOut.rawSeats[p.id] || 0;
     uOut.jointListDetails = [];
+    uOut.regionalBaseMergeDetails = [];
 
     // Bu seçim çevresinde aktif olabilecek ortak listeler (bölgesel liste o ana partide ulusalın önüne geçer veya farklı partilerse ikisi de çalışır)
     const activeListsInUnit = [];
@@ -5729,6 +5876,19 @@ function runSimulationCore(njlPlansInput = null) {
       }
     }
 
+    for (const rbm of unit.regionalBaseMerges || []) {
+      uOut.regionalBaseMergeDetails.push({
+        listId: rbm.listId,
+        listName: rbm.listName,
+        unitId: unit.id,
+        unitName: unit.name,
+        mainPartyId: rbm.mainPartyId,
+        members: rbm.members,
+        mergedPct: rbm.mergedPct,
+        wonTotal: (uOut.rawSeats ? uOut.rawSeats[rbm.mainPartyId] : uOut.seats[rbm.mainPartyId]) || 0,
+      });
+    }
+
     for (const p of PARTIES) {
       seatsTotal[p.id] += uOut.seats[p.id] || 0;
       stage1SeatsByParty[p.id] += uOut.stage1Seats ? (uOut.stage1Seats[p.id] || 0) : (uOut.seats[p.id] || 0);
@@ -5771,6 +5931,7 @@ function runSimulationCore(njlPlansInput = null) {
       res.mbDeductionRecords = uOut.mbDeductionRecords;
       res.allianceBreakdown = uOut.allianceBreakdown || [];
       res.jointListDetails = uOut.jointListDetails || [];
+      res.regionalBaseMergeDetails = uOut.regionalBaseMergeDetails || [];
       res.regionalJointInfo = pUnits[0].regionalJointInfo || null;
       res.seatSimVotes = pUnits[0].seatSimVotes || pUnits[0].simVotes;
     } else {
@@ -5787,6 +5948,7 @@ function runSimulationCore(njlPlansInput = null) {
       const aggMbDed = [];
       const regBreakdowns = [];
       const aggJlDetails = [];
+      const aggRbmDetails = [];
       const regionList = [];
 
       for (const unit of pUnits) {
@@ -5840,6 +6002,7 @@ function runSimulationCore(njlPlansInput = null) {
           mbDeductionRecords: uOut.mbDeductionRecords || [],
           allianceBreakdown: uOut.allianceBreakdown || [],
           jointListDetails: uOut.jointListDetails || [],
+          regionalBaseMergeDetails: uOut.regionalBaseMergeDetails || [],
           regionalJointInfo: unit.regionalJointInfo || null,
         };
 
@@ -5859,6 +6022,7 @@ function runSimulationCore(njlPlansInput = null) {
         if (uOut.mbAssignments) aggMbAssign.push(...uOut.mbAssignments);
         if (uOut.mbDeductionRecords) aggMbDed.push(...uOut.mbDeductionRecords);
         if (uOut.jointListDetails) aggJlDetails.push(...uOut.jointListDetails);
+        if (uOut.regionalBaseMergeDetails) aggRbmDetails.push(...uOut.regionalBaseMergeDetails);
         regBreakdowns.push(uOut.allianceBreakdown || []);
       }
 
@@ -5887,6 +6051,7 @@ function runSimulationCore(njlPlansInput = null) {
       res.mbDeductionRecords = aggMbDed;
       res.allianceBreakdown = combinedAlliance;
       res.jointListDetails = aggJlDetails;
+      res.regionalBaseMergeDetails = aggRbmDetails;
     }
   }
 
@@ -6007,6 +6172,7 @@ function runSimulationCore(njlPlansInput = null) {
     njlActivePartnerMap,
     njlActivePartnerInfo,
     regionalJointMap,
+    regionalBaseMergeMap,
     jointListElectedSummary,
   };
 }

@@ -46,7 +46,10 @@ const state = {
   alliances: [],          // [{ id, name, color, members: ['akp', 'mhp', ...] }]
   allianceMode: 'allianceSeats', // 'thresholdOnly' (2023) | 'allianceSeats' (2018 ortak havuz)
   nextAllianceSeq: 1,
-  baseMerges: {},         // Taban Birleştirme: { [passivePid]: activeTargetPid } (oluşturulan partiler hariç)
+  baseMerges: {},         // Taban Birleştirme (Ulusal): { [passivePid]: activeTargetPid } (oluşturulan partiler hariç)
+  baseMergeUiTab: 'national', // 'national' | 'regional'
+  regionalBaseMerges: [], // Bölgesel Taban Birleştirme: [{ id, name, members: [pid...], regions: [unitId...], perRegion: { [unitId]: { mainPartyId } } }]
+  nextRegionalBaseMergeSeq: 1,
   nationalJointLists: [], // Ulusal Ortak Liste: [{ id, name, mainPartyId, members: [{ partyId, quota }] }]
   nextNationalJointListSeq: 1,
   regionalJointLists: [], // Bölgesel Ortak Liste: [{ id, name, members: [pid...], regions: [unitId...], perRegion: { [unitId]: { mainPartyId, slots: [pid...] } } }]
@@ -245,17 +248,58 @@ function getEffectivePassiveMergeMap(activeIdsInput = null) {
 }
 
 /**
+ * Aktif partilere göre ittifak haritasını döndürür:
+ * - byParty: { [partyId]: { id, name, color, members: [activePartyId...] } }
+ * - multiAlliances: en az 2 aktif (Diğer dışı) üyesi olan ittifaklar
+ * - multiById: { [allianceId]: entry }
+ */
+function getActiveAllianceRegistry(activeIdsInput = null) {
+  const activeSet = new Set(activeIdsInput || getActivePartyIds());
+  const byParty = {};
+  const multiAlliances = [];
+  const multiById = {};
+  for (const all of state.alliances || []) {
+    if (!all) continue;
+    const cleanMembers = [];
+    for (const m of all.members || []) {
+      if (!m || m === 'diger' || !PARTY_MAP[m] || !activeSet.has(m)) continue;
+      if (!byParty[m] && !cleanMembers.includes(m)) cleanMembers.push(m);
+    }
+    if (cleanMembers.length === 0) continue;
+    const entry = { id: all.id, name: all.name, color: all.color, members: cleanMembers };
+    for (const m of cleanMembers) byParty[m] = entry;
+    if (cleanMembers.length >= 2) {
+      multiAlliances.push(entry);
+      multiById[entry.id] = entry;
+    }
+  }
+  return { byParty, multiAlliances, multiById };
+}
+
+/**
  * Ulusal Ortak Liste içindeki aktif ortak partilerin (yeni oluşturulan partiler dahil; ana parti hariç)
  * ayrıntılı bilgisi: ({ [ortakId]: { listId, listName, mainPartyId, isActive, isCustom } })
+ * Kural: Ana parti ve tüm ortaklar aynı ittifak içinde (en az 2 aktif üyeli) olmalıdır.
  */
 function getNationalJointListAllPartnerInfo(activeIdsInput = null) {
-  const activeSet = new Set(activeIdsInput || getActivePartyIds());
+  const activeIds = activeIdsInput || getActivePartyIds();
+  const activeSet = new Set(activeIds);
+  const { byParty } = getActiveAllianceRegistry(activeIds);
   const out = {};
   for (const list of state.nationalJointLists || []) {
     const main = list?.mainPartyId;
     if (!main || main === 'diger' || !PARTY_MAP[main] || !activeSet.has(main) || !isPartyActive(main)) continue;
+    const mainAll = byParty[main];
+    if (!mainAll || mainAll.members.length < 2) continue;
     const members = (list.members || []).filter(
-      (m) => m && m.partyId && PARTY_MAP[m.partyId] && m.partyId !== 'diger' && isPartyActive(m.partyId)
+      (m) =>
+        m &&
+        m.partyId &&
+        PARTY_MAP[m.partyId] &&
+        m.partyId !== 'diger' &&
+        activeSet.has(m.partyId) &&
+        isPartyActive(m.partyId) &&
+        byParty[m.partyId]?.id === mainAll.id
     );
     if (members.length < 2) continue;
     const listName = list.name || 'Ulusal Ortak Liste';
