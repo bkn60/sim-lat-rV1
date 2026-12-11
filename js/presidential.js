@@ -522,7 +522,7 @@ function runPresidentialSimulation(sim) {
   for (const prov of PROVINCES) {
     const provRes = sim.provinceResults[prov.id];
     const { candTotals, partyProofs } = computeRawPresidentialRegion(
-      provRes.simVotes,
+      provRes.preRegionalSimVotes || provRes.simVotes,
       natParty,
       extCands,
       normTransfers,
@@ -639,7 +639,7 @@ function runPresidentialSimulation(sim) {
         for (const dist of districts) {
           const dRes = dSim.districtResults[dist.id];
           const { candTotals } = computeRawPresidentialRegion(
-            dRes.simVotes,
+            dRes.preRegionalSimVotes || dRes.simVotes,
             natParty,
             extCands,
             normTransfers,

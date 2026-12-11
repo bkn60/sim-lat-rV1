@@ -1835,7 +1835,7 @@ function getVoteClusterSections(c) {
  * Katmanın kümeleri (grupların üst seviyesi): en fazla 3 küme, her grup en fazla bir kümede.
  * Kümeye konmayan her grup ve tekil / kalıntı gruplar kendi tekil kümesidir.
  * Her kümenin içinde bölmeler vardır (Bölme 1 + en fazla 2 tane daha); bölmesi seçilmemiş grup
- * Bölme 1'dedir. active: en az bir kümede birden fazla grup varsa; sectionsActive: en az bir
+ * Bölme 1'dedir. active: en az bir kümede grup varsa; sectionsActive: en az bir
  * kümede birden fazla dolu bölme varsa (yoksa sonuç bölmesiz hesapla aynıdır).
  */
 function buildVoteClusters(clustersInput, allGroups) {
@@ -1861,7 +1861,7 @@ function buildVoteClusters(clustersInput, allGroups) {
     clusters,
     groupToCluster,
     units,
-    active: clusters.some((c) => c.groupIds.length > 1),
+    active: clusters.some((c) => c.groupIds.length > 0),
     sectionsActive: clusters.some((c) => c.sections.length > 1),
   };
 }
@@ -2419,7 +2419,7 @@ function computeLayerProvinceGroupBases(layer, mode = 'calc') {
     const natBase = computeEffectiveNationalBase(ids);
     const calcGroups =
       typeof injectCustomPartiesIntoGroups === 'function' ? injectCustomPartiesIntoGroups(layer.groups || []) : layer.groups || [];
-    const ctx = buildVoteGroups(calcGroups, natBase, simActiveParties, natBase);
+    const ctx = buildVoteGroups(calcGroups, natBase, simActiveParties, natBase, layer.clusters || []);
     const gbOf = {};
     for (const prov of PROVINCES) {
       gbOf[prov.id] = computeGroupRegionBase(
@@ -2648,14 +2648,14 @@ function foldVoteGroupUnits(regionsList, mainMatrix, otherMatrices, unitMap) {
   return { unitVals, unitShare };
 }
 
-function buildVoteGroups(voteGroupsInput, sampledNational, activePartiesInput = null, effNatBaseInput = null) {
-  // Pasif partilerin tekil birimleri yalnızca grup aşaması zaten çalışıyorsa kurulur
-  const plain = buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInput, effNatBaseInput, false);
+function buildVoteGroups(voteGroupsInput, sampledNational, activePartiesInput = null, effNatBaseInput = null, clustersInput = null) {
+  // Pasif partilerin tekil birimleri yalnızca grup / küme aşaması zaten çalışıyorsa kurulur
+  const plain = buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInput, effNatBaseInput, false, clustersInput);
   if (!plain.hasMultiMemberVoteGroup) return plain;
-  return buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInput, effNatBaseInput, true);
+  return buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInput, effNatBaseInput, true, clustersInput);
 }
 
-function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInput, effNatBaseInput, splitInactive) {
+function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInput, effNatBaseInput, splitInactive, clustersInput = null) {
   const activeParties = activePartiesInput || (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
   const activeSet = new Set(activeParties.map((p) => p.id));
   const activeIdList = activeParties.map((p) => p.id);
@@ -2979,8 +2979,13 @@ function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInpu
     );
   }
 
+  const hasActiveClusters =
+    Array.isArray(clustersInput) &&
+    clustersInput.length > 0 &&
+    buildVoteClusters(clustersInput, allGroups).active;
   const hasMultiMemberVoteGroup =
     unitIds.length > 0 ||
+    hasActiveClusters ||
     allGroups.some(
       (g) => !(g.isInactiveSingle && g.members.length === 0) && (g.isMulti || !g.simple || (g.inactiveBaseMembers || []).length > 0)
     );
@@ -4741,7 +4746,7 @@ function computeProvinceLayer(layer, env) {
   const swingSharpSectionPct = clampSwingPct(layer.swingSharpRatioSections ?? 50);
 
   // Katmanın oy grupları (pasif partiler Diğer'in bağlı olduğu grupta kalır)
-  const voteGroupCtx = buildVoteGroups(layer.groups || [], sampledNational, activeParties, nationalBaseByParty);
+  const voteGroupCtx = buildVoteGroups(layer.groups || [], sampledNational, activeParties, nationalBaseByParty, layer.clusters || []);
   const provGroupBaseById = {};
   for (const prov of PROVINCES) {
     provGroupBaseById[prov.id] = expandVoteGroupUnits(
@@ -5455,6 +5460,13 @@ function runSimulationCore(njlPlansInput = null) {
 
   for (const unit of constituencies) {
     const rbmList = regionalBaseMergeMap[unit.id] || [];
+    const rj = regionalJointMap[unit.id];
+    if (rbmList.length > 0 || rj) {
+      const pRes = provinceResults[unit.provId];
+      if (pRes && !pRes.preRegionalSimVotes) {
+        pRes.preRegionalSimVotes = { ...pRes.simVotes };
+      }
+    }
     if (rbmList.length > 0) {
       unit.regionalBaseMerges = rbmList.map((rbm) => {
         const mergedPct = applyRegionalMergeToVoteObj(unit.simVotes, rbm);
@@ -5463,7 +5475,6 @@ function runSimulationCore(njlPlansInput = null) {
     } else {
       unit.regionalBaseMerges = [];
     }
-    const rj = regionalJointMap[unit.id];
     if (rj) {
       const mergedPct = applyRegionalMergeToVoteObj(unit.simVotes, rj);
       unit.seatSimVotes = { ...unit.simVotes };
@@ -5522,6 +5533,7 @@ function runSimulationCore(njlPlansInput = null) {
           const drRbms = rbmByDistId[d.id] || [];
           const drRj = rjByDistId[d.id];
           if (drRbms.length > 0 || drRj) {
+            if (!dr.preRegionalSimVotes) dr.preRegionalSimVotes = { ...dr.simVotes };
             for (const rbm of drRbms) applyRegionalMergeToVoteObj(dr.simVotes, rbm);
             if (drRj) applyRegionalMergeToVoteObj(dr.simVotes, drRj);
             dr.ranked = activeParties.map((p) => ({
@@ -5619,9 +5631,25 @@ function runSimulationCore(njlPlansInput = null) {
     placeholderProvinces: placeholderProvincesCount,
   };
 
-  // İttifak & baraj birimleri (Ulusal Ortak Liste ile ana partiye entegre edilen ortaklar ayrı kalmaz)
+  // 6B sonrası fiili ülke geneli oy oranları (baraj ve ittifak barajı hesabı bu fiili sonuç üzerinden yapılır)
+  const seatWeightedSums = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+  let totalSeatWeightedVotes = 0;
+  for (const unit of constituencies) {
+    const w = Math.max(0, Number(unit.votes) || 0);
+    totalSeatWeightedVotes += w;
+    const uVotes = unit.seatSimVotes || unit.simVotes;
+    for (const p of activeParties) {
+      seatWeightedSums[p.id] += ((uVotes[p.id] || 0) / 100) * w;
+    }
+  }
+  const seatWeightedNational = {};
+  for (const p of activeParties) {
+    seatWeightedNational[p.id] = totalSeatWeightedVotes > 0 ? (seatWeightedSums[p.id] / totalSeatWeightedVotes) * 100 : 0;
+  }
+
+  // İttifak & baraj birimleri (fiili sonuç üzerinden hesaplanır; Ulusal Ortak Liste ile ana partiye entegre edilen ortaklar ayrı kalmaz)
   const entityCtx = buildElectionEntities(
-    weightedNational,
+    seatWeightedNational,
     state.thresholdEnabled,
     state.alliances,
     state.allianceMode
@@ -5659,41 +5687,11 @@ function runSimulationCore(njlPlansInput = null) {
   const unitOutputs = {};
 
   if (state.seatSystem === 'milliBakiye') {
-    const activePoolSet = new Set(activePool);
-    const mbUnitElevatedByProv = {};
-    const mbAddedExtra = new Set();
-    const mbEligibleIds = [...activePool];
-    const mbEntities = [...entities];
-    for (const unit of constituencies) {
-      const unitMerges = [...(unit.regionalBaseMerges || [])];
-      if (unit.regionalJointInfo) unitMerges.push(unit.regionalJointInfo);
-      for (const rm of unitMerges) {
-        if (rm && !activePoolSet.has(rm.mainPartyId) && rm.members.some((m) => activePoolSet.has(m))) {
-          if (!mbUnitElevatedByProv[unit.id]) mbUnitElevatedByProv[unit.id] = new Set();
-          mbUnitElevatedByProv[unit.id].add(rm.mainPartyId);
-          if (!mbAddedExtra.has(rm.mainPartyId)) {
-            mbAddedExtra.add(rm.mainPartyId);
-            mbEligibleIds.push(rm.mainPartyId);
-            const mp = PARTY_MAP[rm.mainPartyId];
-            mbEntities.push({
-              type: 'party',
-              id: rm.mainPartyId,
-              name: mp ? mp.name : rm.mainPartyId,
-              short: mp ? mp.short : rm.mainPartyId,
-              color: mp ? mp.color : '#64748b',
-              members: [rm.mainPartyId],
-            });
-          }
-        }
-      }
-    }
     const mb = computeMilliBakiye(
       constituencies,
       (unit) => unit.seatSimVotes || unit.simVotes,
-      mbEligibleIds,
-      mbEntities,
-      Object.keys(mbUnitElevatedByProv).length > 0 ? mbUnitElevatedByProv : null,
-      activePool
+      activePool,
+      entities
     );
     nationalTargetSeats = mb.nationalTargetSeats;
     stage1RawSeatsByParty = mb.stage1RawSeatsByParty;
@@ -5714,29 +5712,12 @@ function runSimulationCore(njlPlansInput = null) {
       unitOutputs[unit.id] = mb.byProvince[unit.id];
     }
   } else {
-    const activePoolSet = new Set(activePool);
     for (const unit of constituencies) {
-      let unitEligible = activePool;
-      let unitEntities = entities;
-      const addedExtra = new Set();
-      const unitMerges = [...(unit.regionalBaseMerges || [])];
-      if (unit.regionalJointInfo) unitMerges.push(unit.regionalJointInfo);
-      for (const rm of unitMerges) {
-        if (rm && !activePoolSet.has(rm.mainPartyId) && !addedExtra.has(rm.mainPartyId) && rm.members.some((m) => activePoolSet.has(m))) {
-          if (unitEligible === activePool) {
-            unitEligible = [...activePool];
-            unitEntities = [...entities];
-          }
-          addedExtra.add(rm.mainPartyId);
-          unitEligible.push(rm.mainPartyId);
-          unitEntities.push({ type: 'party', id: rm.mainPartyId, members: [rm.mainPartyId] });
-        }
-      }
       const { seats: unitSeats, allianceBreakdown } = computeDHondtWithAlliances(
         unit.seatSimVotes || unit.simVotes,
         unit.mv,
-        unitEligible,
-        unitEntities
+        activePool,
+        entities
       );
       unitOutputs[unit.id] = {
         seats: unitSeats,
@@ -6140,6 +6121,7 @@ function runSimulationCore(njlPlansInput = null) {
     baseWinnersCount,
     flippedProvinces,
     weightedNational,
+    seatWeightedNational,
     seatSystem: state.seatSystem,
     allianceMode: state.allianceMode,
     allianceStats,

@@ -740,8 +740,8 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
   const calcGroups = injectCustomPartiesIntoGroups(groups);
   const ctx =
     baseView === 'calc'
-      ? withCalcProvinceBases(() => buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBaseLevel || effNatBase), true)
-      : buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBase);
+      ? withCalcProvinceBases(() => buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBaseLevel || effNatBase, layer.clusters || []), true)
+      : buildVoteGroups(calcGroups, natSim, simActiveParties, effNatBase, layer.clusters || []);
   const autoCustom = computeCustomPartyGroupShares(groups);
   // Aktif tüm gerçek partiler (Ulusal Ortak Liste ortakları dahil) gruplara eklenebilir
   const pillParties = activeParties.filter((p) => !p.isCustom);
@@ -1676,8 +1676,8 @@ function renderLayerClustersBar(layer) {
               class="w-20 min-w-0 bg-transparent border-b border-transparent focus:border-teal-500 focus:outline-none text-slate-900"
               aria-label="Küme adı"
             />
-            <span class="text-[9px] font-semibold ${n > 1 ? 'text-teal-800' : 'text-slate-400'}" title="${
-              n > 1 ? 'Bu kümedeki grup sayısı' : 'Etkili olması için en az 2 grup gerekir'
+            <span class="text-[9px] font-semibold ${n > 0 ? 'text-teal-800' : 'text-slate-400'}" title="${
+              n > 0 ? 'Bu kümedeki grup sayısı' : 'Küme boş — en az 1 grup ekleyin'
             }">${n} grup</span>
             <button type="button" data-vc-delete="${c.id}" data-layer-id="${layer.id}" class="ml-auto w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50" title="Kümeyi sil (gruplar kümesiz kalır)">✕</button>
             ${nC > 1 ? moveBtn('data-vc-move', c.id, 1, `data-layer-id="${layer.id}"`, ci < nC - 1, 'Kümeyi sağa taşı') : ''}
@@ -2199,7 +2199,8 @@ function renderAlliancesUI() {
   container.innerHTML = state.alliances
     .map((all) => {
       const activeAllMembers = all.members.filter((m) => isPartyActive(m));
-      const totalPct = activeAllMembers.reduce((acc, m) => acc + (sim.weightedNational[m] || 0), 0);
+      const natForAll = sim.seatWeightedNational || sim.weightedNational;
+      const totalPct = activeAllMembers.reduce((acc, m) => acc + (natForAll[m] || 0), 0);
       const totalMV = activeAllMembers.reduce((acc, m) => acc + (sim.seatsTotal[m] || 0), 0);
       const passed = !state.thresholdEnabled || totalPct >= getThresholdPct();
       const badgeCls = passed
@@ -4867,7 +4868,8 @@ function renderSummaryCards() {
           .join(', ') + (flipCount > 3 ? ` +${flipCount - 3}` : '')
       : '2023 ile aynı harita';
 
-  const representedPct = sim.eligibleParties.reduce((acc, pid) => acc + (sim.weightedNational[pid] || 0), 0);
+  const repNatMap = sim.seatWeightedNational || sim.weightedNational;
+  const representedPct = sim.eligibleParties.reduce((acc, pid) => acc + (repNatMap[pid] || 0), 0);
   const unrepresentedPct = Math.max(0, 100 - representedPct);
   document.getElementById('kpiRepresentedValue').textContent = `%${representedPct.toFixed(1)}`;
   document.getElementById('kpiRepresentedSub').textContent = `Baraj altı / Diğer: %${unrepresentedPct.toFixed(1)}`;
@@ -4903,13 +4905,14 @@ function renderNationalVotesCard() {
   const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
   const sorted = activeParties.map((p) => {
     const pct = sim.weightedNational[p.id] || 0;
+    const seatPct = sim.seatWeightedNational ? (sim.seatWeightedNational[p.id] || 0) : pct;
     const targetPct = sim.normTarget ? (sim.normTarget[p.id] || 0) : (state.targetVotes[p.id] || 0);
     const basePct = effNatBase[p.id] ?? p.base;
     const diffBase = pct - basePct;
     const diffTarget = pct - targetPct;
     const seats = sim.seatsTotal[p.id] || 0;
     const belowThreshold = state.thresholdEnabled && p.id !== 'diger' && !eligibleSet.has(p.id);
-    return { p, pct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold };
+    return { p, pct, seatPct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold };
   }).sort((a, b) => b.pct - a.pct);
 
   if (totalBadgeEl) {
@@ -4937,7 +4940,7 @@ function renderNationalVotesCard() {
     sim.njlActivePartnerInfo ||
     (typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {});
   gridEl.innerHTML = sorted
-    .map(({ p, pct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold }) => {
+    .map(({ p, pct, seatPct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold }) => {
       const bSign = diffBase > 0.005 ? '+' : '';
       const bCls =
         diffBase > 0.005 ? 'text-emerald-600' : diffBase < -0.005 ? 'text-rose-600' : 'text-slate-400';
@@ -4945,12 +4948,15 @@ function renderNationalVotesCard() {
       const njlInfo = njlPartnerInfo[p.id];
       const njlMain = njlInfo ? njlInfo.mainPartyId : null;
       const showTargetDelta = Math.abs(diffTarget) >= 0.05;
+      const showRegionalActual = !njlInfo && Math.abs(seatPct - pct) >= 0.01;
       const tSign = diffTarget > 0 ? '+' : '';
       const targetLine = njlInfo && PARTY_MAP[njlMain]
         ? `<div class="text-[9.5px] font-bold text-fuchsia-800 truncate" title="${escapeHtml(njlInfo.listName)} · Ana Parti: ${escapeHtml(PARTY_MAP[njlMain].name)}">→ ${escapeHtml(njlInfo.listName)} (${escapeHtml(PARTY_MAP[njlMain].short)})</div>`
-        : showTargetDelta
-          ? `<div class="text-[9.5px] font-semibold text-indigo-700 truncate" title="Hedef: %${targetPct.toFixed(2)} (Fark: ${tSign}${diffTarget.toFixed(2)})">Hdf %${targetPct.toFixed(1)} (${tSign}${diffTarget.toFixed(1)})</div>`
-          : `<div class="text-[9.5px] text-slate-400 truncate">Baz: %${basePct.toFixed(1)}</div>`;
+        : showRegionalActual
+          ? `<div class="text-[9.5px] font-bold text-teal-800 truncate" title="Bölgesel birleştirme sonrası fiili ülke oyu (baraj bu orana göre uygulanır)">Fiili: %${seatPct.toFixed(2)}</div>`
+          : showTargetDelta
+            ? `<div class="text-[9.5px] font-semibold text-indigo-700 truncate" title="Hedef: %${targetPct.toFixed(2)} (Fark: ${tSign}${diffTarget.toFixed(2)})">Hdf %${targetPct.toFixed(1)} (${tSign}${diffTarget.toFixed(1)})</div>`
+            : `<div class="text-[9.5px] text-slate-400 truncate">Baz: %${basePct.toFixed(1)}</div>`;
 
       const statusPill = njlMain && seats > 0
         ? `<span class="text-[9.5px] font-extrabold text-fuchsia-800">${seats} MV (OL)</span>`
