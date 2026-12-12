@@ -1,0 +1,1826 @@
+'use strict';
+
+/*************************************************************************
+ * MONTE CARLO OLASILIK HARİTASI & YAN İSTATİSTİK PANELİ (mc-map.js)
+ * - 81 İl & 973 İlçe olasılık katmanları
+ * - İle tıklayınca il sınırına yakınlaşma ve o ilin ilçelerini haritada gösterme
+ * - Haritanın hemen yanında İl / Seçim Çevresi / İlçe olasılık detay paneli
+ *************************************************************************/
+
+const mcMapRuntime = {
+  viewBox: typeof TURKEY_SVG_VIEWBOX === 'string' ? TURKEY_SVG_VIEWBOX : '-15 -15 1470 660',
+  svg: null,
+  rootG: null,
+  provincesG: null,
+  focusedDistrictsG: null,
+  focusedDistrictLabelsG: null,
+  districtsG: null,
+  bordersG: null,
+  zoomBehavior: null,
+  focusedProvId: null,
+  districtsBuilt: false,
+  initialized: false,
+  shellBuilt: false,
+};
+
+function getMcPartyShade(hexColor, t) {
+  const c = d3.color(hexColor || '#4f46e5');
+  if (!c) return '#cbd5e1';
+  const clamped = Math.max(0, Math.min(1, t));
+  return d3.interpolateRgb('#f1f5f9', c.formatHex())(0.18 + clamped * 0.82);
+}
+
+function getMcHeatColor(t, palette = 'rose') {
+  const clamped = Math.max(0, Math.min(1, t));
+  if (palette === 'rose') {
+    return d3.interpolateRgbBasis(['#f8fafc', '#fde68a', '#f97316', '#be123c'])(clamped);
+  }
+  if (palette === 'competitive') {
+    return d3.interpolateRgbBasis(['#f8fafc', '#ddd6fe', '#7c3aed', '#4c1d95'])(clamped);
+  }
+  return d3.interpolateRgbBasis(['#f8fafc', '#93c5fd', '#2563eb', '#1e3a8a'])(clamped);
+}
+
+function getMcDistGIdxById(results) {
+  const map = new Map();
+  for (const d of results?.districts || []) {
+    map.set(d.id, d.globalIdx);
+  }
+  return map;
+}
+
+function ensureMcMapShell(slotEl) {
+  if (!slotEl) return;
+  if (mcMapRuntime.shellBuilt && document.getElementById('mcTurkeyMapSvg')) return;
+
+  slotEl.innerHTML = `
+    <div class="ui-card p-3.5 sm:p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <span class="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0"></span>
+          <h3 class="text-sm font-extrabold text-slate-900">Türkiye Olasılık Haritası</h3>
+          <div class="ui-segmented inline-flex text-[11px] font-bold">
+            <button type="button" id="mcMapLevelProvBtn" data-mc-map-level="province" class="px-2.5 py-1 rounded-[7px] transition">81 İl</button>
+            <button type="button" id="mcMapLevelDistBtn" data-mc-map-level="district" class="px-2.5 py-1 rounded-[7px] transition">973 İlçe</button>
+          </div>
+          <div id="mcMapElectionGroup" class="ui-segmented inline-flex text-[11px] font-bold">
+            <button type="button" id="mcMapElectionMvBtn" data-mc-map-election="mv" class="px-2.5 py-1 rounded-[7px] transition">🏛️ MV</button>
+            <button type="button" id="mcMapElectionCbBtn" data-mc-map-election="cb" class="px-2.5 py-1 rounded-[7px] transition">🗳️ CB</button>
+          </div>
+          <button type="button" id="mcMapBackTurkeyBtn" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/90 transition">
+            ← Tüm Türkiye (81 İl)
+          </button>
+          <span id="mcMapFocusedProvBadge" class="hidden px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-slate-900 text-white"></span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <select id="mcMapModeSel" class="px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600">
+            <option value="winProb">MV: En Olası 1. Parti (Kesinlik Tonlu)</option>
+            <option value="flipProb">MV: 2023'ten El Değiştirme İhtimali (%)</option>
+            <option value="margin">MV: Çekişme Haritası (Beklenen Fark)</option>
+            <option value="partySeat">MV: Parti Vekil Çıkarma İhtimali P(≥1)</option>
+            <option value="partyVote">MV: Parti Beklenen Oy Oranı (%)</option>
+            <option value="cbR1">CB: 1. Tur En Olası Lider</option>
+            <option value="cbR2">CB: 2. Tur En Olası Lider</option>
+            <option value="cbCandR1">CB: Aday Beklenen Oy Oranı (1. Tur %)</option>
+            <option value="cbCandR2">CB: Aday Beklenen Oy Oranı (2. Tur %)</option>
+            <option value="cbMargin">CB: Çekişme Haritası (1. Tur Fark)</option>
+          </select>
+
+          <select id="mcMapPartySel" class="hidden px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
+          <select id="mcMapCandSel" class="hidden px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
+
+          <div class="inline-flex items-center border border-slate-200/90 rounded-lg bg-white overflow-hidden">
+            <button type="button" id="mcMapZoomInBtn" title="Yakınlaş" class="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 border-r border-slate-200/80">+</button>
+            <button type="button" id="mcMapZoomOutBtn" title="Uzaklaş" class="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 border-r border-slate-200/80">−</button>
+            <button type="button" id="mcMapZoomResetBtn" title="Haritayı Sıfırla" class="px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Sıfırla</button>
+          </div>
+
+          <button type="button" id="mcMapToggleCollapseBtn" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 transition">
+            Gizle
+          </button>
+        </div>
+      </div>
+
+      <div id="mcMapCanvasWrap" class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <div class="xl:col-span-7 space-y-2.5">
+          <div class="relative bg-slate-50/75 border border-slate-200/85 rounded-xl overflow-hidden">
+            <svg id="mcTurkeyMapSvg" class="w-full h-auto max-h-[460px] block select-none cursor-grab active:cursor-grabbing"></svg>
+          </div>
+          <div id="mcMapLegend" class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-0.5"></div>
+        </div>
+
+        <div id="mcMapSidePanel" class="xl:col-span-5 bg-white border border-slate-200/90 rounded-xl p-3.5 space-y-3"></div>
+      </div>
+    </div>
+  `;
+
+  mcMapRuntime.shellBuilt = true;
+  mcMapRuntime.initialized = false;
+  mcMapRuntime.districtsBuilt = false;
+  mcMapRuntime.focusedProvId = null;
+
+  initMcMapSvg();
+  bindMcMapControls();
+}
+
+function initMcMapSvg() {
+  if (typeof d3 === 'undefined') return;
+  const svgNode = document.getElementById('mcTurkeyMapSvg');
+  if (!svgNode) return;
+
+  const svg = d3.select(svgNode);
+  svg.attr('viewBox', mcMapRuntime.viewBox).attr('preserveAspectRatio', 'xMidYMid meet');
+  svg.selectAll('*').remove();
+
+  const rootG = svg.append('g').attr('class', 'mc-map-root');
+  const provincesG = rootG
+    .append('g')
+    .attr('class', 'mc-provinces-layer')
+    .attr('stroke-linecap', 'round')
+    .attr('stroke-linejoin', 'round');
+  const focusedDistrictsG = rootG
+    .append('g')
+    .attr('class', 'mc-focused-districts-layer')
+    .attr('stroke-linecap', 'round')
+    .attr('stroke-linejoin', 'round')
+    .style('display', 'none');
+  const focusedDistrictLabelsG = rootG
+    .append('g')
+    .attr('class', 'mc-focused-district-labels pointer-events-none')
+    .style('display', 'none');
+  const districtsG = rootG
+    .append('g')
+    .attr('class', 'mc-districts-layer')
+    .attr('stroke-linecap', 'round')
+    .attr('stroke-linejoin', 'round')
+    .style('display', 'none');
+  const bordersG = rootG
+    .append('g')
+    .attr('class', 'mc-borders-layer pointer-events-none')
+    .attr('stroke-linecap', 'round')
+    .attr('stroke-linejoin', 'round')
+    .style('display', 'none');
+
+  const svgData = typeof TURKEY_SVG_PROVINCES !== 'undefined' ? TURKEY_SVG_PROVINCES : {};
+  const mappedProvs = PROVINCES.map((p, idx) => ({
+    idx,
+    id: p.id,
+    plate: p.plate,
+    name: p.name,
+    d: svgData[p.id]?.d || '',
+  })).filter((p) => p.d);
+
+  provincesG
+    .selectAll('path.mc-prov-path')
+    .data(mappedProvs, (d) => d.id)
+    .join('path')
+    .attr('class', 'mc-prov-path province-path')
+    .attr('data-prov-idx', (d) => d.idx)
+    .attr('data-prov-id', (d) => d.id)
+    .attr('d', (d) => d.d)
+    .attr('fill', '#e2e8f0')
+    .attr('stroke', '#ffffff')
+    .attr('stroke-width', 1.3)
+    .on('mouseenter', (event, d) => showMcProvinceTooltip(event, d.idx))
+    .on('mousemove', (event) => typeof moveMapTooltip === 'function' && moveMapTooltip(event))
+    .on('mouseleave', () => typeof hideMapTooltip === 'function' && hideMapTooltip())
+    .on('click', (_, d) => handleMcMapProvinceClick(d.idx));
+
+  const zoomBehavior = d3
+    .zoom()
+    .scaleExtent([1, 14])
+    .translateExtent([
+      [-60, -60],
+      [1500, 700],
+    ])
+    .on('zoom', (event) => {
+      rootG.attr('transform', event.transform);
+    });
+
+  svg.call(zoomBehavior).on('dblclick.zoom', null);
+
+  mcMapRuntime.svg = svg;
+  mcMapRuntime.rootG = rootG;
+  mcMapRuntime.provincesG = provincesG;
+  mcMapRuntime.focusedDistrictsG = focusedDistrictsG;
+  mcMapRuntime.focusedDistrictLabelsG = focusedDistrictLabelsG;
+  mcMapRuntime.districtsG = districtsG;
+  mcMapRuntime.bordersG = bordersG;
+  mcMapRuntime.zoomBehavior = zoomBehavior;
+  mcMapRuntime.initialized = true;
+}
+
+function zoomMcMapToProvince(provId) {
+  if (!mcMapRuntime.svg || !mcMapRuntime.zoomBehavior || !mcMapRuntime.initialized) return;
+  const vbParts = mcMapRuntime.viewBox.split(/\s+/).map(Number);
+  const vbX = vbParts[0] || -15;
+  const vbY = vbParts[1] || -15;
+  const vbW = vbParts[2] || 1470;
+  const vbH = vbParts[3] || 660;
+
+  let bbox = null;
+  const provPathNode = mcMapRuntime.provincesG
+    .selectAll('path.mc-prov-path')
+    .filter(function () {
+      return Number(this.getAttribute('data-prov-id')) === Number(provId);
+    })
+    .nodes()[0];
+
+  if (provPathNode && typeof provPathNode.getBBox === 'function') {
+    try {
+      bbox = provPathNode.getBBox();
+    } catch (_e) {
+      bbox = null;
+    }
+  }
+  if (!bbox || bbox.width <= 0 || bbox.height <= 0) {
+    const allDistData =
+      typeof PROVINCE_DISTRICTS_DATA !== 'undefined' ? PROVINCE_DISTRICTS_DATA : window.PROVINCE_DISTRICTS_DATA;
+    const cfg = allDistData ? allDistData[provId] : null;
+    if (cfg && cfg.viewBox) {
+      const p = cfg.viewBox.split(/\s+/).map(Number);
+      if (p.length === 4 && p[2] > 0 && p[3] > 0) {
+        bbox = { x: p[0], y: p[1], width: p[2], height: p[3] };
+      }
+    }
+  }
+  if (!bbox || bbox.width <= 0 || bbox.height <= 0) return;
+
+  const padFactor = 1.45;
+  const scaleX = vbW / (bbox.width * padFactor);
+  const scaleY = vbH / (bbox.height * padFactor);
+  const k = Math.max(1.8, Math.min(13, Math.min(scaleX, scaleY)));
+
+  const cx = bbox.x + bbox.width / 2;
+  const cy = bbox.y + bbox.height / 2;
+  const tx = vbX + vbW / 2 - k * cx;
+  const ty = vbY + vbH / 2 - k * cy;
+
+  const transform = d3.zoomIdentity.translate(tx, ty).scale(k);
+  mcMapRuntime.svg.transition().duration(360).call(mcMapRuntime.zoomBehavior.transform, transform);
+}
+
+function resetMcMapZoom(clearFocused = true) {
+  if (clearFocused) {
+    mcUiState.zoomedProvId = null;
+    mcUiState.mapSideKind = mcUiState.mapLevel === 'district' ? 'district' : 'province';
+    mcMapRuntime.focusedProvId = null;
+    if (mcMapRuntime.focusedDistrictsG) {
+      mcMapRuntime.focusedDistrictsG.selectAll('*').remove();
+      mcMapRuntime.focusedDistrictsG.style('display', 'none');
+    }
+    if (mcMapRuntime.focusedDistrictLabelsG) {
+      mcMapRuntime.focusedDistrictLabelsG.selectAll('*').remove();
+      mcMapRuntime.focusedDistrictLabelsG.style('display', 'none');
+    }
+  }
+  if (mcMapRuntime.svg && mcMapRuntime.zoomBehavior) {
+    mcMapRuntime.svg.transition().duration(280).call(mcMapRuntime.zoomBehavior.transform, d3.zoomIdentity);
+  }
+  updateMcMapPanel();
+}
+
+function ensureMcFocusedProvinceDistrictPaths(provId, results) {
+  if (!mcMapRuntime.initialized) return null;
+  const allDistData =
+    typeof PROVINCE_DISTRICTS_DATA !== 'undefined' ? PROVINCE_DISTRICTS_DATA : window.PROVINCE_DISTRICTS_DATA;
+  const cfg = allDistData ? allDistData[provId] : null;
+  if (!cfg || !Array.isArray(cfg.districts)) {
+    mcMapRuntime.focusedDistrictsG.selectAll('*').remove();
+    mcMapRuntime.focusedDistrictLabelsG.selectAll('*').remove();
+    mcMapRuntime.focusedProvId = null;
+    return null;
+  }
+
+  const gIdxById = getMcDistGIdxById(results);
+  const distItems = cfg.districts
+    .filter((d) => d.d)
+    .map((d) => ({
+      ...d,
+      globalIdx: gIdxById.get(d.id) ?? -1,
+    }));
+
+  if (mcMapRuntime.focusedProvId !== provId) {
+    mcMapRuntime.focusedDistrictsG.selectAll('*').remove();
+    mcMapRuntime.focusedDistrictsG
+      .selectAll('path.mc-focused-dist-path')
+      .data(distItems, (d) => d.id)
+      .join('path')
+      .attr('class', 'mc-focused-dist-path district-path')
+      .attr('data-prov-id', cfg.provId)
+      .attr('data-dist-id', (d) => d.id)
+      .attr('data-dist-gidx', (d) => d.globalIdx)
+      .attr('d', (d) => d.d)
+      .on('mouseenter', (event, d) => {
+        if (d.globalIdx >= 0) showMcDistrictTooltip(event, d.globalIdx);
+      })
+      .on('mousemove', (event) => typeof moveMapTooltip === 'function' && moveMapTooltip(event))
+      .on('mouseleave', () => typeof hideMapTooltip === 'function' && hideMapTooltip())
+      .on('click', (event, d) => {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+        if (d.globalIdx >= 0) handleMcMapDistrictClick(d.globalIdx);
+      });
+
+    mcMapRuntime.focusedProvId = provId;
+  }
+
+  return cfg;
+}
+
+function buildMcMapDistrictPathsIfNeeded(results) {
+  if (!mcMapRuntime.initialized || mcMapRuntime.districtsBuilt) return;
+  const allDistData =
+    typeof PROVINCE_DISTRICTS_DATA !== 'undefined' ? PROVINCE_DISTRICTS_DATA : window.PROVINCE_DISTRICTS_DATA;
+  if (!allDistData) return;
+
+  const gIdxById = getMcDistGIdxById(results);
+  const flat = [];
+  let seqIdx = 0;
+  for (let i = 0; i < PROVINCES.length; i++) {
+    const pr = PROVINCES[i];
+    const cfg = allDistData[pr.id];
+    for (const d of (cfg && cfg.districts) || []) {
+      const gIdx = gIdxById.has(d.id) ? gIdxById.get(d.id) : seqIdx;
+      if (d.d) {
+        flat.push({
+          globalIdx: gIdx,
+          id: d.id,
+          provId: pr.id,
+          provIdx: i,
+          name: d.name,
+          d: d.d,
+        });
+      }
+      seqIdx++;
+    }
+  }
+
+  mcMapRuntime.districtsG
+    .selectAll('path.mc-dist-path')
+    .data(flat, (d) => d.id)
+    .join('path')
+    .attr('class', 'mc-dist-path national-district-path')
+    .attr('data-dist-gidx', (d) => d.globalIdx)
+    .attr('d', (d) => d.d)
+    .attr('fill', '#e2e8f0')
+    .attr('stroke', '#ffffff')
+    .attr('stroke-width', 0.45)
+    .on('mouseenter', (event, d) => showMcDistrictTooltip(event, d.globalIdx))
+    .on('mousemove', (event) => typeof moveMapTooltip === 'function' && moveMapTooltip(event))
+    .on('mouseleave', () => typeof hideMapTooltip === 'function' && hideMapTooltip())
+    .on('click', (_, d) => handleMcMapDistrictClick(d.globalIdx));
+
+  const svgData = typeof TURKEY_SVG_PROVINCES !== 'undefined' ? TURKEY_SVG_PROVINCES : {};
+  const borders = PROVINCES.filter((p) => svgData[p.id]?.d).map((p) => ({
+    id: p.id,
+    d: svgData[p.id].d,
+  }));
+  mcMapRuntime.bordersG
+    .selectAll('path.mc-border-path')
+    .data(borders, (d) => d.id)
+    .join('path')
+    .attr('class', 'mc-border-path national-province-border')
+    .attr('d', (d) => d.d)
+    .attr('fill', 'none')
+    .attr('stroke', '#ffffff')
+    .attr('stroke-width', 1.25);
+
+  mcMapRuntime.districtsBuilt = true;
+}
+
+function bindMcMapControls() {
+  document.querySelectorAll('[data-mc-map-level]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lvl = btn.getAttribute('data-mc-map-level');
+      mcUiState.mapLevel = lvl;
+      if (lvl === 'district') {
+        mcUiState.zoomedProvId = null;
+        mcUiState.mapSideKind = 'district';
+        mcMapRuntime.focusedProvId = null;
+        if (mcMapRuntime.svg && mcMapRuntime.zoomBehavior) {
+          mcMapRuntime.svg.transition().duration(260).call(mcMapRuntime.zoomBehavior.transform, d3.zoomIdentity);
+        }
+      } else {
+        mcUiState.mapSideKind = 'province';
+      }
+      updateMcMapPanel();
+    });
+  });
+
+  document.querySelectorAll('[data-mc-map-election]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-mc-map-election') === 'cb' ? 'cb' : 'mv';
+      if (next === 'cb' && !MC_GLOBAL_RUN_STATE.lastResults?.presidential) return;
+      mcUiState.electionFocus = next;
+      if (next === 'cb') {
+        if (!String(mcUiState.mapMode).startsWith('cb')) {
+          mcUiState.mapMode = mcUiState.cbRound === 2 ? 'cbR2' : 'cbR1';
+        }
+      } else {
+        if (String(mcUiState.mapMode).startsWith('cb')) {
+          mcUiState.mapMode = 'winProb';
+        }
+      }
+      updateMcMapPanel(false);
+      if ((mcUiState.activeTab === 'provinces' || mcUiState.activeTab === 'districts') && typeof renderMcTabsOnly === 'function') {
+        renderMcTabsOnly();
+      }
+    });
+  });
+
+  document.getElementById('mcMapBackTurkeyBtn')?.addEventListener('click', () => {
+    resetMcMapZoom(true);
+  });
+
+  document.getElementById('mcMapModeSel')?.addEventListener('change', (e) => {
+    mcUiState.mapMode = e.target.value;
+    const isCbMode = String(mcUiState.mapMode).startsWith('cb');
+    mcUiState.electionFocus = isCbMode ? 'cb' : 'mv';
+    if (mcUiState.mapMode === 'cbR2' || mcUiState.mapMode === 'cbCandR2') {
+      mcUiState.cbRound = 2;
+      mcUiState.sideCbRound = 2;
+    } else if (isCbMode) {
+      mcUiState.cbRound = 1;
+      mcUiState.sideCbRound = 1;
+    }
+    updateMcMapPanel();
+    if ((mcUiState.activeTab === 'provinces' || mcUiState.activeTab === 'districts') && typeof renderMcTabsOnly === 'function') {
+      renderMcTabsOnly();
+    }
+  });
+
+  document.getElementById('mcMapPartySel')?.addEventListener('change', (e) => {
+    mcUiState.mapPartyIdx = Number(e.target.value) || 0;
+    updateMcMapPanel();
+  });
+
+  document.getElementById('mcMapCandSel')?.addEventListener('change', (e) => {
+    const cIdx = Number(e.target.value) || 0;
+    mcUiState.mapCandIdx = cIdx;
+    mcUiState.sideCbCandIdx = cIdx;
+    updateMcMapPanel();
+  });
+
+  document.getElementById('mcMapZoomInBtn')?.addEventListener('click', () => {
+    if (mcMapRuntime.svg && mcMapRuntime.zoomBehavior) {
+      mcMapRuntime.svg.transition().duration(200).call(mcMapRuntime.zoomBehavior.scaleBy, 1.45);
+    }
+  });
+  document.getElementById('mcMapZoomOutBtn')?.addEventListener('click', () => {
+    if (mcMapRuntime.svg && mcMapRuntime.zoomBehavior) {
+      mcMapRuntime.svg.transition().duration(200).call(mcMapRuntime.zoomBehavior.scaleBy, 1 / 1.45);
+    }
+  });
+  document.getElementById('mcMapZoomResetBtn')?.addEventListener('click', () => {
+    resetMcMapZoom(true);
+  });
+
+  document.getElementById('mcMapToggleCollapseBtn')?.addEventListener('click', () => {
+    mcUiState.mapCollapsed = !mcUiState.mapCollapsed;
+    updateMcMapPanel();
+  });
+}
+
+function handleMcMapProvinceClick(provIdx) {
+  const results = MC_GLOBAL_RUN_STATE.lastResults;
+  const prov = results?.provinces?.[provIdx] || PROVINCES[provIdx];
+  if (!prov) return;
+
+  mcUiState.mapLevel = 'province';
+  mcUiState.regionScope = 'province';
+  mcUiState.selectedRegionIdx = provIdx;
+  mcUiState.mapSideKind = 'province';
+  mcUiState.zoomedProvId = prov.id;
+
+  updateMcMapPanel(true);
+  if (mcUiState.activeTab === 'provinces' || mcUiState.activeTab === 'districts') {
+    renderMcTabsOnly();
+  }
+}
+
+function handleMcMapDistrictClick(globalIdx) {
+  const results = MC_GLOBAL_RUN_STATE.lastResults;
+  const dist = results?.districts?.[globalIdx];
+  if (!dist) return;
+
+  mcUiState.selectedDistrictIdx = globalIdx;
+  mcUiState.mapSideKind = 'district';
+  mcUiState.regionScope = 'province';
+  mcUiState.selectedRegionIdx = dist.provIdx;
+  if (mcUiState.mapLevel === 'province') {
+    mcUiState.zoomedProvId = dist.provId;
+  }
+
+  updateMcMapPanel();
+  if (mcUiState.activeTab === 'provinces' || mcUiState.activeTab === 'districts') {
+    renderMcTabsOnly();
+  }
+}
+
+function showMcProvinceTooltip(event, provIdx) {
+  const results = MC_GLOBAL_RUN_STATE.lastResults;
+  const tooltipEl = document.getElementById('mapTooltip');
+  if (!tooltipEl || !results || !results.provinces[provIdx]) return;
+
+  const pr = results.provinces[provIdx];
+  const isCbFocus = (mcUiState.electionFocus === 'cb' || String(mcUiState.mapMode).startsWith('cb')) && Boolean(results.presidential);
+  const presRow = results.presidential ? results.presidential.provPres[provIdx] : null;
+
+  if (isCbFocus && presRow) {
+    const cands = results.presidential.candidates;
+    const isR2 = mcUiState.mapMode === 'cbR2' || mcUiState.mapMode === 'cbCandR2' || mcUiState.cbRound === 2;
+    const rows = cands
+      .map((c, cIdx) => {
+        const st = isR2 ? presRow.r2VoteStats?.[cIdx] : presRow.r1VoteStats?.[cIdx];
+        const firstP = isR2 ? presRow.r2FirstProb[cIdx] : presRow.r1FirstProb[cIdx];
+        return { c, cIdx, st, firstP };
+      })
+      .filter((x) => (isR2 ? (x.st || x.firstP >= 0.1) : true))
+      .sort((a, b) => (b.st?.mean ?? -1) - (a.st?.mean ?? -1) || b.firstP - a.firstP)
+      .slice(0, 4);
+    const mvTop = results.parties[pr.topWinnerIdx];
+    const margin = isR2 ? presRow.r2ExpectedMargin : presRow.r1ExpectedMargin;
+
+    tooltipEl.innerHTML = `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-1">
+          <span class="font-extrabold text-white">${pr.plate} ${mcEsc(pr.name)}</span>
+          <span class="px-1.5 py-0.5 rounded bg-indigo-900/90 text-indigo-100 font-bold text-[10px]">CB ${isR2 ? '2. Tur' : '1. Tur'}</span>
+        </div>
+        <div class="space-y-1">
+          ${rows.map((x) => `
+            <div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+              <span class="inline-flex items-center gap-1.5 font-bold">
+                <span class="w-2 h-2 rounded-full" style="background:${mcEsc(x.c.color)}"></span>
+                <span>${mcEsc(x.c.name)}</span>
+              </span>
+              <span class="text-slate-300">Oy: <strong class="text-sky-300">${x.st ? mcPct(x.st.mean) : '—'}</strong> · 1.: <strong class="text-white">${mcProb(x.firstP)}</strong></span>
+            </div>
+          `).join('')}
+        </div>
+        <div class="pt-1 border-t border-slate-700/80 flex items-center justify-between text-[10.5px] text-slate-300 tabular-nums">
+          <span>CB Ort. Fark: <strong class="text-white">${mcNum(margin, 1)}p</strong></span>
+          <span>MV: <strong class="text-emerald-300">${mcEsc(mvTop?.short)} (${mcProb(pr.firstVoteProb[pr.topWinnerIdx])})</strong></span>
+        </div>
+        <div class="text-[10px] text-indigo-300 font-semibold">İlçeleri görmek ve detay için tıklayın</div>
+      </div>
+    `;
+    tooltipEl.classList.remove('hidden');
+    if (typeof moveMapTooltip === 'function') moveMapTooltip(event);
+    return;
+  }
+
+  const topWin = pr.firstVoteProb
+    .map((prob, pIdx) => ({ p: results.parties[pIdx], prob, st: pr.partyStats[pIdx] }))
+    .filter((x) => x.prob >= 0.1 || x.st.probAtLeast1 >= 0.5)
+    .sort((a, b) => b.prob - a.prob || b.st.voteStats.mean - a.st.voteStats.mean)
+    .slice(0, 4);
+
+  let presHtml = '';
+  if (presRow) {
+    const cands = results.presidential.candidates;
+    let b1 = 0;
+    let b2 = 0;
+    for (let c = 1; c < cands.length; c++) {
+      if (presRow.r1FirstProb[c] > presRow.r1FirstProb[b1]) b1 = c;
+      if (presRow.r2FirstProb[c] > presRow.r2FirstProb[b2]) b2 = c;
+    }
+    presHtml = `
+      <div class="pt-1.5 mt-1.5 border-t border-slate-700/80 text-[10.5px] flex items-center justify-between gap-2">
+        <span class="text-slate-300">CB 1T / 2T:</span>
+        <span class="font-bold text-white">${mcEsc(cands[b1]?.name?.split(' ').pop())} ${mcProb(presRow.r1FirstProb[b1])} · ${mcEsc(cands[b2]?.name?.split(' ').pop())} ${mcProb(presRow.r2FirstProb[b2])}</span>
+      </div>
+    `;
+  }
+
+  tooltipEl.innerHTML = `
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-1">
+        <span class="font-extrabold text-white">${pr.plate} ${mcEsc(pr.name)}</span>
+        <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-bold text-[10px]">${pr.mv} MV</span>
+      </div>
+      <div class="space-y-1">
+        ${topWin.map((x) => `
+          <div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span class="inline-flex items-center gap-1.5 font-bold">
+              <span class="w-2 h-2 rounded-full" style="background:${mcEsc(x.p.color)}"></span>
+              <span>${mcEsc(x.p.short)}</span>
+            </span>
+            <span class="text-slate-300">1.: <strong class="text-white">${mcProb(x.prob)}</strong> · ≥1 MV: <strong class="text-emerald-300">${mcProb(x.st.probAtLeast1)}</strong></span>
+          </div>
+        `).join('')}
+      </div>
+      <div class="pt-1 border-t border-slate-700/80 flex items-center justify-between text-[10.5px] text-slate-300 tabular-nums">
+        <span>Değişim: <strong class="text-amber-300">${mcProb(pr.flipProb)}</strong></span>
+        <span>Ort. Fark: <strong class="text-white">${mcNum(pr.expectedMargin, 1)}p</strong></span>
+      </div>
+      ${presHtml}
+      <div class="text-[10px] text-indigo-300 font-semibold">İlçeleri görmek ve detay için tıklayın</div>
+    </div>
+  `;
+  tooltipEl.classList.remove('hidden');
+  if (typeof moveMapTooltip === 'function') moveMapTooltip(event);
+}
+
+function showMcDistrictTooltip(event, globalIdx) {
+  const results = MC_GLOBAL_RUN_STATE.lastResults;
+  const tooltipEl = document.getElementById('mapTooltip');
+  if (!tooltipEl || !results || !results.districts || !results.districts[globalIdx]) return;
+
+  const d = results.districts[globalIdx];
+  const isCbFocus = (mcUiState.electionFocus === 'cb' || String(mcUiState.mapMode).startsWith('cb')) && Boolean(results.presidential);
+
+  if (isCbFocus && results.presidential && d.presR1FirstProb) {
+    const cands = results.presidential.candidates;
+    const isR2 = mcUiState.mapMode === 'cbR2' || mcUiState.mapMode === 'cbCandR2' || mcUiState.cbRound === 2;
+    const rows = cands
+      .map((c, cIdx) => {
+        const st = isR2 ? d.presR2VoteStats?.[cIdx] : d.presR1VoteStats?.[cIdx];
+        const firstP = isR2 ? d.presR2FirstProb?.[cIdx] : d.presR1FirstProb?.[cIdx];
+        return { c, cIdx, st, firstP };
+      })
+      .filter((x) => (isR2 ? (x.st || (x.firstP || 0) >= 0.1) : true))
+      .sort((a, b) => (b.st?.mean ?? -1) - (a.st?.mean ?? -1) || (b.firstP || 0) - (a.firstP || 0))
+      .slice(0, 4);
+    const mvTop = results.parties[d.topWinnerIdx];
+    const margin = isR2 ? d.presR2ExpectedMargin : d.presR1ExpectedMargin;
+
+    tooltipEl.innerHTML = `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-1">
+          <div>
+            <div class="font-extrabold text-white">${mcEsc(d.name)}</div>
+            <div class="text-[10px] text-slate-400">${d.plate} ${mcEsc(d.provName)}</div>
+          </div>
+          <span class="px-1.5 py-0.5 rounded bg-indigo-900/90 text-indigo-100 font-bold text-[10px]">CB ${isR2 ? '2. Tur' : '1. Tur'}</span>
+        </div>
+        <div class="space-y-1">
+          ${rows.map((x) => `
+            <div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+              <span class="inline-flex items-center gap-1.5 font-bold">
+                <span class="w-2 h-2 rounded-full" style="background:${mcEsc(x.c.color)}"></span>
+                <span>${mcEsc(x.c.name)}</span>
+              </span>
+              <span class="text-slate-300">Oy: <strong class="text-sky-300">${x.st ? mcPct(x.st.mean) : '—'}</strong> · 1.: <strong class="text-white">${mcProb(x.firstP)}</strong></span>
+            </div>
+          `).join('')}
+        </div>
+        <div class="pt-1 border-t border-slate-700/80 flex items-center justify-between text-[10.5px] text-slate-300 tabular-nums">
+          <span>CB Ort. Fark: <strong class="text-white">${mcNum(margin, 1)}p</strong></span>
+          <span>MV: <strong class="text-emerald-300">${mcEsc(mvTop?.short)} (${mcProb(d.firstVoteProb[d.topWinnerIdx])})</strong></span>
+        </div>
+      </div>
+    `;
+    tooltipEl.classList.remove('hidden');
+    if (typeof moveMapTooltip === 'function') moveMapTooltip(event);
+    return;
+  }
+
+  const topWin = d.firstVoteProb
+    .map((prob, pIdx) => ({ p: results.parties[pIdx], prob, st: d.partyStats[pIdx] }))
+    .filter((x) => x.prob >= 0.1 || x.st.mean >= 3)
+    .sort((a, b) => b.prob - a.prob || b.st.mean - a.st.mean)
+    .slice(0, 3);
+
+  let presHtml = '';
+  if (results.presidential && d.presR1FirstProb) {
+    const cands = results.presidential.candidates;
+    let b1 = 0;
+    let b2 = 0;
+    for (let c = 1; c < cands.length; c++) {
+      if (d.presR1FirstProb[c] > d.presR1FirstProb[b1]) b1 = c;
+      if (d.presR2FirstProb[c] > d.presR2FirstProb[b2]) b2 = c;
+    }
+    presHtml = `
+      <div class="pt-1.5 mt-1.5 border-t border-slate-700/80 text-[10.5px] flex items-center justify-between gap-2">
+        <span class="text-slate-300">CB 1T / 2T:</span>
+        <span class="font-bold text-white">${mcEsc(cands[b1]?.name?.split(' ').pop())} ${mcProb(d.presR1FirstProb[b1])} · ${mcEsc(cands[b2]?.name?.split(' ').pop())} ${mcProb(d.presR2FirstProb[b2])}</span>
+      </div>
+    `;
+  }
+
+  tooltipEl.innerHTML = `
+    <div class="space-y-1.5">
+      <div class="border-b border-slate-700/80 pb-1">
+        <div class="font-extrabold text-white">${mcEsc(d.name)}</div>
+        <div class="text-[10px] text-slate-400">${d.plate} ${mcEsc(d.provName)}</div>
+      </div>
+      <div class="space-y-1">
+        ${topWin.map((x) => `
+          <div class="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span class="inline-flex items-center gap-1.5 font-bold">
+              <span class="w-2 h-2 rounded-full" style="background:${mcEsc(x.p.color)}"></span>
+              <span>${mcEsc(x.p.short)}</span>
+            </span>
+            <span class="text-slate-300">1.: <strong class="text-white">${mcProb(x.prob)}</strong> · Oy: <strong class="text-sky-300">${mcPct(x.st.mean)}</strong></span>
+          </div>
+        `).join('')}
+      </div>
+      <div class="pt-1 border-t border-slate-700/80 flex items-center justify-between text-[10.5px] text-slate-300 tabular-nums">
+        <span>Değişim: <strong class="text-amber-300">${mcProb(d.flipProb)}</strong></span>
+        <span>Ort. Fark: <strong class="text-white">${mcNum(d.expectedMargin, 1)}p</strong></span>
+      </div>
+      ${presHtml}
+    </div>
+  `;
+  tooltipEl.classList.remove('hidden');
+  if (typeof moveMapTooltip === 'function') moveMapTooltip(event);
+}
+
+function renderMcMapSidePanel(results) {
+  const panel = document.getElementById('mcMapSidePanel');
+  if (!panel || !results) return;
+
+  const hasDists = Boolean(results.districts && results.districts.length > 0);
+  const showDist = mcUiState.mapSideKind === 'district' && hasDists;
+  const hasPres = Boolean(results.presidential);
+  const isCbSide = mcUiState.electionFocus === 'cb' && hasPres;
+
+  const renderSideElectionBar = () => {
+    if (!hasPres) return '';
+    return `
+      <div class="ui-segmented inline-flex text-[11px] font-bold">
+        <button type="button" data-mc-side-election="mv" class="px-2.5 py-1 rounded-[7px] transition ${!isCbSide ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">🏛️ MV Dağılımı</button>
+        <button type="button" data-mc-side-election="cb" class="px-2.5 py-1 rounded-[7px] transition ${isCbSide ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">🗳️ Cumhurbaşkanlığı</button>
+      </div>
+    `;
+  };
+
+  const bindSideElectionAndCbEvents = (scope) => {
+    panel.querySelectorAll('[data-mc-side-election]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.getAttribute('data-mc-side-election') === 'cb' ? 'cb' : 'mv';
+        if (next === 'cb' && !hasPres) return;
+        mcUiState.electionFocus = next;
+        if (next === 'cb') {
+          if (!String(mcUiState.mapMode).startsWith('cb')) {
+            mcUiState.mapMode = mcUiState.sideCbRound === 2 ? 'cbR2' : 'cbR1';
+          }
+        } else if (String(mcUiState.mapMode).startsWith('cb')) {
+          mcUiState.mapMode = 'winProb';
+        }
+        updateMcMapPanel(false);
+        if ((mcUiState.activeTab === 'provinces' || mcUiState.activeTab === 'districts') && typeof renderMcTabsOnly === 'function') {
+          renderMcTabsOnly();
+        }
+      });
+    });
+
+    panel.querySelectorAll('[data-mc-side-cb-round]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const r = Number(btn.getAttribute('data-mc-side-cb-round')) === 2 ? 2 : 1;
+        mcUiState.sideCbRound = r;
+        mcUiState.cbRound = r;
+        if (mcUiState.mapMode === 'cbR1' || mcUiState.mapMode === 'cbR2') {
+          mcUiState.mapMode = r === 2 ? 'cbR2' : 'cbR1';
+        } else if (mcUiState.mapMode === 'cbCandR1' || mcUiState.mapMode === 'cbCandR2') {
+          mcUiState.mapMode = r === 2 ? 'cbCandR2' : 'cbCandR1';
+        }
+        updateMcMapPanel(false);
+        if ((mcUiState.activeTab === 'provinces' || mcUiState.activeTab === 'districts') && typeof renderMcTabsOnly === 'function') {
+          renderMcTabsOnly();
+        }
+      });
+    });
+
+    const rowAttr = scope === 'district' ? 'data-mc-side-dist-cb-cand' : 'data-mc-side-prov-cb-cand';
+    panel.querySelectorAll(`[${rowAttr}]`).forEach((tr) => {
+      tr.addEventListener('click', () => {
+        const cIdx = Number(tr.getAttribute(rowAttr)) || 0;
+        mcUiState.sideCbCandIdx = cIdx;
+        if (mcUiState.mapMode === 'cbCandR1' || mcUiState.mapMode === 'cbCandR2') {
+          mcUiState.mapCandIdx = cIdx;
+          updateMcMapPanel(false);
+        } else {
+          renderMcMapSidePanel(results);
+        }
+      });
+    });
+
+    document.getElementById('mcSideCbCandSel')?.addEventListener('change', (e) => {
+      const cIdx = Number(e.target.value) || 0;
+      mcUiState.sideCbCandIdx = cIdx;
+      if (mcUiState.mapMode === 'cbCandR1' || mcUiState.mapMode === 'cbCandR2') {
+        mcUiState.mapCandIdx = cIdx;
+        updateMcMapPanel(false);
+      } else {
+        renderMcMapSidePanel(results);
+      }
+    });
+  };
+
+  if (showDist) {
+    if (mcUiState.selectedDistrictIdx >= results.districts.length) mcUiState.selectedDistrictIdx = 0;
+    const sel = results.districts[mcUiState.selectedDistrictIdx] || results.districts[0];
+    if (mcUiState.selectedDistPartyIdx >= results.parties.length) mcUiState.selectedDistPartyIdx = 0;
+    const selPartyMeta = results.parties[mcUiState.selectedDistPartyIdx];
+    const distHist = buildMcRegionVoteHistogram(results, 'district', sel.globalIdx, mcUiState.selectedDistPartyIdx, 18);
+    const selPartyStat = sel.partyStats[mcUiState.selectedDistPartyIdx];
+    const selParties = sel.partyStats
+      .map((st, pIdx) => ({ meta: results.parties[pIdx], st, firstProb: sel.firstVoteProb[pIdx] }))
+      .filter((x) => x.st.max > 0.05)
+      .sort((a, b) => b.st.mean - a.st.mean);
+
+    const provDists = results.districts.filter((d) => d.provIdx === sel.provIdx);
+
+    if (isCbSide) {
+      const cands = results.presidential.candidates;
+      if (mcUiState.sideCbCandIdx >= cands.length) mcUiState.sideCbCandIdx = 0;
+      const round = mcUiState.sideCbRound === 2 ? 2 : 1;
+      const selCandIdx = mcUiState.sideCbCandIdx;
+      const selCand = cands[selCandIdx] || cands[0];
+      const cbDistMargin = round === 2 ? sel.presR2ExpectedMargin : sel.presR1ExpectedMargin;
+      const candRows = cands
+        .map((c, cIdx) => ({
+          c,
+          cIdx,
+          st: round === 2 ? sel.presR2VoteStats?.[cIdx] : sel.presR1VoteStats?.[cIdx],
+          firstProb: (round === 2 ? sel.presR2FirstProb?.[cIdx] : sel.presR1FirstProb?.[cIdx]) || 0,
+          appearProb: round === 2 ? (sel.presR2AppearProb?.[cIdx] || 0) : 100,
+        }))
+        .sort((a, b) => (b.st?.mean ?? -1) - (a.st?.mean ?? -1) || b.firstProb - a.firstProb);
+
+      const selCbStat = round === 2 ? sel.presR2VoteStats?.[selCandIdx] : sel.presR1VoteStats?.[selCandIdx];
+      const selCbHist = typeof buildMcRegionPresVoteHistogram === 'function'
+        ? buildMcRegionPresVoteHistogram(results, 'district', sel.globalIdx, selCandIdx, round, 18)
+        : { bins: [] };
+      const topMvParties = selParties.slice(0, 3);
+
+      panel.innerHTML = `
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200/80 text-[10px] font-bold">İlçe</span>
+                <h4 class="text-sm font-extrabold text-slate-900">${mcEsc(sel.name)}</h4>
+                <span class="text-xs font-semibold text-slate-500">(${sel.plate} ${mcEsc(sel.provName)})</span>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                Seçmen ağırlığı: ${mcInt(sel.votes)} · CB ${round}. Tur ort. fark: ${mcNum(cbDistMargin, 1)} puan
+              </p>
+            </div>
+            <button type="button" id="mcSideBackToProvBtn" data-prov-idx="${sel.provIdx}" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 transition shrink-0">
+              ← ${sel.plate} ${mcEsc(sel.provName)}
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            ${renderSideElectionBar()}
+            <div class="ui-segmented inline-flex text-[11px] font-bold">
+              <button type="button" data-mc-side-cb-round="1" class="px-2.5 py-1 rounded-[7px] transition ${round === 1 ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">1. Tur</button>
+              <button type="button" data-mc-side-cb-round="2" class="px-2.5 py-1 rounded-[7px] transition ${round === 2 ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">2. Tur</button>
+            </div>
+          </div>
+
+          ${provDists.length > 1 ? `
+            <div class="flex items-center gap-2 text-[11px]">
+              <span class="font-bold text-slate-600 shrink-0">İlçe Değiştir:</span>
+              <select id="mcSideDistQuickSel" class="flex-1 px-2 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold bg-white">
+                ${provDists.map((d) => `<option value="${d.globalIdx}" ${d.globalIdx === sel.globalIdx ? 'selected' : ''}>${mcEsc(d.name)}</option>`).join('')}
+              </select>
+            </div>
+          ` : ''}
+
+          <div class="overflow-x-auto max-h-[240px] overflow-y-auto custom-scroll border border-slate-200/90 rounded-[10px]">
+            <table class="w-full text-[11.5px] text-left border-collapse tabular-nums">
+              <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
+                <tr>
+                  <th class="py-1.5 px-2.5">Aday</th>
+                  <th class="py-1.5 px-2 text-right">Oy Ort ± SS</th>
+                  <th class="py-1.5 px-2 text-right">Medyan (P5–P95)</th>
+                  ${round === 2 ? '<th class="py-1.5 px-2 text-center">2T %</th>' : ''}
+                  <th class="py-1.5 px-2 text-center">1. %</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${candRows.map(({ c, cIdx, st, firstProb, appearProb }) => `
+                  <tr data-mc-side-dist-cb-cand="${cIdx}" class="cursor-pointer ${cIdx === selCandIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                    <td class="py-1.5 px-2.5 font-bold text-slate-900">
+                      <span class="inline-flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full" style="background:${mcEsc(c.color)}"></span>
+                        <span>${mcEsc(c.name)}</span>
+                      </span>
+                    </td>
+                    <td class="py-1.5 px-2 text-right">${st ? `${mcPct(st.mean)} <span class="text-slate-400">±${mcNum(st.sd, 1)}</span>` : '—'}</td>
+                    <td class="py-1.5 px-2 text-right">${st ? `${mcPct(st.p50)} <span class="text-slate-400">(${st.p5.toFixed(1)}–${st.p95.toFixed(1)})</span>` : '—'}</td>
+                    ${round === 2 ? `<td class="py-1.5 px-2 text-center text-slate-600">${mcProb(appearProb)}</td>` : ''}
+                    <td class="py-1.5 px-2 text-center font-bold">${mcProb(firstProb)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-slate-900">${mcEsc(selCand?.name)} · ${round}. Tur İlçe Oy Dağılımı</span>
+              <select id="mcSideCbCandSel" class="px-2 py-0.5 rounded-lg border border-slate-200/90 text-[11px] font-semibold bg-white">
+                ${cands.map((c, cIdx) => `<option value="${cIdx}" ${cIdx === selCandIdx ? 'selected' : ''}>${mcEsc(c.name)}</option>`).join('')}
+              </select>
+            </div>
+            ${selCbStat && selCbHist.bins?.length > 0 ? renderMcHistogramSvg(selCbHist, selCand?.color || '#4f46e5', [
+              { label: 'P5', val: selCbStat.p5, text: mcPct(selCbStat.p5) },
+              { label: 'Medyan', val: selCbStat.p50, text: mcPct(selCbStat.p50) },
+              { label: 'Ort.', val: selCbStat.mean, text: mcPct(selCbStat.mean) },
+              { label: 'P95', val: selCbStat.p95, text: mcPct(selCbStat.p95) },
+            ], 96) : `<div class="text-[11px] text-slate-400 py-4 text-center border border-slate-200/70 rounded-lg bg-slate-50">Bu aday 2. tura kalmadığı için ilçe oy dağılımı oluşmadı.</div>`}
+          </div>
+
+          <div class="pt-2 border-t border-slate-100 space-y-1">
+            <div class="text-xs font-extrabold text-slate-900">Milletvekili İlçe Özeti</div>
+            <div class="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+              ${topMvParties.map((x) => `
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200/80">
+                  <span class="w-2 h-2 rounded-full" style="background:${mcEsc(x.meta.color)}"></span>
+                  <span class="font-bold text-slate-800">${mcEsc(x.meta.short)}</span>
+                  <span class="text-slate-600">${mcPct(x.st.mean)} (1.: ${mcProb(x.firstProb)})</span>
+                </span>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('mcSideBackToProvBtn')?.addEventListener('click', (e) => {
+        const pIdx = Number(e.currentTarget.getAttribute('data-prov-idx')) || 0;
+        handleMcMapProvinceClick(pIdx);
+      });
+      document.getElementById('mcSideDistQuickSel')?.addEventListener('change', (e) => {
+        handleMcMapDistrictClick(Number(e.target.value) || 0);
+      });
+      bindSideElectionAndCbEvents('district');
+      return;
+    }
+
+    panel.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200/80 text-[10px] font-bold">İlçe</span>
+              <h4 class="text-sm font-extrabold text-slate-900">${mcEsc(sel.name)}</h4>
+              <span class="text-xs font-semibold text-slate-500">(${sel.plate} ${mcEsc(sel.provName)})</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+              Seçmen ağırlığı: ${mcInt(sel.votes)} · 2023'ten değişim: ${mcProb(sel.flipProb)} · Ort. fark: ${mcNum(sel.expectedMargin, 1)}p
+            </p>
+          </div>
+          <button type="button" id="mcSideBackToProvBtn" data-prov-idx="${sel.provIdx}" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 transition shrink-0">
+            ← ${sel.plate} ${mcEsc(sel.provName)}
+          </button>
+        </div>
+
+        ${hasPres ? `<div class="flex items-center justify-between gap-2">${renderSideElectionBar()}</div>` : ''}
+
+        ${provDists.length > 1 ? `
+          <div class="flex items-center gap-2 text-[11px]">
+            <span class="font-bold text-slate-600 shrink-0">İlçe Değiştir:</span>
+            <select id="mcSideDistQuickSel" class="flex-1 px-2 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold bg-white">
+              ${provDists.map((d) => `<option value="${d.globalIdx}" ${d.globalIdx === sel.globalIdx ? 'selected' : ''}>${mcEsc(d.name)}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+
+        <div class="overflow-x-auto max-h-[240px] overflow-y-auto custom-scroll border border-slate-200/90 rounded-[10px]">
+          <table class="w-full text-[11.5px] text-left border-collapse tabular-nums">
+            <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
+              <tr>
+                <th class="py-1.5 px-2.5">Parti</th>
+                <th class="py-1.5 px-2 text-right">Oy Ort ± SS</th>
+                <th class="py-1.5 px-2 text-right">Medyan (P5–P95)</th>
+                <th class="py-1.5 px-2 text-center">1. %</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${selParties.map(({ meta, st, firstProb }) => `
+                <tr data-mc-side-dist-party="${meta.idx}" class="cursor-pointer ${meta.idx === mcUiState.selectedDistPartyIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                  <td class="py-1.5 px-2.5 font-bold text-slate-900">
+                    <span class="inline-flex items-center gap-1">
+                      <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
+                      <span>${mcEsc(meta.short)}</span>
+                    </span>
+                  </td>
+                  <td class="py-1.5 px-2 text-right">${mcPct(st.mean)} <span class="text-slate-400">±${mcNum(st.sd, 1)}</span></td>
+                  <td class="py-1.5 px-2 text-right">${mcPct(st.p50)} <span class="text-slate-400">(${st.p5.toFixed(1)}–${st.p95.toFixed(1)})</span></td>
+                  <td class="py-1.5 px-2 text-center font-bold">${mcProb(firstProb)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+
+        ${selPartyStat ? renderMcHistogramSvg(distHist, selPartyMeta?.color || '#4f46e5', [
+          { label: `${selPartyMeta?.short} P5`, val: selPartyStat.p5, text: mcPct(selPartyStat.p5) },
+          { label: 'Medyan', val: selPartyStat.p50, text: mcPct(selPartyStat.p50) },
+          { label: 'P95', val: selPartyStat.p95, text: mcPct(selPartyStat.p95) },
+        ], 96) : ''}
+
+        ${results.presidential && sel.presR1FirstProb ? `
+          <div class="pt-2 border-t border-slate-100 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-extrabold text-slate-900">Cumhurbaşkanlığı İlçe Özeti</div>
+              <button type="button" data-mc-side-election="cb" class="text-[11px] font-bold text-indigo-700 hover:underline">CB Detayı →</button>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+              <div class="ui-subcard p-2">
+                <div class="font-bold text-slate-500 mb-1">1. Tur</div>
+                ${results.presidential.candidates.map((c, cIdx) => `
+                  <div class="flex items-center justify-between">
+                    <span class="font-semibold text-slate-800">${mcEsc(c.name)}</span>
+                    <span class="font-bold">${mcProb(sel.presR1FirstProb[cIdx])}</span>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="ui-subcard p-2">
+                <div class="font-bold text-slate-500 mb-1">2. Tur</div>
+                ${results.presidential.candidates.map((c, cIdx) => {
+                  const pr2 = sel.presR2FirstProb?.[cIdx] || 0;
+                  if (pr2 < 0.05) return '';
+                  return `<div class="flex items-center justify-between">
+                    <span class="font-semibold text-slate-800">${mcEsc(c.name)}</span>
+                    <span class="font-bold">${mcProb(pr2)}</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    document.getElementById('mcSideBackToProvBtn')?.addEventListener('click', (e) => {
+      const pIdx = Number(e.currentTarget.getAttribute('data-prov-idx')) || 0;
+      handleMcMapProvinceClick(pIdx);
+    });
+    document.getElementById('mcSideDistQuickSel')?.addEventListener('change', (e) => {
+      handleMcMapDistrictClick(Number(e.target.value) || 0);
+    });
+    panel.querySelectorAll('[data-mc-side-dist-party]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        mcUiState.selectedDistPartyIdx = Number(tr.getAttribute('data-mc-side-dist-party')) || 0;
+        renderMcMapSidePanel(results);
+      });
+    });
+    bindSideElectionAndCbEvents('district');
+    return;
+  }
+
+  // İl / Seçim Çevresi Görünümü
+  const isConst = mcUiState.regionScope === 'constituency';
+  const list = isConst ? results.constituencies : results.provinces;
+  if (mcUiState.selectedRegionIdx >= list.length) mcUiState.selectedRegionIdx = 0;
+  const sel = list[mcUiState.selectedRegionIdx] || list[0];
+  const provObj = isConst ? results.provinces.find((p) => p.id === sel.provId) || results.provinces[0] : sel;
+  const provConsts = results.constituencies.filter((c) => c.provId === provObj.id);
+  const provDists = hasDists ? results.districts.filter((d) => d.provId === provObj.id) : [];
+
+  const selParties = sel.partyStats
+    .map((st, pIdx) => ({ meta: results.parties[pIdx], st, firstProb: sel.firstVoteProb[pIdx] }))
+    .filter((x) => x.st.voteStats.max > 0.05 || x.st.probAtLeast1 > 0.05)
+    .sort((a, b) => b.st.voteStats.mean - a.st.voteStats.mean);
+
+  if (mcUiState.selectedRegionPartyIdx >= results.parties.length) mcUiState.selectedRegionPartyIdx = 0;
+  const selPartyMeta = results.parties[mcUiState.selectedRegionPartyIdx];
+  const regHist = buildMcRegionVoteHistogram(results, isConst ? 'constituency' : 'province', sel.idx, mcUiState.selectedRegionPartyIdx, 20);
+  const selPartyStat = sel.partyStats[mcUiState.selectedRegionPartyIdx];
+  const provPresRow = results.presidential ? results.presidential.provPres[provObj.idx] : null;
+  const isZoomedOnThisProv = mcUiState.zoomedProvId === provObj.id && mcUiState.mapLevel === 'province';
+
+  if (isCbSide && provPresRow) {
+    const cands = results.presidential.candidates;
+    if (mcUiState.sideCbCandIdx >= cands.length) mcUiState.sideCbCandIdx = 0;
+    const round = mcUiState.sideCbRound === 2 ? 2 : 1;
+    const selCandIdx = mcUiState.sideCbCandIdx;
+    const selCand = cands[selCandIdx] || cands[0];
+    const cbProvMargin = round === 2 ? provPresRow.r2ExpectedMargin : provPresRow.r1ExpectedMargin;
+    const candRows = cands
+      .map((c, cIdx) => ({
+        c,
+        cIdx,
+        st: round === 2 ? provPresRow.r2VoteStats?.[cIdx] : provPresRow.r1VoteStats?.[cIdx],
+        firstProb: (round === 2 ? provPresRow.r2FirstProb?.[cIdx] : provPresRow.r1FirstProb?.[cIdx]) || 0,
+        appearProb: round === 2 ? (provPresRow.r2AppearProb?.[cIdx] || 0) : 100,
+      }))
+      .sort((a, b) => (b.st?.mean ?? -1) - (a.st?.mean ?? -1) || b.firstProb - a.firstProb);
+
+    const selCbStat = round === 2 ? provPresRow.r2VoteStats?.[selCandIdx] : provPresRow.r1VoteStats?.[selCandIdx];
+    const selCbHist = typeof buildMcRegionPresVoteHistogram === 'function'
+      ? buildMcRegionPresVoteHistogram(results, 'province', provObj.idx, selCandIdx, round, 18)
+      : { bins: [] };
+    const topMvParties = provObj.partyStats
+      .map((st, pIdx) => ({ meta: results.parties[pIdx], st, firstProb: provObj.firstVoteProb[pIdx] }))
+      .filter((x) => x.st.voteStats.max > 0.05 || x.st.probAtLeast1 > 0.05)
+      .sort((a, b) => b.st.voteStats.mean - a.st.voteStats.mean)
+      .slice(0, 3);
+
+    panel.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <h4 class="text-sm font-extrabold text-slate-900">${provObj.plate} ${mcEsc(provObj.name)}</h4>
+              <span class="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-bold">CB İl Geneli</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+              CB ${round}. Tur ort. fark: ${mcNum(cbProvMargin, 1)} puan${isConst ? ' · (CB sonuçları il genelindedir)' : ''}
+            </p>
+          </div>
+          ${isZoomedOnThisProv ? `
+            <button type="button" id="mcSideUnzoomBtn" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 transition shrink-0">
+              ← Tüm Türkiye
+            </button>
+          ` : `
+            <button type="button" id="mcSideZoomProvBtn" data-prov-idx="${provObj.idx}" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 transition shrink-0">
+              🔍 İlçelerini Göster
+            </button>
+          `}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          ${renderSideElectionBar()}
+          <div class="ui-segmented inline-flex text-[11px] font-bold">
+            <button type="button" data-mc-side-cb-round="1" class="px-2.5 py-1 rounded-[7px] transition ${round === 1 ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">1. Tur</button>
+            <button type="button" data-mc-side-cb-round="2" class="px-2.5 py-1 rounded-[7px] transition ${round === 2 ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">2. Tur</button>
+          </div>
+        </div>
+
+        ${provDists.length > 0 ? `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold text-slate-600">İlçeye Git:</span>
+            <select id="mcSideJumpDistSel" class="px-2 py-1 rounded-lg border border-slate-200/90 text-[11px] font-semibold bg-white flex-1 max-w-[220px]">
+              <option value="">İlçe detayı seçin (${provDists.length})...</option>
+              ${provDists.map((d) => `<option value="${d.globalIdx}">${mcEsc(d.name)}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+
+        <div class="overflow-x-auto max-h-[245px] overflow-y-auto custom-scroll border border-slate-200/90 rounded-[10px]">
+          <table class="w-full text-[11.5px] text-left border-collapse tabular-nums">
+            <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
+              <tr>
+                <th class="py-1.5 px-2.5">Aday</th>
+                <th class="py-1.5 px-2 text-right">Oy Ort ± SS</th>
+                <th class="py-1.5 px-2 text-right">Medyan (P5–P95)</th>
+                ${round === 2 ? '<th class="py-1.5 px-2 text-center">2T %</th>' : ''}
+                <th class="py-1.5 px-2 text-center">1. %</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${candRows.map(({ c, cIdx, st, firstProb, appearProb }) => `
+                <tr data-mc-side-prov-cb-cand="${cIdx}" class="cursor-pointer ${cIdx === selCandIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                  <td class="py-1.5 px-2.5 font-bold text-slate-900">
+                    <span class="inline-flex items-center gap-1.5">
+                      <span class="w-2 h-2 rounded-full" style="background:${mcEsc(c.color)}"></span>
+                      <span>${mcEsc(c.name)}</span>
+                    </span>
+                  </td>
+                  <td class="py-1.5 px-2 text-right">${st ? `${mcPct(st.mean)} <span class="text-slate-400">±${mcNum(st.sd, 1)}</span>` : '—'}</td>
+                  <td class="py-1.5 px-2 text-right">${st ? `${mcPct(st.p50)} <span class="text-slate-400">(${st.p5.toFixed(1)}–${st.p95.toFixed(1)})</span>` : '—'}</td>
+                  ${round === 2 ? `<td class="py-1.5 px-2 text-center text-slate-600">${mcProb(appearProb)}</td>` : ''}
+                  <td class="py-1.5 px-2 text-center font-bold">${mcProb(firstProb)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold text-slate-900">${mcEsc(selCand?.name)} · ${round}. Tur İl Oy Dağılımı</span>
+            <select id="mcSideCbCandSel" class="px-2 py-0.5 rounded-lg border border-slate-200/90 text-[11px] font-semibold bg-white">
+              ${cands.map((c, cIdx) => `<option value="${cIdx}" ${cIdx === selCandIdx ? 'selected' : ''}>${mcEsc(c.name)}</option>`).join('')}
+            </select>
+          </div>
+          ${selCbStat && selCbHist.bins?.length > 0 ? renderMcHistogramSvg(selCbHist, selCand?.color || '#4f46e5', [
+            { label: 'P5', val: selCbStat.p5, text: mcPct(selCbStat.p5) },
+            { label: 'Medyan', val: selCbStat.p50, text: mcPct(selCbStat.p50) },
+            { label: 'Ort.', val: selCbStat.mean, text: mcPct(selCbStat.mean) },
+            { label: 'P95', val: selCbStat.p95, text: mcPct(selCbStat.p95) },
+          ], 92) : `<div class="text-[11px] text-slate-400 py-4 text-center border border-slate-200/70 rounded-lg bg-slate-50">Bu aday 2. tura kalmadığı için il oy dağılımı oluşmadı.</div>`}
+        </div>
+
+        <div class="pt-2 border-t border-slate-100 space-y-1">
+          <div class="text-xs font-extrabold text-slate-900">Milletvekili İl Özeti (${provObj.mv} MV)</div>
+          <div class="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+            ${topMvParties.map((x) => `
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200/80">
+                <span class="w-2 h-2 rounded-full" style="background:${mcEsc(x.meta.color)}"></span>
+                <span class="font-bold text-slate-800">${mcEsc(x.meta.short)}</span>
+                <span class="text-slate-600">${mcNum(x.st.seatMean, 1)} MV (1.: ${mcProb(x.firstProb)})</span>
+              </span>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('mcSideUnzoomBtn')?.addEventListener('click', () => resetMcMapZoom(true));
+    document.getElementById('mcSideZoomProvBtn')?.addEventListener('click', (e) => {
+      const pIdx = Number(e.currentTarget.getAttribute('data-prov-idx')) || 0;
+      handleMcMapProvinceClick(pIdx);
+    });
+    document.getElementById('mcSideJumpDistSel')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === '') return;
+      handleMcMapDistrictClick(Number(val) || 0);
+    });
+    bindSideElectionAndCbEvents('province');
+    return;
+  }
+
+  panel.innerHTML = `
+    <div class="space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <h4 class="text-sm font-extrabold text-slate-900">${sel.plate} ${mcEsc(sel.name)}</h4>
+            <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">${sel.mv} MV</span>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+            Beklenen 1.–2. farkı: ${mcNum(sel.expectedMargin, 1)} puan${!isConst ? ` · 2023'ten değişim: ${mcProb(sel.flipProb)}` : ''}
+          </p>
+        </div>
+        ${isZoomedOnThisProv ? `
+          <button type="button" id="mcSideUnzoomBtn" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 transition shrink-0">
+            ← Tüm Türkiye
+          </button>
+        ` : `
+          <button type="button" id="mcSideZoomProvBtn" data-prov-idx="${provObj.idx}" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 transition shrink-0">
+            🔍 İlçelerini Göster
+          </button>
+        `}
+      </div>
+
+      ${hasPres ? `<div class="flex items-center justify-between gap-2">${renderSideElectionBar()}</div>` : ''}
+
+      ${(provConsts.length > 1 || provDists.length > 0) ? `
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          ${provConsts.length > 1 ? `
+            <div class="flex flex-wrap items-center gap-1">
+              <button type="button" data-mc-side-prov-gen="${provObj.idx}" class="px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${!isConst ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200/80 hover:bg-slate-100'}">İl Geneli</button>
+              ${provConsts.map((cu, rIdx) => `
+                <button type="button" data-mc-side-const="${cu.idx}" class="px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition ${isConst && sel.idx === cu.idx ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200/80 hover:bg-slate-100'}">${rIdx + 1}. Bölge</button>
+              `).join('')}
+            </div>
+          ` : '<span></span>'}
+          ${provDists.length > 0 ? `
+            <select id="mcSideJumpDistSel" class="px-2 py-1 rounded-lg border border-slate-200/90 text-[11px] font-semibold bg-white max-w-[180px]">
+              <option value="">İlçe detayına git (${provDists.length})...</option>
+              ${provDists.map((d) => `<option value="${d.globalIdx}">${mcEsc(d.name)}</option>`).join('')}
+            </select>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      <div class="overflow-x-auto max-h-[245px] overflow-y-auto custom-scroll border border-slate-200/90 rounded-[10px]">
+        <table class="w-full text-[11.5px] text-left border-collapse tabular-nums">
+          <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
+            <tr>
+              <th class="py-1.5 px-2">Parti</th>
+              <th class="py-1.5 px-1.5 text-right">Oy Med. (P5–P95)</th>
+              <th class="py-1.5 px-1.5 text-center">1. %</th>
+              <th class="py-1.5 px-1.5 text-right">Ort. MV</th>
+              <th class="py-1.5 px-1.5 text-center">≥1 MV</th>
+              <th class="py-1.5 px-1.5 text-center">≥2 MV</th>
+              <th class="py-1.5 px-1.5 text-center">≥3 MV</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${selParties.map(({ meta, st, firstProb }) => `
+              <tr data-mc-side-reg-party="${meta.idx}" class="cursor-pointer ${meta.idx === mcUiState.selectedRegionPartyIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                <td class="py-1.5 px-2 font-bold text-slate-900">
+                  <span class="inline-flex items-center gap-1">
+                    <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
+                    <span>${mcEsc(meta.short)}</span>
+                  </span>
+                </td>
+                <td class="py-1.5 px-1.5 text-right">${mcPct(st.voteStats.p50)} <span class="text-slate-400">(${st.voteStats.p5.toFixed(1)}–${st.voteStats.p95.toFixed(1)})</span></td>
+                <td class="py-1.5 px-1.5 text-center font-semibold">${mcProb(firstProb)}</td>
+                <td class="py-1.5 px-1.5 text-right font-bold">${mcNum(st.seatMean, 2)}</td>
+                <td class="py-1.5 px-1.5 text-center"><span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${mcToneBadgeClass(st.probAtLeast1)}">${mcProb(st.probAtLeast1)}</span></td>
+                <td class="py-1.5 px-1.5 text-center text-slate-600">${sel.mv >= 2 ? mcProb(st.probAtLeast2) : '—'}</td>
+                <td class="py-1.5 px-1.5 text-center text-slate-600">${sel.mv >= 3 ? mcProb(st.probAtLeast3) : '—'}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-extrabold text-slate-900">${mcEsc(selPartyMeta?.short)} · Vekil Olasılıkları (PMF)</span>
+          <select id="mcSideRegPartySel" class="px-2 py-0.5 rounded-lg border border-slate-200/90 text-[11px] font-semibold bg-white">
+            ${results.parties.map((p) => `<option value="${p.idx}" ${p.idx === mcUiState.selectedRegionPartyIdx ? 'selected' : ''}>${mcEsc(p.short || p.name)}</option>`).join('')}
+          </select>
+        </div>
+
+        ${selPartyStat ? `
+          <div class="flex flex-wrap gap-1 tabular-nums">
+            ${selPartyStat.seatPmf.map((prob, k) => {
+              if (prob <= 0 && k > 0) return '';
+              return `<div class="px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${prob >= 10 ? 'bg-indigo-50 border-indigo-200 text-indigo-900' : 'bg-slate-50 border-slate-200/80 text-slate-600'}">${k} MV: ${mcProb(prob)}</div>`;
+            }).join('')}
+          </div>
+          ${renderMcHistogramSvg(regHist, selPartyMeta?.color || '#4f46e5', [
+            { label: 'P5', val: selPartyStat.voteStats.p5, text: mcPct(selPartyStat.voteStats.p5) },
+            { label: 'Medyan', val: selPartyStat.voteStats.p50, text: mcPct(selPartyStat.voteStats.p50) },
+            { label: 'P95', val: selPartyStat.voteStats.p95, text: mcPct(selPartyStat.voteStats.p95) },
+          ], 86)}
+        ` : ''}
+      </div>
+
+      ${provPresRow && !isConst ? `
+        <div class="pt-2 border-t border-slate-100 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-extrabold text-slate-900">Cumhurbaşkanlığı İl Özeti</div>
+            <button type="button" data-mc-side-election="cb" class="text-[11px] font-bold text-indigo-700 hover:underline">CB Detayı →</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+            <div class="ui-subcard p-2">
+              <div class="font-bold text-slate-500 mb-1">1. Tur</div>
+              ${results.presidential.candidates.map((c, cIdx) => `
+                <div class="flex items-center justify-between">
+                  <span class="font-semibold text-slate-800">${mcEsc(c.name)}</span>
+                  <span class="font-bold">${mcProb(provPresRow.r1FirstProb[cIdx])}</span>
+                </div>
+              `).join('')}
+            </div>
+            <div class="ui-subcard p-2">
+              <div class="font-bold text-slate-500 mb-1">2. Tur</div>
+              ${results.presidential.candidates.map((c, cIdx) => {
+                const pr2 = provPresRow.r2FirstProb[cIdx];
+                if (pr2 < 0.05) return '';
+                return `<div class="flex items-center justify-between">
+                  <span class="font-semibold text-slate-800">${mcEsc(c.name)}</span>
+                  <span class="font-bold">${mcProb(pr2)}</span>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  document.getElementById('mcSideUnzoomBtn')?.addEventListener('click', () => resetMcMapZoom(true));
+  document.getElementById('mcSideZoomProvBtn')?.addEventListener('click', (e) => {
+    const pIdx = Number(e.currentTarget.getAttribute('data-prov-idx')) || 0;
+    handleMcMapProvinceClick(pIdx);
+  });
+  panel.querySelectorAll('[data-mc-side-prov-gen]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mcUiState.regionScope = 'province';
+      mcUiState.selectedRegionIdx = Number(btn.getAttribute('data-mc-side-prov-gen')) || 0;
+      mcUiState.mapSideKind = 'province';
+      updateMcMapPanel(false);
+      if (mcUiState.activeTab === 'provinces') renderMcTabsOnly();
+    });
+  });
+  panel.querySelectorAll('[data-mc-side-const]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cIdx = Number(btn.getAttribute('data-mc-side-const')) || 0;
+      const cu = results.constituencies[cIdx];
+      const needZoom = Boolean(cu && (mcUiState.mapLevel !== 'province' || mcUiState.zoomedProvId !== cu.provId));
+      mcUiState.regionScope = 'constituency';
+      mcUiState.selectedRegionIdx = cIdx;
+      mcUiState.mapLevel = 'province';
+      mcUiState.mapSideKind = 'province';
+      if (cu) mcUiState.zoomedProvId = cu.provId;
+      updateMcMapPanel(needZoom);
+      if (mcUiState.activeTab === 'provinces') renderMcTabsOnly();
+    });
+  });
+  document.getElementById('mcSideJumpDistSel')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (val === '') return;
+    handleMcMapDistrictClick(Number(val) || 0);
+  });
+  panel.querySelectorAll('[data-mc-side-reg-party]').forEach((tr) => {
+    tr.addEventListener('click', () => {
+      mcUiState.selectedRegionPartyIdx = Number(tr.getAttribute('data-mc-side-reg-party')) || 0;
+      renderMcMapSidePanel(results);
+    });
+  });
+  document.getElementById('mcSideRegPartySel')?.addEventListener('change', (e) => {
+    mcUiState.selectedRegionPartyIdx = Number(e.target.value) || 0;
+    renderMcMapSidePanel(results);
+  });
+  bindSideElectionAndCbEvents('province');
+}
+
+function updateMcMapPanel(shouldZoom = false) {
+  const slot = document.getElementById('mcMapSectionSlot');
+  if (!slot) return;
+  const results = MC_GLOBAL_RUN_STATE.lastResults;
+  if (!results) {
+    slot.classList.add('hidden');
+    return;
+  }
+  slot.classList.remove('hidden');
+  ensureMcMapShell(slot);
+
+  const hasDists = Boolean(results.districts && results.districts.length > 0);
+  if (mcUiState.mapLevel === 'district' && !hasDists) {
+    mcUiState.mapLevel = 'province';
+  }
+  const isDist = mcUiState.mapLevel === 'district' && hasDists;
+  const hasPres = Boolean(results.presidential);
+  if (String(mcUiState.mapMode).startsWith('cb') && !hasPres) {
+    mcUiState.mapMode = 'winProb';
+    mcUiState.electionFocus = 'mv';
+  }
+  if (isDist && mcUiState.mapMode === 'partySeat') {
+    mcUiState.mapMode = 'partyVote';
+  }
+
+  const zoomedPid = !isDist && mcUiState.zoomedProvId ? Number(mcUiState.zoomedProvId) : null;
+  const zoomedProvObj = zoomedPid ? results.provinces.find((p) => p.id === zoomedPid) : null;
+
+  const provBtn = document.getElementById('mcMapLevelProvBtn');
+  const distBtn = document.getElementById('mcMapLevelDistBtn');
+  if (provBtn && distBtn) {
+    provBtn.className = `px-2.5 py-1 rounded-[7px] transition ${!isDist ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`;
+    distBtn.className = `px-2.5 py-1 rounded-[7px] transition ${isDist ? 'bg-white text-slate-900 shadow-xs' : hasDists ? 'text-slate-600' : 'text-slate-400'}`;
+  }
+
+  const mvElBtn = document.getElementById('mcMapElectionMvBtn');
+  const cbElBtn = document.getElementById('mcMapElectionCbBtn');
+  if (mvElBtn && cbElBtn) {
+    const isCbActive = mcUiState.electionFocus === 'cb' && hasPres;
+    mvElBtn.className = `px-2.5 py-1 rounded-[7px] transition ${!isCbActive ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}`;
+    cbElBtn.className = `px-2.5 py-1 rounded-[7px] transition ${isCbActive ? 'bg-white text-slate-900 shadow-xs' : hasPres ? 'text-slate-600' : 'text-slate-400 cursor-not-allowed'}`;
+    cbElBtn.disabled = !hasPres;
+  }
+
+  const activeConstObj =
+    mcUiState.regionScope === 'constituency' ? results.constituencies[mcUiState.selectedRegionIdx] || null : null;
+  const activeRegionDistSet =
+    activeConstObj && zoomedPid && Number(activeConstObj.provId) === Number(zoomedPid)
+      ? new Set(activeConstObj.districtGlobalIndices || [])
+      : null;
+
+  const backBtn = document.getElementById('mcMapBackTurkeyBtn');
+  const focusBadge = document.getElementById('mcMapFocusedProvBadge');
+  if (backBtn) backBtn.classList.toggle('hidden', !zoomedProvObj);
+  if (focusBadge) {
+    focusBadge.classList.toggle('hidden', !zoomedProvObj);
+    if (zoomedProvObj) {
+      focusBadge.textContent = activeRegionDistSet
+        ? `${activeConstObj.plate} ${activeConstObj.name} İlçeleri`
+        : `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçeleri`;
+    }
+  }
+
+  const modeSel = document.getElementById('mcMapModeSel');
+  if (modeSel) {
+    const seatOpt = modeSel.querySelector('option[value="partySeat"]');
+    if (seatOpt) seatOpt.disabled = isDist;
+    ['cbR1', 'cbR2', 'cbCandR1', 'cbCandR2', 'cbMargin'].forEach((val) => {
+      const opt = modeSel.querySelector(`option[value="${val}"]`);
+      if (opt) opt.disabled = !hasPres;
+    });
+    modeSel.value = mcUiState.mapMode;
+  }
+
+  const partySel = document.getElementById('mcMapPartySel');
+  const needPartySel = mcUiState.mapMode === 'partySeat' || mcUiState.mapMode === 'partyVote';
+  if (partySel) {
+    partySel.classList.toggle('hidden', !needPartySel);
+    if (mcUiState.mapPartyIdx >= results.parties.length) mcUiState.mapPartyIdx = 0;
+    partySel.innerHTML = results.parties
+      .map((p) => `<option value="${p.idx}" ${p.idx === mcUiState.mapPartyIdx ? 'selected' : ''}>${mcEsc(p.short || p.name)}</option>`)
+      .join('');
+  }
+
+  const candSel = document.getElementById('mcMapCandSel');
+  const needCandSel = hasPres && (mcUiState.mapMode === 'cbCandR1' || mcUiState.mapMode === 'cbCandR2');
+  if (candSel) {
+    candSel.classList.toggle('hidden', !needCandSel);
+    if (hasPres) {
+      const cands = results.presidential.candidates;
+      if (mcUiState.mapCandIdx >= cands.length) mcUiState.mapCandIdx = 0;
+      candSel.innerHTML = cands
+        .map((c, cIdx) => `<option value="${cIdx}" ${cIdx === mcUiState.mapCandIdx ? 'selected' : ''}>${mcEsc(c.name)}</option>`)
+        .join('');
+    }
+  }
+
+  const wrap = document.getElementById('mcMapCanvasWrap');
+  const collapseBtn = document.getElementById('mcMapToggleCollapseBtn');
+  if (wrap) wrap.classList.toggle('hidden', mcUiState.mapCollapsed);
+  if (collapseBtn) collapseBtn.textContent = mcUiState.mapCollapsed ? 'Haritayı Göster' : 'Gizle';
+  if (mcUiState.mapCollapsed || !mcMapRuntime.initialized) return;
+
+  const mode = mcUiState.mapMode;
+  const partyIdx = mcUiState.mapPartyIdx;
+  const selParty = results.parties[partyIdx] || results.parties[0];
+  const candIdx = mcUiState.mapCandIdx;
+  const selCand = hasPres ? (results.presidential.candidates[candIdx] || results.presidential.candidates[0]) : null;
+
+  const getRegionColor = (item, isDistrictItem) => {
+    if (!item) return '#e2e8f0';
+    if (mode === 'winProb') {
+      const topIdx = item.topWinnerIdx;
+      const prob = (item.firstVoteProb[topIdx] || 0) / 100;
+      const pMeta = results.parties[topIdx];
+      const t = Math.max(0.15, Math.min(1, (prob - 0.25) / 0.75));
+      return getMcPartyShade(pMeta?.color, t);
+    }
+    if (mode === 'flipProb') {
+      return getMcHeatColor((item.flipProb || 0) / 100, 'rose');
+    }
+    if (mode === 'margin') {
+      const t = Math.max(0, Math.min(1, 1 - (item.expectedMargin || 0) / 22));
+      return getMcHeatColor(t, 'competitive');
+    }
+    if (mode === 'partySeat') {
+      if (isDistrictItem) {
+        const v = item.partyStats[partyIdx]?.mean || 0;
+        return getMcPartyShade(selParty?.color, Math.min(1, v / 55));
+      }
+      const prob = (item.partyStats[partyIdx]?.probAtLeast1 || 0) / 100;
+      return prob <= 0.001 ? '#f1f5f9' : getMcPartyShade(selParty?.color, prob);
+    }
+    if (mode === 'partyVote') {
+      const st = item.partyStats[partyIdx];
+      const v = isDistrictItem ? (st?.mean || 0) : (st?.voteStats?.mean || 0);
+      return getMcPartyShade(selParty?.color, Math.min(1, v / 55));
+    }
+    if ((mode === 'cbR1' || mode === 'cbR2') && results.presidential) {
+      const arr = isDistrictItem
+        ? (mode === 'cbR1' ? item.presR1FirstProb : item.presR2FirstProb)
+        : (mode === 'cbR1' ? results.presidential.provPres[item.idx]?.r1FirstProb : results.presidential.provPres[item.idx]?.r2FirstProb);
+      if (!arr || arr.length === 0) return '#e2e8f0';
+      let bestC = 0;
+      for (let c = 1; c < arr.length; c++) if (arr[c] > arr[bestC]) bestC = c;
+      const prob = (arr[bestC] || 0) / 100;
+      const cand = results.presidential.candidates[bestC];
+      return getMcPartyShade(cand?.color, Math.max(0.2, prob));
+    }
+    if (mode === 'cbCandR1' && results.presidential) {
+      const st = isDistrictItem
+        ? item.presR1VoteStats?.[candIdx]
+        : results.presidential.provPres[item.idx]?.r1VoteStats?.[candIdx];
+      const v = st?.mean || 0;
+      return getMcPartyShade(selCand?.color, Math.min(1, v / 65));
+    }
+    if (mode === 'cbCandR2' && results.presidential) {
+      const st = isDistrictItem
+        ? item.presR2VoteStats?.[candIdx]
+        : results.presidential.provPres[item.idx]?.r2VoteStats?.[candIdx];
+      if (!st) return '#f1f5f9';
+      return getMcPartyShade(selCand?.color, Math.min(1, st.mean / 70));
+    }
+    if (mode === 'cbMargin' && results.presidential) {
+      const m = isDistrictItem
+        ? item.presR1ExpectedMargin
+        : results.presidential.provPres[item.idx]?.r1ExpectedMargin;
+      const t = Math.max(0, Math.min(1, 1 - (m ?? 25) / 25));
+      return getMcHeatColor(t, 'competitive');
+    }
+    return '#e2e8f0';
+  };
+
+  if (isDist) {
+    buildMcMapDistrictPathsIfNeeded(results);
+    mcMapRuntime.provincesG.style('display', 'none');
+    mcMapRuntime.focusedDistrictsG.style('display', 'none');
+    mcMapRuntime.focusedDistrictLabelsG.style('display', 'none');
+    mcMapRuntime.districtsG.style('display', null);
+    mcMapRuntime.bordersG.style('display', null);
+
+    mcMapRuntime.districtsG
+      .selectAll('path.mc-dist-path')
+      .attr('fill', function () {
+        const gIdx = Number(this.getAttribute('data-dist-gidx'));
+        return getRegionColor(results.districts[gIdx], true);
+      })
+      .attr('stroke', function () {
+        const gIdx = Number(this.getAttribute('data-dist-gidx'));
+        return gIdx === mcUiState.selectedDistrictIdx ? '#0f172a' : '#ffffff';
+      })
+      .attr('stroke-width', function () {
+        const gIdx = Number(this.getAttribute('data-dist-gidx'));
+        return gIdx === mcUiState.selectedDistrictIdx ? 1.5 : 0.4;
+      })
+      .filter(function () {
+        return Number(this.getAttribute('data-dist-gidx')) === mcUiState.selectedDistrictIdx;
+      })
+      .raise();
+  } else {
+    mcMapRuntime.provincesG.style('display', null);
+    mcMapRuntime.districtsG.style('display', 'none');
+    mcMapRuntime.bordersG.style('display', 'none');
+
+    const selProvIdx =
+      mcUiState.regionScope === 'province'
+        ? mcUiState.selectedRegionIdx
+        : results.provinces.findIndex((p) => p.id === results.constituencies[mcUiState.selectedRegionIdx]?.provId);
+
+    mcMapRuntime.provincesG
+      .selectAll('path.mc-prov-path')
+      .attr('fill', function () {
+        const idx = Number(this.getAttribute('data-prov-idx'));
+        return getRegionColor(results.provinces[idx], false);
+      })
+      .attr('fill-opacity', function () {
+        if (!zoomedPid) return 1;
+        const pid = Number(this.getAttribute('data-prov-id'));
+        return pid === zoomedPid ? 1 : 0.3;
+      })
+      .attr('stroke', function () {
+        const idx = Number(this.getAttribute('data-prov-idx'));
+        const pid = Number(this.getAttribute('data-prov-id'));
+        if (zoomedPid) return pid === zoomedPid ? '#0f172a' : '#ffffff';
+        return idx === selProvIdx ? '#0f172a' : '#ffffff';
+      })
+      .attr('stroke-width', function () {
+        const idx = Number(this.getAttribute('data-prov-idx'));
+        const pid = Number(this.getAttribute('data-prov-id'));
+        if (zoomedPid) return pid === zoomedPid ? 2.2 : 0.9;
+        return idx === selProvIdx ? 2.4 : 1.25;
+      })
+      .filter(function () {
+        const idx = Number(this.getAttribute('data-prov-idx'));
+        const pid = Number(this.getAttribute('data-prov-id'));
+        return zoomedPid ? pid === zoomedPid : idx === selProvIdx;
+      })
+      .raise();
+
+    // Yakınlaşılan ilin ilçe katmanı (ilçe adları gösterilmez; seçili seçim bölgesi varsa o bölgenin ilçeleri vurgulanır)
+    if (zoomedPid && hasDists) {
+      const cfg = ensureMcFocusedProvinceDistrictPaths(zoomedPid, results);
+      if (cfg) {
+        const vbParts = (cfg.viewBox || '0 0 180 120').split(/\s+/).map(Number);
+        const vbScale = Math.max(vbParts[2] || 180, vbParts[3] || 120);
+        const baseStroke = Math.max(0.28, Math.min(0.95, vbScale * 0.0042));
+        const regStroke = Math.max(0.65, Math.min(1.65, vbScale * 0.0072));
+        const selStroke = Math.max(0.85, Math.min(2.2, vbScale * 0.01));
+        const selGIdx = mcUiState.mapSideKind === 'district' ? mcUiState.selectedDistrictIdx : -1;
+
+        mcMapRuntime.focusedDistrictsG.style('display', null);
+        mcMapRuntime.focusedDistrictsG
+          .selectAll('path.mc-focused-dist-path')
+          .attr('fill', function () {
+            const gIdx = Number(this.getAttribute('data-dist-gidx'));
+            return getRegionColor(results.districts[gIdx], true);
+          })
+          .attr('fill-opacity', function () {
+            if (!activeRegionDistSet) return 1;
+            const gIdx = Number(this.getAttribute('data-dist-gidx'));
+            return activeRegionDistSet.has(gIdx) ? 1 : 0.2;
+          })
+          .attr('stroke', function () {
+            const gIdx = Number(this.getAttribute('data-dist-gidx'));
+            if (gIdx === selGIdx) return '#0f172a';
+            if (activeRegionDistSet) return activeRegionDistSet.has(gIdx) ? '#0f172a' : 'rgba(255,255,255,0.65)';
+            return '#ffffff';
+          })
+          .attr('stroke-width', function () {
+            const gIdx = Number(this.getAttribute('data-dist-gidx'));
+            if (gIdx === selGIdx) return selStroke;
+            if (activeRegionDistSet && activeRegionDistSet.has(gIdx)) return regStroke;
+            return baseStroke;
+          });
+
+        if (activeRegionDistSet) {
+          mcMapRuntime.focusedDistrictsG
+            .selectAll('path.mc-focused-dist-path')
+            .filter(function () {
+              return activeRegionDistSet.has(Number(this.getAttribute('data-dist-gidx')));
+            })
+            .raise();
+        }
+
+        if (selGIdx >= 0) {
+          mcMapRuntime.focusedDistrictsG
+            .selectAll('path.mc-focused-dist-path')
+            .filter(function () {
+              return Number(this.getAttribute('data-dist-gidx')) === selGIdx;
+            })
+            .raise();
+        }
+
+        mcMapRuntime.focusedDistrictLabelsG.style('display', 'none');
+        mcMapRuntime.focusedDistrictLabelsG.selectAll('*').remove();
+      }
+
+      if (shouldZoom) zoomMcMapToProvince(zoomedPid);
+    } else {
+      mcMapRuntime.focusedDistrictsG.style('display', 'none');
+      mcMapRuntime.focusedDistrictLabelsG.style('display', 'none');
+      mcMapRuntime.focusedDistrictLabelsG.selectAll('*').remove();
+    }
+  }
+
+  // Lejant güncelle
+  const legendEl = document.getElementById('mcMapLegend');
+  if (legendEl) {
+    if (mode === 'winProb') {
+      const counts = new Map();
+      const items = isDist
+        ? results.districts
+        : zoomedPid && hasDists
+          ? results.districts.filter((d) => d.provId === zoomedPid)
+          : results.provinces;
+      for (const it of items) counts.set(it.topWinnerIdx, (counts.get(it.topWinnerIdx) || 0) + 1);
+      const topList = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+      legendEl.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${topList.map(([pIdx, cnt]) => {
+            const pm = results.parties[pIdx];
+            return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 font-bold text-slate-800">
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${mcEsc(pm?.color)}"></span>
+              <span>${mcEsc(pm?.short)}</span>
+              <span class="text-indigo-700">${cnt}</span>
+            </span>`;
+          }).join('')}
+        </div>
+        <span class="text-[10.5px] text-slate-500">${zoomedPid ? 'İlçeye tıklayarak ilçe detayını açın' : 'İle tıklayarak ilçeleri görün ve sağ panelde inceleyin'}</span>
+      `;
+    } else if (mode === 'flipProb') {
+      legendEl.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-slate-700">2023'ten El Değiştirme:</span>
+          <span>%0</span>
+          <span class="w-32 h-2.5 rounded-full border border-slate-200" style="background:linear-gradient(90deg,#f8fafc,#fde68a,#f97316,#be123c)"></span>
+          <span>%100</span>
+        </div>
+      `;
+    } else if (mode === 'margin') {
+      legendEl.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-slate-700">Çekişme:</span>
+          <span>≥22p (Rahat)</span>
+          <span class="w-32 h-2.5 rounded-full border border-slate-200" style="background:linear-gradient(90deg,#f8fafc,#ddd6fe,#7c3aed,#4c1d95)"></span>
+          <span>0p (Başabaş)</span>
+        </div>
+      `;
+    } else if (mode === 'partySeat') {
+      legendEl.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-slate-800">${mcEsc(selParty?.short)} ${zoomedPid ? 'İlçe Oy Oranı (İl P(≥1) yanda)' : '≥1 Vekil Çıkarma İhtimali:'}</span>
+          <span>%0</span>
+          <span class="w-32 h-2.5 rounded-full border border-slate-200" style="background:linear-gradient(90deg,#f1f5f9,${mcEsc(selParty?.color)})"></span>
+          <span>${zoomedPid ? '%55+' : '%100'}</span>
+        </div>
+      `;
+    } else if (mode === 'partyVote') {
+      legendEl.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-slate-800">${mcEsc(selParty?.short)} Beklenen Oy Oranı:</span>
+          <span>%0</span>
+          <span class="w-32 h-2.5 rounded-full border border-slate-200" style="background:linear-gradient(90deg,#f1f5f9,${mcEsc(selParty?.color)})"></span>
+          <span>%55+</span>
+        </div>
+      `;
+    } else if ((mode === 'cbR1' || mode === 'cbR2') && results.presidential) {
+      const counts = new Map();
+      const items = isDist
+        ? results.districts
+        : zoomedPid && hasDists
+          ? results.districts.filter((d) => d.provId === zoomedPid)
+          : results.presidential.provPres;
+      for (const it of items) {
+        const wIdx = isDist || (zoomedPid && hasDists)
+          ? (mode === 'cbR1' ? it.presR1TopWinnerIdx : it.presR2TopWinnerIdx)
+          : (mode === 'cbR1' ? it.r1TopWinnerIdx : it.r2TopWinnerIdx);
+        counts.set(wIdx, (counts.get(wIdx) || 0) + 1);
+      }
+      legendEl.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-bold text-slate-700">CB ${mode === 'cbR1' ? '1. Tur' : '2. Tur'}:</span>
+          ${results.presidential.candidates.map((c, cIdx) => `
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 font-bold text-slate-800">
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${mcEsc(c.color)}"></span>
+              <span>${mcEsc(c.name)}</span>
+              <span class="text-indigo-700">${counts.get(cIdx) || 0}</span>
+            </span>
+          `).join('')}
+        </div>
+      `;
+    } else if ((mode === 'cbCandR1' || mode === 'cbCandR2') && results.presidential) {
+      legendEl.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-slate-800">${mcEsc(selCand?.name)} · ${mode === 'cbCandR1' ? '1. Tur' : '2. Tur'} Beklenen Oy %:</span>
+          <span>%0</span>
+          <span class="w-32 h-2.5 rounded-full border border-slate-200" style="background:linear-gradient(90deg,#f1f5f9,${mcEsc(selCand?.color)})"></span>
+          <span>${mode === 'cbCandR1' ? '%65+' : '%70+'}</span>
+        </div>
+      `;
+    } else if (mode === 'cbMargin' && results.presidential) {
+      legendEl.innerHTML = `
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-slate-700">CB 1. Tur Çekişme:</span>
+          <span>≥25p (Rahat)</span>
+          <span class="w-32 h-2.5 rounded-full border border-slate-200" style="background:linear-gradient(90deg,#f8fafc,#ddd6fe,#7c3aed,#4c1d95)"></span>
+          <span>0p (Başabaş)</span>
+        </div>
+      `;
+    }
+  }
+
+  // Harita yanındaki olasılık istatistik panelini güncelle
+  renderMcMapSidePanel(results);
+}

@@ -531,18 +531,30 @@ function updateTurnoutUI() {
 }
 
 function updateUncertaintyUI() {
-  const sim = state.sim;
-  if (!sim) return;
+  const natEl = document.getElementById('uncertaintyNationalSlider');
+  const provEl = document.getElementById('uncertaintyProvinceSlider');
+  const distEl = document.getElementById('uncertaintyDistrictSlider');
+  const natLbl = document.getElementById('uncertaintyNationalLabel');
+  const provLbl = document.getElementById('uncertaintyProvinceLabel');
+  const distLbl = document.getElementById('uncertaintyDistrictLabel');
+  const ipfEl = document.getElementById('ipfToggle');
 
-  document.getElementById('uncertaintyNationalSlider').value = state.uncertaintyNational;
-  document.getElementById('uncertaintyProvinceSlider').value = state.uncertaintyProvince;
-  document.getElementById('uncertaintyDistrictSlider').value = state.uncertaintyDistrict;
-  document.getElementById('uncertaintyNationalLabel').textContent = formatUncertaintyLabel(state.uncertaintyNational);
-  document.getElementById('uncertaintyProvinceLabel').textContent = formatUncertaintyLabel(state.uncertaintyProvince);
-  document.getElementById('uncertaintyDistrictLabel').textContent = formatUncertaintyLabel(state.uncertaintyDistrict);
-  document.getElementById('ipfToggle').checked = state.ipfEnabled;
+  if (natEl) natEl.value = state.uncertaintyNational;
+  if (provEl) provEl.value = state.uncertaintyProvince;
+  if (distEl) distEl.value = state.uncertaintyDistrict;
+  if (natLbl) natLbl.textContent = formatUncertaintyLabel(state.uncertaintyNational);
+  if (provLbl) provLbl.textContent = formatUncertaintyLabel(state.uncertaintyProvince);
+  if (distLbl) distLbl.textContent = formatUncertaintyLabel(state.uncertaintyDistrict);
+  if (ipfEl) ipfEl.checked = state.ipfEnabled;
 
   const bar = document.getElementById('uncertaintyStatsBar');
+  if (!bar) return;
+  const sim = state.sim;
+  if (!sim) {
+    bar.innerHTML = '<span>Tek çekiliş için Simüle Et\'e basın</span><span>Olasılık için alttan hesaplayın</span>';
+    return;
+  }
+
   const modeText = sim.isStochastic
     ? `Stokastik (#${state.drawCount || 1} · Tohum: ${state.simSeed})`
     : 'Deterministik (Belirsizlik: 0/100)';

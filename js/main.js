@@ -1558,6 +1558,10 @@ function applyPreset(presetName) {
     state.uncertaintyProvince = 0;
     state.uncertaintyDistrict = 0;
     state.ipfEnabled = true;
+    state.mcUncertaintyNational = 0;
+    state.mcUncertaintyProvince = 0;
+    state.mcUncertaintyDistrict = 0;
+    state.mcIpfEnabled = true;
     state.alliances = [];
     state.allianceMode = 'allianceSeats';
     state.nextAllianceSeq = 1;
@@ -1717,32 +1721,59 @@ function updateSimStatusUI() {
 }
 
 /**
- * Model Ayarları ekranı: açıkken simülasyon ekranı (sonuçlar, harita, sol panel) gizlenir ve
- * tüm genişlik geçiş ayarı ile oy dağıtım gruplarına ayrılır (yalnızca görünüm; sonucu etkilemez).
+ * Üçlü ekran geçişi: 'simulation' | 'modelSettings' | 'monteCarlo'
  */
-function setModelSettingsView(open) {
-  state.modelSettingsOpen = Boolean(open);
+function setAppView(viewName) {
+  const mode = viewName === 'modelSettings' || viewName === 'monteCarlo' ? viewName : 'simulation';
+  state.appView = mode;
+  state.modelSettingsOpen = mode === 'modelSettings';
+
   const simView = document.getElementById('simulationView');
   const modelView = document.getElementById('modelSettingsView');
-  if (simView) simView.classList.toggle('hidden', state.modelSettingsOpen);
-  if (modelView) modelView.classList.toggle('hidden', !state.modelSettingsOpen);
+  const mcView = document.getElementById('monteCarloView');
+  if (simView) simView.classList.toggle('hidden', mode !== 'simulation');
+  if (modelView) modelView.classList.toggle('hidden', mode !== 'modelSettings');
+  if (mcView) mcView.classList.toggle('hidden', mode !== 'monteCarlo');
+
   const ON = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold text-white transition';
   const OFF = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold border transition';
+
   const simBtn = document.getElementById('simulationViewBtn');
   if (simBtn) {
-    simBtn.setAttribute('aria-pressed', state.modelSettingsOpen ? 'false' : 'true');
-    simBtn.className = state.modelSettingsOpen
-      ? `${OFF} bg-white hover:bg-slate-50 text-slate-800 border-slate-200/90`
-      : `${ON} bg-slate-900 hover:bg-slate-800 border border-slate-900 shadow-xs`;
+    const active = mode === 'simulation';
+    simBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    simBtn.className = active
+      ? `${ON} bg-slate-900 hover:bg-slate-800 border border-slate-900 shadow-xs`
+      : `${OFF} bg-white hover:bg-slate-50 text-slate-800 border-slate-200/90`;
   }
+
   const modelBtn = document.getElementById('modelSettingsBtn');
   if (modelBtn) {
-    modelBtn.setAttribute('aria-pressed', state.modelSettingsOpen ? 'true' : 'false');
-    modelBtn.className = state.modelSettingsOpen
+    const active = mode === 'modelSettings';
+    modelBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    modelBtn.className = active
       ? `${ON} bg-teal-700 hover:bg-teal-800 border border-teal-700 shadow-xs`
       : `${OFF} bg-white hover:bg-slate-50 text-teal-900 border-slate-200/90`;
   }
+
+  const mcBtn = document.getElementById('monteCarloViewBtn');
+  if (mcBtn) {
+    const active = mode === 'monteCarlo';
+    mcBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    mcBtn.className = active
+      ? `${ON} bg-indigo-700 hover:bg-indigo-800 border border-indigo-700 shadow-xs`
+      : `${OFF} bg-white hover:bg-indigo-50 text-indigo-900 border-slate-200/90`;
+  }
+
+  if (mode === 'monteCarlo' && typeof renderMonteCarloView === 'function') {
+    if (typeof syncDigerRemainder === 'function') syncDigerRemainder();
+    renderMonteCarloView();
+  }
   window.scrollTo({ top: 0 });
+}
+
+function setModelSettingsView(open) {
+  setAppView(open ? 'modelSettings' : 'simulation');
 }
 
 /** Sonuç yokken haritayı veri göstermeden çiz (iller gri, ilçe katmanları gizli). */
@@ -1763,6 +1794,9 @@ function markSimDirty(activeInputPartyId = null) {
   state.simDirty = true;
   updatePartyControlsUI(activeInputPartyId);
   updateSimStatusUI();
+  if (state.appView === 'monteCarlo' && typeof renderMonteCarloView === 'function') {
+    renderMonteCarloView();
+  }
 }
 
 function recomputeAndRender(activeInputPartyId = null) {
@@ -1943,6 +1977,13 @@ function bindAllEvents() {
     state.uncertaintyProvince = 0;
     state.uncertaintyDistrict = 0;
     recomputeAndRender();
+  });
+  document.getElementById('openMcWithSimUncertaintyBtn')?.addEventListener('click', () => {
+    state.mcUncertaintyNational = Math.max(0, Math.min(100, Number(state.uncertaintyNational) || 0));
+    state.mcUncertaintyProvince = Math.max(0, Math.min(100, Number(state.uncertaintyProvince) || 0));
+    state.mcUncertaintyDistrict = Math.max(0, Math.min(100, Number(state.uncertaintyDistrict) || 0));
+    state.mcIpfEnabled = Boolean(state.ipfEnabled);
+    setAppView('monteCarlo');
   });
 
   // Ana harita düzeyi (81 İl ↔ 973 İlçe TR) ve zoom kontrolleri
@@ -2544,10 +2585,13 @@ function safeBoot() {
     updateSimStatusUI();
     document.querySelectorAll('[data-run-sim]').forEach((btn) => btn.addEventListener('click', runSimulationAndRender));
 
-    // Ekran düğmeleri (başlıkta: Simülasyon / Model Ayarları)
-    document.getElementById('modelSettingsBtn')?.addEventListener('click', () => setModelSettingsView(true));
-    document.getElementById('simulationViewBtn')?.addEventListener('click', () => setModelSettingsView(false));
-    setModelSettingsView(false);
+    if (typeof initMonteCarloUI === 'function') initMonteCarloUI();
+
+    // Ekran düğmeleri (başlıkta: Simülasyon / Model Ayarları / Monte Carlo)
+    document.getElementById('modelSettingsBtn')?.addEventListener('click', () => setAppView('modelSettings'));
+    document.getElementById('simulationViewBtn')?.addEventListener('click', () => setAppView('simulation'));
+    document.getElementById('monteCarloViewBtn')?.addEventListener('click', () => setAppView('monteCarlo'));
+    setAppView('simulation');
   } catch (err) {
     console.error('Simülasyon başlatma hatası:', err);
     showToast('Başlatma sırasında bir hata oluştu: ' + (err?.message || err));

@@ -63,6 +63,7 @@ const state = {
   ],
   nextVoteLayerSeq: 2,
   modelSettingsOpen: false, // Başlıktaki Model Ayarları ekranı açık mı (yalnızca görünüm)
+  monteCarloOpen: false,    // Başlıktaki Çoklu Olasılık Analizi ekranı açık mı
   nextVoteGroupSeq: 1,
   uncertaintyNational: 0, // Ulusal belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik)
   uncertaintyProvince: 0, // İl bazlı belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik)
@@ -77,6 +78,10 @@ const state = {
   districtMapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
   showDistrictLabels: true,        // Yakınlaşılan ilde ilçe adlarını göster
   ipfEnabled: true,       // IPF (RAS) ulusal dengeleme
+  mcUncertaintyNational: 0, // Monte Carlo olasılık analizi ulusal belirsizlik katsayısı (0..100)
+  mcUncertaintyProvince: 0, // Monte Carlo olasılık analizi il bazlı belirsizlik katsayısı (0..100)
+  mcUncertaintyDistrict: 0, // Monte Carlo olasılık analizi ilçe bazlı belirsizlik katsayısı (0..100)
+  mcIpfEnabled: true,       // Monte Carlo olasılık analizi IPF (RAS) ulusal dengeleme
   simSeed: 20230514,      // Deterministik PRNG tohumu
   drawCount: 0,
   mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'alliance'
