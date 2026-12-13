@@ -2468,23 +2468,25 @@ function sumWeighted(weights, valueOf) {
 }
 
 /**
- * Bir grubun Baz üyeliğine eklenmiş pasif partiler (Diğer hariç; taban birleştirme hariç)
- * ile Ulusal Ortak Liste ortakları (ana parti hariç; oluşturulan partiler hariç).
+ * Bir grubun Baz üyeliğine eklenmiş pasif partiler (Diğer hariç)
+ * ile Ulusal Ortak Liste ortakları ve Ulusal Taban Birleştirme kaynakları (oluşturulan partiler hariç).
  */
 function getAssignedInactiveBaseIds(voteGroupsInput, activeIds) {
   const activeSet = new Set(activeIds);
-  const baseMerge = typeof getBaseMergeMap === 'function' ? getBaseMergeMap(activeIds) : {};
+  const fullActiveIds =
+    typeof getActivePartyIds === 'function' ? [...new Set([...activeIds, ...getActivePartyIds()])] : activeIds;
+  const baseMerge = typeof getBaseMergeMap === 'function' ? getBaseMergeMap(fullActiveIds) : {};
   const njlAll =
-    typeof getNationalJointListAllPartnerMap === 'function' ? getNationalJointListAllPartnerMap(activeIds) : {};
+    typeof getNationalJointListAllPartnerMap === 'function' ? getNationalJointListAllPartnerMap(fullActiveIds) : {};
   const out = [];
   for (const grp of voteGroupsInput || []) {
     for (const pid of getVoteGroupBaseMembers(grp)) {
       if (pid === 'diger' || !PARTY_MAP[pid] || PARTY_MAP[pid].isCustom || out.includes(pid)) continue;
-      if (njlAll[pid]) {
+      if (njlAll[pid] || baseMerge[pid]) {
         out.push(pid);
         continue;
       }
-      if (!activeSet.has(pid) && !baseMerge[pid]) {
+      if (!activeSet.has(pid)) {
         out.push(pid);
       }
     }
@@ -2495,8 +2497,9 @@ function getAssignedInactiveBaseIds(voteGroupsInput, activeIds) {
 /**
  * Oy grupları için bölge bazı:
  * - Bir gruba atanmış pasif partilerin baz oyu Diğer'den ayrılıp partinin kendi anahtarına yazılır.
- * - Bir gruba atanmış Ulusal Ortak Liste ortaklarının (aktif veya pasif) baz oyu entegre olduğu
- *   ana partiden (mainPartyId) ayrılıp partinin kendi anahtarına yazılır; atanmayan pay ana partide kalır.
+ * - Bir gruba atanmış Ulusal Ortak Liste ortaklarının ve Ulusal Taban Birleştirme partilerinin baz oyu
+ *   entegre olduğu hedef/ana partiden (mainPartyId) ayrılıp partinin kendi anahtarına yazılır;
+ *   atanmayan pay ana/hedef partide kalır.
  */
 function computeGroupRegionBase(rawBase, effBase, inactiveIds, frac = null) {
   if (!inactiveIds || inactiveIds.length === 0) return effBase;
@@ -2506,10 +2509,17 @@ function computeGroupRegionBase(rawBase, effBase, inactiveIds, frac = null) {
     return Math.max(0, Number.isFinite(raw) ? raw : 0);
   };
   const activeIds = Object.keys(effBase);
+  const fullActiveIds =
+    typeof getActivePartyIds === 'function' ? [...new Set([...activeIds, ...getActivePartyIds()])] : activeIds;
   const activeSet = new Set(activeIds);
-  const baseMerge = typeof getBaseMergeMap === 'function' ? getBaseMergeMap(activeIds) : {};
+  const baseMerge = typeof getBaseMergeMap === 'function' ? getBaseMergeMap(fullActiveIds) : {};
   const njlAll =
-    typeof getNationalJointListAllPartnerMap === 'function' ? getNationalJointListAllPartnerMap(activeIds) : {};
+    typeof getNationalJointListAllPartnerMap === 'function' ? getNationalJointListAllPartnerMap(fullActiveIds) : {};
+  const resolveMergedMain = (pid) => {
+    let mainPid = njlAll[pid] || baseMerge[pid];
+    if (mainPid && njlAll[mainPid]) mainPid = njlAll[mainPid];
+    return mainPid && activeSet.has(mainPid) ? mainPid : null;
+  };
 
   let digerRaw = Math.max(0, Number(rawBase?.diger) || 0);
   for (const p of PARTIES) {
@@ -2518,15 +2528,15 @@ function computeGroupRegionBase(rawBase, effBase, inactiveIds, frac = null) {
     }
   }
 
-  // Ulusal Ortak Liste ortakları için ana partilerin ham taban toplamları
+  // Ulusal Ortak Liste ortakları ve Taban Birleştirme partileri için ana/hedef partilerin ham taban toplamları
   const fMainById = {};
   for (const pid of inactiveIds) {
-    const mainPid = njlAll[pid];
+    const mainPid = resolveMergedMain(pid);
     if (!mainPid || fMainById[mainPid] !== undefined) continue;
     let mainRaw = rawOf(mainPid);
     for (const p of PARTIES) {
       if (p.id === 'diger' || p.id === mainPid) continue;
-      if ((njlAll[p.id] || baseMerge[p.id]) === mainPid) {
+      if (resolveMergedMain(p.id) === mainPid) {
         mainRaw += rawOf(p.id);
       }
     }
@@ -2540,15 +2550,11 @@ function computeGroupRegionBase(rawBase, effBase, inactiveIds, frac = null) {
 
   for (const pid of inactiveIds) {
     const fr = frac && frac[pid] !== undefined ? frac[pid] : 1;
-    if (njlAll[pid]) {
-      const mainPid = njlAll[pid];
+    const mainPid = resolveMergedMain(pid);
+    if (mainPid) {
       const val = rawOf(pid) * (fMainById[mainPid] || 0) * fr;
       out[pid] = val;
       takenMain[mainPid] = (takenMain[mainPid] || 0) + val;
-      continue;
-    }
-    if (baseMerge[pid]) {
-      out[pid] = 0;
       continue;
     }
     const val = digerRaw > 1e-12 ? rawOf(pid) * fDiger * fr : 0;
@@ -2678,35 +2684,47 @@ function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInpu
     if (tot > 1 + 1e-9) for (const x of list) x.s /= tot;
     inactiveBaseFrac[pid] = Math.min(1, tot);
   }
+  const fullActiveIds =
+    typeof getActivePartyIds === 'function' ? [...new Set([...activeIdList, ...getActivePartyIds()])] : activeIdList;
+  const fullActiveSet = new Set(fullActiveIds);
   const effNatBase = {
     ...(inactiveBaseIdList.length > 0
-      ? computeGroupNationalBase(activeIdList, inactiveBaseIdList, inactiveBaseFrac)
-      : effNatBaseInput || computeEffectiveNationalBase(activeIdList)),
+      ? computeGroupNationalBase(fullActiveIds, inactiveBaseIdList, inactiveBaseFrac)
+      : effNatBaseInput || computeEffectiveNationalBase(fullActiveIds)),
   };
   const targetNational = { ...sampledNational };
   // Grup seviyesi (gruplar / bölmeler / kümeler arası):
-  // - Normal pasif partiler (Diğer havuzundan) tamamen Diğer'den ayrılır; gruplara verilmeyen payı kendi tekilinde sayılır.
-  // - Ulusal Ortak Liste ortakları yalnızca bir grubun Baz'ına atandıysa (ve atanan pay kadar) ana partiden ayrılır;
-  //   gruplara verilmeyen payı ana partinin bazında kalır (ayrı tekil grup oluşturulmaz).
-  const baseMergeSet = new Set(Object.keys(typeof getBaseMergeMap === 'function' ? getBaseMergeMap(activeIdList) : {}));
-  const njlAllMap = typeof getNationalJointListAllPartnerMap === 'function' ? getNationalJointListAllPartnerMap(activeIdList) : {};
-  const assignedNjlIds = inactiveBaseIdList.filter((pid) => Boolean(njlAllMap[pid]) && (inactiveBaseFrac[pid] || 0) > 1e-9);
-  const assignedNjlSet = new Set(assignedNjlIds);
+  // - Tüm pasif partiler (Diğer havuzundan), Ulusal Ortak Liste ortakları ve Taban Birleştirme
+  //   partileri birleşme öncesi kendi bazlarıyla hesaplanır; ana/hedef partinin bazı da kendi
+  //   birleşme öncesi bazıdır. Gruplara atanmayan pay her partinin kendi tekil biriminde kalır.
+  const baseMergeMap = typeof getBaseMergeMap === 'function' ? getBaseMergeMap(fullActiveIds) : {};
+  const baseMergeSet = new Set(Object.keys(baseMergeMap));
+  const njlAllMap = typeof getNationalJointListAllPartnerMap === 'function' ? getNationalJointListAllPartnerMap(fullActiveIds) : {};
+  const resolveMergedMain = (pid) => {
+    let m = njlAllMap[pid] || baseMergeMap[pid];
+    if (m && njlAllMap[m]) m = njlAllMap[m];
+    return m || null;
+  };
   const nonOlsPassiveIds =
     splitInactive && (voteGroupsInput || []).length > 0
       ? PARTIES.filter(
-          (p) => p.id !== 'diger' && !p.isCustom && !activeSet.has(p.id) && !baseMergeSet.has(p.id) && !njlAllMap[p.id]
+          (p) => p.id !== 'diger' && !p.isCustom && !fullActiveSet.has(p.id) && !baseMergeSet.has(p.id) && !njlAllMap[p.id]
+        ).map((p) => p.id)
+      : [];
+  const mergedGroupIds =
+    splitInactive && (voteGroupsInput || []).length > 0
+      ? PARTIES.filter(
+          (p) => p.id !== 'diger' && !p.isCustom && (Boolean(njlAllMap[p.id]) || Boolean(baseMergeSet.has(p.id)))
         ).map((p) => p.id)
       : [];
   const groupLevelInactiveIds =
-    splitInactive && (voteGroupsInput || []).length > 0 ? [...nonOlsPassiveIds, ...assignedNjlIds] : [];
+    splitInactive && (voteGroupsInput || []).length > 0 ? [...nonOlsPassiveIds, ...mergedGroupIds] : [];
   const groupLevelInactiveFrac = {};
-  for (const pid of nonOlsPassiveIds) groupLevelInactiveFrac[pid] = 1;
-  for (const pid of assignedNjlIds) groupLevelInactiveFrac[pid] = inactiveBaseFrac[pid];
-  const groupLevelInactiveSet = new Set(nonOlsPassiveIds);
+  for (const pid of groupLevelInactiveIds) groupLevelInactiveFrac[pid] = 1;
+  const groupLevelInactiveSet = new Set(groupLevelInactiveIds);
   const groupLevelBase = {
     ...(groupLevelInactiveIds.length > 0
-      ? computeGroupNationalBase(activeIdList, groupLevelInactiveIds, groupLevelInactiveFrac)
+      ? computeGroupNationalBase(fullActiveIds, groupLevelInactiveIds, groupLevelInactiveFrac)
       : effNatBase),
   };
 
@@ -2742,27 +2760,36 @@ function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInpu
     }
   }
 
-  // Diğer'in yenide grupsuz payı: Diğer kalıntısı ile pasif partilerin tekilleri arasında grup seviyesi
-  // ülke bazlarına (pasif partinin gruplara verilmeyen kısmı) göre bölünür; oy partide yine Diğer'dedir
+  // Ana/hedef partilerin (Diğer dahil) yenide grupsuz payı: kendi kalıntısı ile grup bazında
+  // ayrılan kaynak/pasif partilerin tekilleri arasında birleşme öncesi bazlarına göre bölünür;
+  // oy partide yine ana/hedef partidedir (yeni taraf bölünmez)
   const inactiveRestShare = {};
-  if (nonOlsPassiveIds.length > 0 && activeSet.has('diger')) {
-    const dl = newSharesByPid.diger || [];
-    const rD = Math.max(0, 1 - Math.min(1, dl.reduce((a, x) => a + x.s, 0)));
-    const w = {};
-    let W = Math.max(0, Number(groupLevelBase.diger) || 0);
-    for (const pid of nonOlsPassiveIds) {
+  if (groupLevelInactiveIds.length > 0) {
+    const byOwner = {};
+    for (const pid of groupLevelInactiveIds) {
       const rest = Math.max(0, 1 - (inactiveBaseFrac[pid] || 0));
       inactiveRestShare[pid] = rest;
-      w[pid] = rest * Math.max(0, Number(groupLevelBase[pid]) || 0);
-      W += w[pid];
+      const owner = resolveMergedMain(pid) || 'diger';
+      if (!activeSet.has(owner)) continue;
+      (byOwner[owner] = byOwner[owner] || []).push({ pid, rest });
     }
-    if (rD > 1e-9 && W > 1e-12) {
-      const list = [...dl];
-      for (const pid of nonOlsPassiveIds) {
-        const sh = (rD * w[pid]) / W;
-        if (sh > 1e-9) list.push({ gid: `sg_${pid}`, s: sh });
+    for (const [owner, entries] of Object.entries(byOwner)) {
+      const dl = newSharesByPid[owner] || [];
+      const rOwner = Math.max(0, 1 - Math.min(1, dl.reduce((a, x) => a + x.s, 0)));
+      const w = {};
+      let W = Math.max(0, Number(groupLevelBase[owner]) || 0);
+      for (const { pid, rest } of entries) {
+        w[pid] = rest * Math.max(0, Number(groupLevelBase[pid]) || 0);
+        W += w[pid];
       }
-      if (list.length > 0) newSharesByPid.diger = list;
+      if (rOwner > 1e-9 && W > 1e-12) {
+        const list = [...dl];
+        for (const { pid } of entries) {
+          const sh = (rOwner * w[pid]) / W;
+          if (sh > 1e-9) list.push({ gid: `sg_${pid}`, s: sh });
+        }
+        if (list.length > 0) newSharesByPid[owner] = list;
+      }
     }
   }
 
@@ -2863,12 +2890,7 @@ function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInpu
     const baseWeights = {};
     for (const pid of inactiveBaseMembers) {
       const x = inactSharesByPid[pid].find((y) => y.gid === grp.id);
-      if (assignedNjlSet.has(pid)) {
-        const totF = inactiveBaseFrac[pid] || 0;
-        baseWeights[pid] = totF > 1e-12 ? x.s / totF : 0; // grup seviyesinde OL ortağının yalnızca atanan payı ayrılmıştır
-      } else {
-        baseWeights[pid] = x.s; // grup seviyesinde pasif partinin tüm bazı ayrıdır; kalan pay kendi tekilinde
-      }
+      baseWeights[pid] = x.s; // grup seviyesinde tüm pasif/OL/TB partilerin birleşme öncesi bazları ayrıdır; kalan pay kendi tekilinde
     }
     const halfBaseMembers = [];
     const splitBaseMembers = [];
@@ -2945,24 +2967,26 @@ function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInpu
     }
   }
 
-  // Pasif partilerin grupsuz kısmı: kendi tekil birimi (bazı gruplara verilmeyen pay; hedefi Diğer'in
-  // grupsuz payından bu partiye düşen parça + bu kaynaktan gelen oluşturulan parti parçaları)
-  for (const pid of nonOlsPassiveIds) {
+  // Pasif / OL / TB partilerinin grupsuz kısmı: kendi tekil birimi (bazı gruplara verilmeyen pay;
+  // hedefi ana/hedef partinin grupsuz payından bu partiye düşen parça + bu kaynaktan gelen oluşturulan parti parçaları)
+  for (const pid of groupLevelInactiveIds) {
     const p = PARTY_MAP[pid];
     if (!p) continue;
     const rest = Math.max(0, 1 - (inactiveBaseFrac[pid] || 0));
     const cpKeys = [];
-    const dKey = memberKeyOf[`sg_${pid}|diger`];
-    if (dKey) cpKeys.push(dKey);
+    const owner = resolveMergedMain(pid) || 'diger';
+    const ownerKey = memberKeyOf[`sg_${pid}|${owner}`];
+    if (ownerKey) cpKeys.push(ownerKey);
     for (const cid of Object.keys(customSingular)) {
       const k = memberKeyOf[`sg_${pid}|${cid}`];
       if (k) cpKeys.push(k);
     }
     if (rest <= 1e-9 && cpKeys.length === 0) continue;
+    const kindTag = njlAllMap[pid] ? 'OL' : baseMergeSet.has(pid) ? 'TB' : 'pasif';
     allGroups.push(
       makeGroup({
         id: `sg_${pid}`,
-        name: `${p.short} (pasif)`,
+        name: `${p.short} (${kindTag})`,
         color: p.color,
         members: cpKeys,
         memberParty: Object.fromEntries(cpKeys.map((k) => [k, memberPartyOf(k)])),
@@ -2979,6 +3003,17 @@ function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInpu
     );
   }
 
+  const mergeTargetSet = new Set();
+  for (const p of PARTIES) {
+    if (p.id === 'diger' || p.isCustom) continue;
+    const mainPid = resolveMergedMain(p.id);
+    if (mainPid) mergeTargetSet.add(mainPid);
+  }
+  const touchesMergedTarget = customGroups.some(
+    (g) =>
+      g.members.some((m) => mergeTargetSet.has(memberPartyOf(m))) ||
+      (g.baseMembers || []).some((pid) => mergeTargetSet.has(pid))
+  );
   const hasActiveClusters =
     Array.isArray(clustersInput) &&
     clustersInput.length > 0 &&
@@ -2986,6 +3021,7 @@ function buildVoteGroupsCore(voteGroupsInput, sampledNational, activePartiesInpu
   const hasMultiMemberVoteGroup =
     unitIds.length > 0 ||
     hasActiveClusters ||
+    touchesMergedTarget ||
     allGroups.some(
       (g) => !(g.isInactiveSingle && g.members.length === 0) && (g.isMulti || !g.simple || (g.inactiveBaseMembers || []).length > 0)
     );

@@ -36,6 +36,7 @@ const state = {
   addPartyDrawerOpen: false,
   addPartySearch: '',
   targetVotes: { ...PRESETS.base2023 },
+  digerManual: false,
   selectedProvinceId: 34, // Varsayılan: İstanbul
   seatSystem: 'dhondt',   // 'dhondt' | 'milliBakiye'
   thresholdEnabled: true, // Seçim barajı açık/kapalı
@@ -376,7 +377,8 @@ function computeEffectiveRegionBase(rawBase, activeIdsInput = null) {
     if (p.id === 'diger') continue;
     const raw = rawBase && rawBase[p.id] !== undefined ? Number(rawBase[p.id]) : p.isCustom ? 0 : 0.01;
     const val = Math.max(0, Number.isFinite(raw) ? raw : 0);
-    const mergedTarget = njlAllMap[p.id] || passiveMergeMap[p.id];
+    let mergedTarget = njlAllMap[p.id] || passiveMergeMap[p.id];
+    if (mergedTarget && njlAllMap[mergedTarget]) mergedTarget = njlAllMap[mergedTarget];
     if (mergedTarget && activeSet.has(mergedTarget)) {
       out[mergedTarget] = (out[mergedTarget] || 0) + val;
     } else if (activeSet.has(p.id)) {

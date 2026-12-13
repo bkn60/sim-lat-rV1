@@ -1549,6 +1549,7 @@ function applyPreset(presetName) {
     if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
     state.activePartyIds = [...DEFAULT_ACTIVE_PARTY_IDS];
     state.targetVotes = { ...PRESETS.base2023 };
+    state.digerManual = false;
     state.seatSystem = 'dhondt';
     state.thresholdEnabled = true;
     state.thresholdPct = 7;
@@ -1621,22 +1622,56 @@ function applyPreset(presetName) {
       nextTargets[mainPid] = Number(((nextTargets[mainPid] || 0) + (nextTargets[partnerPid] || 0)).toFixed(2));
       nextTargets[partnerPid] = 0;
     }
+    const namedOthers = PARTIES
+      .filter((p) => p.id !== 'diger' && activeSet.has(p.id) && !njlPartnerMap[p.id])
+      .reduce((acc, p) => acc + Math.max(0, Number(nextTargets[p.id]) || 0), 0);
+    nextTargets.diger = Number(Math.max(0, 100 - namedOthers).toFixed(2));
     state.targetVotes = nextTargets;
   }
   recomputeAndRender();
 }
 
 /**
- * Diğer = 100 − (Diğer ve Ulusal Ortak Liste ortakları dışındaki aktif partilerin toplamı). Elle girilemez.
- * Toplam 100'ü aşarsa Diğer 0 olur.
+ * Diğer = 100 − (Diğer ve Ulusal Ortak Liste ortakları dışındaki aktif partilerin toplamı).
+ * state.digerManual açıkken elle girilen değeri korur; toplam 100'ü aşarsa otomatik modda Diğer 0 olur.
  */
 function syncDigerRemainder() {
+  if (state.digerManual) return;
   const njlPartnerMap =
     typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
   const others = getActiveParties()
     .filter((p) => p.id !== 'diger' && !njlPartnerMap[p.id])
     .reduce((acc, p) => acc + Math.max(0, Number(state.targetVotes[p.id]) || 0), 0);
   state.targetVotes.diger = Number(Math.max(0, 100 - others).toFixed(2));
+}
+
+function toggleDigerManualMode() {
+  const nextManual = !state.digerManual;
+  if (nextManual) {
+    state.digerManual = true;
+    updatePartyControlsUI();
+    if (state.appView === 'monteCarlo' && typeof renderMonteCarloView === 'function') {
+      renderMonteCarloView();
+    }
+    const digerInput = document.querySelector('[data-party-num="diger"]');
+    if (digerInput) {
+      digerInput.focus();
+      digerInput.select();
+    }
+    return;
+  }
+  const prevDiger = Number(state.targetVotes.diger) || 0;
+  state.digerManual = false;
+  syncDigerRemainder();
+  const newDiger = Number(state.targetVotes.diger) || 0;
+  if (Math.abs(newDiger - prevDiger) > 1e-6) {
+    markSimDirty();
+  } else {
+    updatePartyControlsUI();
+    if (state.appView === 'monteCarlo' && typeof renderMonteCarloView === 'function') {
+      renderMonteCarloView();
+    }
+  }
 }
 
 /*************************************************************************

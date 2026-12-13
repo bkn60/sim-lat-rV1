@@ -166,16 +166,24 @@ function buildPartyControlsOnce() {
     typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {};
   const canDeactivateMore = activeParties.filter((p) => p.id !== 'diger').length > 1;
 
+  const digerManual = Boolean(state.digerManual);
+
   container.innerHTML = activeParties
     .map((p) => {
       const njlInfo = njlPartnerInfo[p.id] || null;
-      const isLocked = p.id === 'diger' || Boolean(njlInfo);
+      const isLocked = (p.id === 'diger' && !digerManual) || Boolean(njlInfo);
       const bVal = effNatBase[p.id] ?? p.base;
       const tVal = njlInfo ? 0 : Number(state.targetVotes[p.id] ?? bVal) || 0;
       const mainShort = njlInfo && PARTY_MAP[njlInfo.mainPartyId] ? PARTY_MAP[njlInfo.mainPartyId].short : '';
       const removeBtn =
         p.id === 'diger'
-          ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-500 shrink-0" title="Otomatik hesaplanır: 100 − diğer partilerin toplamı. Pasif partiler de bu havuzda sayılır.">Oto</span>`
+          ? `<button
+              type="button"
+              data-diger-mode-toggle="1"
+              aria-pressed="${digerManual ? 'true' : 'false'}"
+              class="text-[9px] font-bold px-1.5 py-0.5 rounded border transition shrink-0 cursor-pointer ${digerManual ? 'bg-amber-100 hover:bg-amber-200/80 text-amber-900 border-amber-300' : 'bg-slate-200/80 hover:bg-slate-300/80 text-slate-600 border-slate-300/80'}"
+              title="${digerManual ? 'Manuel mod: Diğer oyu elle girilir. Otomatik (100 − diğerleri) moda dönmek için tıkla.' : 'Otomatik mod: 100 − diğer partilerin toplamı. Elle girmek için tıkla.'}"
+            >${digerManual ? 'Manuel' : 'Oto'}</button>`
           : `<button
               type="button"
               data-party-deactivate="${p.id}"
@@ -205,11 +213,11 @@ function buildPartyControlsOnce() {
             <input
               type="number"
               min="0"
-              max="80"
+              max="${p.id === 'diger' ? '100' : '80'}"
               step="0.1"
               data-party-num="${p.id}"
               value="${tVal.toFixed(1)}"
-              ${p.id === 'diger' ? 'readonly tabindex="-1" title="Otomatik: 100 − diğer partilerin toplamı"' : njlInfo ? `disabled readonly tabindex="-1" title="${escapeHtml(njlInfo.listName)} Ulusal Ortak Listesi'nde (${escapeHtml(mainShort)}) olduğu için oy girilemez"` : ''}
+              ${p.id === 'diger' ? (digerManual ? `title="Manuel: Diğer oyu elle girilir (2023 bazı: %${bVal.toFixed(1)})"` : 'readonly tabindex="-1" title="Otomatik: 100 − diğer partilerin toplamı"') : njlInfo ? `disabled readonly tabindex="-1" title="${escapeHtml(njlInfo.listName)} Ulusal Ortak Listesi'nde (${escapeHtml(mainShort)}) olduğu için oy girilemez"` : ''}
               class="w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none ${isLocked ? 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed' : 'text-slate-900 bg-white border-slate-200/90 focus:border-slate-400 focus:ring-2 focus:ring-slate-900'}"
             />
             <span data-party-sim="${p.id}" class="text-[10px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded-md w-12 text-right" title="Simülasyonda çıkan ülke geneli oy oranı"></span>
@@ -225,7 +233,7 @@ function buildPartyControlsOnce() {
     inp.addEventListener('input', () => {
       const pid = inp.getAttribute('data-party-num');
       const njlMap = typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
-      if (pid === 'diger' || njlMap[pid]) return;
+      if ((pid === 'diger' && !state.digerManual) || njlMap[pid]) return;
       // Kutu yazım sırasında boşken (ör. sayıyı silip yenisini yazarken) partiyi 0'a çekme
       const raw = String(inp.value).replace(',', '.').trim();
       if (raw === '') return;
@@ -259,6 +267,12 @@ function buildPartyControlsOnce() {
       deactivateParty(btn.getAttribute('data-party-deactivate'));
     });
   });
+
+  container.querySelectorAll('[data-diger-mode-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (typeof toggleDigerManualMode === 'function') toggleDigerManualMode();
+    });
+  });
 }
 
 function updatePartyControlsUI(activeInputPartyId = null) {
@@ -268,21 +282,42 @@ function updatePartyControlsUI(activeInputPartyId = null) {
   buildPartyControlsOnce();
   renderAddPartyDrawer();
 
-  const total = sim.totalTarget;
+  const activeParties = getActiveParties();
+  const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
+  const effMergedMap = typeof getEffectivePassiveMergeMap === 'function' ? getEffectivePassiveMergeMap() : {};
+  const njlPartnerInfo =
+    typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {};
+
+  const digerManual = Boolean(state.digerManual);
+  const total = activeParties
+    .filter((p) => !njlPartnerInfo[p.id])
+    .reduce((acc, p) => acc + Math.max(0, Number(state.targetVotes[p.id]) || 0), 0);
   const badge = document.getElementById('totalVoteBadge');
   const diff100 = Math.abs(total - 100);
-  badge.textContent = `Toplam: %${total.toFixed(1)}`;
-  badge.className =
-    diff100 <= 0.15
-      ? 'text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/90 tabular-nums'
-      : 'text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300/90 tabular-nums';
+  if (badge) {
+    badge.textContent = `Toplam: %${total.toFixed(1)}`;
+    badge.className =
+      diff100 <= 0.15
+        ? 'text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/90 tabular-nums'
+        : 'text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300/90 tabular-nums';
+  }
   const overEl = document.getElementById('totalOverWarning');
   if (overEl) {
     const over = total > 100.05;
-    overEl.classList.toggle('hidden', !over);
+    const under = digerManual && total < 99.95;
+    overEl.classList.toggle('hidden', !over && !under);
     if (over) {
       const ex = ((10 * 100) / total).toFixed(2).replace('.', ',');
-      overEl.textContent = `Girilen oranların toplamı %${total.toFixed(1).replace('.', ',')}. 100'ü aştığı için Diğer %0 oldu ve bütün hedefler aynı oranda küçültülerek toplam %100'e indirildi (ör. %10 girilen bir parti %${ex} olarak hesaplanır).`;
+      overEl.textContent = digerManual
+        ? `Girilen oranların toplamı %${total.toFixed(1).replace('.', ',')}. 100'ü aştığı için bütün hedefler aynı oranda küçültülerek toplam %100'e oranlanır (ör. %10 girilen bir parti %${ex} olarak hesaplanır).`
+        : `Girilen oranların toplamı %${total.toFixed(1).replace('.', ',')}. 100'ü aştığı için Diğer %0 oldu ve bütün hedefler aynı oranda küçültülerek toplam %100'e indirildi (ör. %10 girilen bir parti %${ex} olarak hesaplanır).`;
+    } else if (under) {
+      if (total <= 1e-6) {
+        overEl.textContent = "Girilen oranların toplamı %0,0. Hesaplamada partilerin 2023 baz oranları kullanılır.";
+      } else {
+        const ex = ((10 * 100) / total).toFixed(2).replace('.', ',');
+        overEl.textContent = `Girilen oranların toplamı %${total.toFixed(1).replace('.', ',')}. Diğer manuel modda olduğu için toplam %100'ün altında kaldı; hesaplamada bütün hedefler aynı oranda büyütülerek toplam %100'e oranlanır (ör. %10 girilen bir parti %${ex} olarak hesaplanır).`;
+      }
     }
   }
   const thrWarn = document.getElementById('thresholdIgnoredWarning');
@@ -296,11 +331,6 @@ function updatePartyControlsUI(activeInputPartyId = null) {
   }
 
   const eligibleSet = new Set(sim.eligibleParties);
-  const activeParties = getActiveParties();
-  const effNatBase = sim.effectiveNationalBase || computeEffectiveNationalBase();
-  const effMergedMap = typeof getEffectivePassiveMergeMap === 'function' ? getEffectivePassiveMergeMap() : {};
-  const njlPartnerInfo =
-    typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {};
 
   for (const p of activeParties) {
     const rowEl = document.querySelector(`[data-party-row="${p.id}"]`);
@@ -329,7 +359,31 @@ function updatePartyControlsUI(activeInputPartyId = null) {
         numEl.value = '0.0';
         numEl.className = 'w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed';
         numEl.title = `${njlInfo.listName} Ulusal Ortak Listesi'nde (${njlMainParty?.short || njlInfo.mainPartyId} çatısı altında) olduğu için oy girilemez; tabanı ana partiye entegre edilir.`;
-      } else if (p.id !== 'diger') {
+      } else if (p.id === 'diger') {
+        numEl.disabled = false;
+        numEl.readOnly = !digerManual;
+        numEl.tabIndex = digerManual ? 0 : -1;
+        numEl.className = digerManual
+          ? 'w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none text-slate-900 bg-white border-slate-200/90 focus:border-slate-400 focus:ring-2 focus:ring-slate-900'
+          : 'w-16 px-1.5 py-0.5 text-right text-xs font-bold border rounded-lg focus:outline-none text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed';
+        if (activeInputPartyId !== 'diger') {
+          numEl.value = (state.targetVotes.diger || 0).toFixed(1);
+        }
+        numEl.title = digerManual
+          ? `Manuel: Diğer oyu elle girilir (2023 bazı: %${(effNatBase.diger ?? p.base).toFixed(1)})`
+          : 'Otomatik: 100 − diğer partilerin toplamı';
+        const modeBtn = rowEl ? rowEl.querySelector('[data-diger-mode-toggle]') : null;
+        if (modeBtn) {
+          modeBtn.textContent = digerManual ? 'Manuel' : 'Oto';
+          modeBtn.setAttribute('aria-pressed', digerManual ? 'true' : 'false');
+          modeBtn.className = digerManual
+            ? 'text-[9px] font-bold px-1.5 py-0.5 rounded border transition shrink-0 cursor-pointer bg-amber-100 hover:bg-amber-200/80 text-amber-900 border-amber-300'
+            : 'text-[9px] font-bold px-1.5 py-0.5 rounded border transition shrink-0 cursor-pointer bg-slate-200/80 hover:bg-slate-300/80 text-slate-600 border-slate-300/80';
+          modeBtn.title = digerManual
+            ? 'Manuel mod: Diğer oyu elle girilir. Otomatik (100 − diğerleri) moda dönmek için tıkla.'
+            : 'Otomatik mod: 100 − diğer partilerin toplamı. Elle girmek için tıkla.';
+        }
+      } else {
         numEl.disabled = false;
         numEl.readOnly = false;
         numEl.tabIndex = 0;
@@ -338,8 +392,6 @@ function updatePartyControlsUI(activeInputPartyId = null) {
           numEl.value = (state.targetVotes[p.id] || 0).toFixed(1);
         }
         numEl.title = `2023 bazı: %${(effNatBase[p.id] ?? p.base).toFixed(1)}`;
-      } else if (activeInputPartyId !== p.id) {
-        numEl.value = (state.targetVotes[p.id] || 0).toFixed(1);
       }
     }
     if (baseEl) {
@@ -793,14 +845,16 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
       .map((p) => {
         const njl = njlAllInfo[p.id];
         const njlMainShort = njl && PARTY_MAP[njl.mainPartyId] ? PARTY_MAP[njl.mainPartyId].short : njl ? njl.mainPartyId : '';
-        const passiveOnThisSide = inactive || (side === 'new' && Boolean(njl));
+        const bmTgt = !njl ? baseMergeMap[p.id] : null;
+        const bmMainShort = bmTgt && PARTY_MAP[bmTgt] ? PARTY_MAP[bmTgt].short : bmTgt || '';
+        const passiveOnThisSide = (inactive && !(side === 'base' && Boolean(bmTgt))) || (side === 'new' && Boolean(njl));
         const inThis = list.includes(p.id);
         const split = getPartySideSplit(layer, side, p.id);
         const share = inThis ? getVoteGroupUiShare(grp, side, p.id) : 100;
         const showShare = !(side === 'new' && passiveOnThisSide) && inThis && (splitOn || split.count > 1 || share < 100);
         const inOther = !inThis && groups.some((o) => o.id !== grp.id && getVoteGroupSideList(o, side).includes(p.id));
         const isHalf = side === 'base' && inThis && half.has(p.id);
-        const restWhere = side === 'base' && njl ? `${njlMainShort} bazında` : 'tekil grupta';
+        const restWhere = 'tekil grupta';
         const onCls = passiveOnThisSide
           ? 'bg-slate-100 text-slate-700 border-slate-500 border-dashed'
           : side === 'base'
@@ -829,6 +883,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
           : '';
         let pillTag = '';
         if (inactive && njl) pillTag = '<span class="text-[8.5px] opacity-70">OL·pasif</span>';
+        else if (inactive && bmTgt) pillTag = `<span class="text-[8.5px] opacity-70">${side === 'base' ? 'TB' : 'TB·pasif'}</span>`;
         else if (inactive) pillTag = '<span class="text-[8.5px] opacity-70">pasif</span>';
         else if (njl && side === 'new') pillTag = '<span class="text-[8.5px] opacity-70">OL·pasif</span>';
         else if (njl && side === 'base') pillTag = '<span class="text-[8.5px] opacity-70">OL</span>';
@@ -837,7 +892,12 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
         if (inThis && njl && side === 'new') {
           btnTitle = `${escapeHtml(p.name)} (${escapeHtml(njl.listName)}): oyu ${escapeHtml(njlMainShort)} ile birleşik olduğu için yeni tarafta pasif parti gibi davranır (hedefe katılmaz); listeden çıkarılırsa bu grubun yeni üyesi olur. Çıkarmak için tıklayın.`;
         } else if (inThis && njl && side === 'base') {
-          btnTitle = `${escapeHtml(p.name)} (${escapeHtml(njl.listName)}): bazı ${escapeHtml(njlMainShort)}'den ayrılıp bu grubun bazına sayılır (gruba verilmeyen pay ${escapeHtml(njlMainShort)}'de kalır). Çıkarmak için tıklayın.`;
+          btnTitle = `${escapeHtml(p.name)} (${escapeHtml(njl.listName)}): gruplamalarda birleşme öncesi kendi bazıyla hesaplanır; bu gruba eklenen pay grubun bazına sayılır (gruba verilmeyen pay kendi tekil bazında kalır). Çıkarmak için tıklayın.`;
+        } else if (inactive && inThis && bmTgt) {
+          btnTitle =
+            side === 'base'
+              ? `${escapeHtml(p.name)} (Taban Birleştirme → ${escapeHtml(bmMainShort)}): gruplamalarda birleşme öncesi kendi bazıyla hesaplanır; bu gruba eklenen pay grubun bazına sayılır (gruba verilmeyen pay kendi tekil bazında kalır). Çıkarmak için tıklayın.`
+              : `${escapeHtml(p.name)} (Taban Birleştirme → ${escapeHtml(bmMainShort)}): pasif parti olduğu için yeni tarafta hesaba katılmaz; aktifleştirildiğinde bu grubun yeni üyesi olur. Çıkarmak için tıklayın.`;
         } else if (inactive && inThis) {
           btnTitle =
             side === 'base'
@@ -854,7 +914,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
         } else if (njl && side === 'new') {
           btnTitle = `Grubun yeni üyeliğine kaydet (${escapeHtml(njlMainShort)}'ye entegre olduğu için pasif parti gibi davranır)`;
         } else if (njl && side === 'base') {
-          btnTitle = `Baz üyeliğine ekle (${escapeHtml(njlMainShort)} bazından ayrılıp bu gruba yazılır)`;
+          btnTitle = `Baz üyeliğine ekle (birleşme öncesi kendi bazıyla bu gruba yazılır)`;
         } else {
           btnTitle = `Grubun ${sideText} üyeliğine ekle`;
         }
@@ -895,7 +955,9 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
       const diffSign = diffPct > 0.005 ? '+' : '';
       const hasAny = g && (g.members.length > 0 || g.baseMembers.length > 0 || (g.inactiveBaseMembers || []).length > 0);
       const badgeCls =
-        g && (g.isMulti || !g.simple) ? 'bg-teal-50 text-teal-900 border-teal-200' : 'bg-slate-50 text-slate-500 border-slate-200';
+        g && (g.isMulti || !g.simple || Math.abs((g.base || 0) - (g.memberBase || 0)) > 0.05)
+          ? 'bg-teal-50 text-teal-900 border-teal-200'
+          : 'bg-slate-50 text-slate-500 border-slate-200';
       const badgeText = !hasAny
         ? newSavedPassiveCount > 0
           ? `${newSavedInactiveLabel(newSavedPassiveCount)}`
@@ -911,9 +973,9 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
             (m) => activeNew.includes(m) && getVoteGroupUiShare(grp, 'base', m) === getVoteGroupUiShare(grp, 'new', m)
           ));
 
-      // Pasif partiler (Taban Birleştirme hariç; Ulusal Ortak Liste pasif ortakları dahil):
-      // Baz'da 2023 oyu grubun bazına sayılır; Yeni'de yalnızca üyelik kaydıdır
-      const inactiveSideList = (side) => inactiveParties.filter((p) => !baseMergeMap[p.id] && getVoteGroupSideList(grp, side).includes(p.id));
+      // Pasif partiler (Taban Birleştirme ve Ulusal Ortak Liste pasif ortakları dahil):
+      // Baz'da 2023 oyu grubun bazına sayılır (TB'de hedef partiden ayrılır); Yeni'de yalnızca üyelik kaydıdır
+      const inactiveSideList = (side) => inactiveParties.filter((p) => getVoteGroupSideList(grp, side).includes(p.id));
       const baseInactiveList = inactiveSideList('base');
       const newInactiveList = inactiveSideList('new');
       const inactivePillsFor = (side) => {
@@ -921,7 +983,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
         return list.length ? sidePills(grp, side, list, true) : '';
       };
       const inactiveSelectFor = (side) => {
-        const avail = inactiveParties.filter((p) => !baseMergeMap[p.id] && !getVoteGroupSideList(grp, side).includes(p.id));
+        const avail = inactiveParties.filter((p) => !getVoteGroupSideList(grp, side).includes(p.id));
         if (avail.length === 0) return '';
         return `<select
                data-vg-add-inactive="${grp.id}"
@@ -930,15 +992,20 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
                class="w-full min-w-0 px-2 py-0.5 rounded-md border border-dashed border-slate-300 bg-slate-50 text-[10px] font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-teal-500"
                title="${
                  side === 'base'
-                   ? 'Pasif partinin 2023 oyunu bu grubun bazına ekle (bu seçimde hedefi yoktur)'
+                   ? 'Pasif veya Taban Birleştirme partisi 2023 oyunu bu grubun bazına ekle (bu seçimde ayrı hedefi yoktur)'
                    : 'Pasif partiyi bu grubun yeni üyesi olarak kaydet (pasifken hesaba katılmaz; aktifleştirildiğinde geçerli olur)'
                }"
              >
-               <option value="">+ Pasif parti (${side === 'base' ? 'baz' : 'yeni'}) ekle (${avail.length})...</option>
+               <option value="">+ Pasif / TB parti (${side === 'base' ? 'baz' : 'yeni'}) ekle (${avail.length})...</option>
                ${avail
                  .map((p) => {
                    const njl = njlAllInfo[p.id];
-                   const njlTag = njl && PARTY_MAP[njl.mainPartyId] ? ` [OL → ${PARTY_MAP[njl.mainPartyId].short}]` : '';
+                   const bmTgt = !njl ? baseMergeMap[p.id] : null;
+                   const njlTag = njl && PARTY_MAP[njl.mainPartyId]
+                     ? ` [OL → ${PARTY_MAP[njl.mainPartyId].short}]`
+                     : bmTgt && PARTY_MAP[bmTgt]
+                       ? ` [TB → ${PARTY_MAP[bmTgt].short}]`
+                       : '';
                    const otherGrp = groups.find((o) => o.id !== grp.id && getVoteGroupSideList(o, side).includes(p.id));
                    return `<option value="${p.id}">${escapeHtml(p.short)} — ${escapeHtml(p.name)}${escapeHtml(njlTag)}${otherGrp ? ` (${escapeHtml(otherGrp.name)})` : ''}</option>`;
                  })
@@ -949,7 +1016,8 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
       const notes = [];
       const baseAllPids = getVoteGroupSideList(grp, 'base').filter((pid) => PARTY_MAP[pid]);
       const baseOls = baseAllPids.filter((pid) => Boolean(njlAllInfo[pid])).map((pid) => PARTY_MAP[pid]);
-      const baseInactiveRegular = baseInactiveList.filter((p) => !njlAllInfo[p.id]);
+      const baseTbs = baseAllPids.filter((pid) => !njlAllInfo[pid] && Boolean(baseMergeMap[pid])).map((pid) => PARTY_MAP[pid]);
+      const baseInactiveRegular = baseInactiveList.filter((p) => !njlAllInfo[p.id] && !baseMergeMap[p.id]);
       if (baseInactiveRegular.length > 0) {
         notes.push(
           `Pasif <strong>${baseInactiveRegular.map((p) => escapeHtml(p.short)).join(', ')}</strong> (baz): 2023 oyu Diğer'den ayrılıp bu grubun bazına sayılır; bu seçimde hedefi yoktur (Diğer'in yeni oyunu gruplara vermek için Diğer'i bölün). Gruplara verilmeyen payı kendi tekilinde sayılır; Diğer'in grupsuz yeni oyu pasif tekillere bazlarına göre dağılır.`
@@ -960,9 +1028,19 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
           `Ortak Liste <strong>${baseOls
             .map((p) => {
               const ms = PARTY_MAP[njlAllInfo[p.id].mainPartyId]?.short || njlAllInfo[p.id].mainPartyId;
-              return `${escapeHtml(p.short)} (${escapeHtml(ms)} bazından)`;
+              return `${escapeHtml(p.short)} (${escapeHtml(ms)} ortak listesi)`;
             })
-            .join(', ')}</strong> (baz): baz oyu ana partiden ayrılıp bu grubun bazına sayılır; atanmayan payı ana partinin bazında kalır.`
+            .join(', ')}</strong> (baz): gruplamalarda birleşme öncesi kendi bazıyla hesaplanır; atanmayan payı kendi tekilinde kalır.`
+        );
+      }
+      if (baseTbs.length > 0) {
+        notes.push(
+          `Taban Birleştirme <strong>${baseTbs
+            .map((p) => {
+              const ms = PARTY_MAP[baseMergeMap[p.id]]?.short || baseMergeMap[p.id];
+              return `${escapeHtml(p.short)} (→ ${escapeHtml(ms)})`;
+            })
+            .join(', ')}</strong> (baz): gruplamalarda birleşme öncesi kendi bazıyla hesaplanır; atanmayan payı kendi tekilinde kalır.`
         );
       }
       const newAllPids = (grp.members || []).filter((pid) => PARTY_MAP[pid]);
@@ -993,11 +1071,7 @@ function renderLayerGroupCards(layer, activeParties, inactiveParties, effNatBase
         notes.push(
           `Bölünmüş (${side === 'base' ? 'baz' : 'yeni'}): ${parts
             .map(({ pid, sp, sh }) => {
-              const njl = njlAllInfo[pid];
-              const restTarget =
-                side === 'base' && njl && PARTY_MAP[njl.mainPartyId]
-                  ? `${escapeHtml(PARTY_MAP[njl.mainPartyId].short)} bazında`
-                  : 'tekil grupta';
+              const restTarget = 'tekil grupta';
               const rest =
                 sp.total > 100.05
                   ? `toplam %${fmtSharePct(sp.total)} → %100'e oranlanır`
@@ -1464,6 +1538,8 @@ function getVoteLayerMapBases(layer) {
     layer.clusters,
     getActivePartyIds(),
     state.alliances,
+    state.nationalJointLists,
+    state.baseMerges,
     state.turnoutParty,
     state.turnoutNonVoters,
     getCustomParties(),
