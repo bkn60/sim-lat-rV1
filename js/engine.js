@@ -8,8 +8,11 @@ function getThresholdPct() {
   return Number.isFinite(v) && v >= 0 ? v : 7;
 }
 
-function buildElectionEntities(nationalPctObj, thresholdEnabled, alliances, allianceMode) {
-  const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+function buildElectionEntities(nationalPctObj, thresholdEnabled, alliances, allianceMode, thresholdPctInput = null, activePartiesInput = null) {
+  const activeParties = Array.isArray(activePartiesInput) && activePartiesInput.length > 0
+    ? activePartiesInput
+    : (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
+  const thrPct = thresholdPctInput !== null && Number.isFinite(Number(thresholdPctInput)) ? Math.max(0, Number(thresholdPctInput)) : getThresholdPct();
   const activeSet = new Set(activeParties.map((p) => p.id));
   const memberToAlliance = {};
   const validAlliances = [];
@@ -30,19 +33,19 @@ function buildElectionEntities(nationalPctObj, thresholdEnabled, alliances, alli
         color: all.color,
         members: cleanMembers,
         totalPct,
-        passedThreshold: !thresholdEnabled || totalPct >= getThresholdPct(),
+        passedThreshold: !thresholdEnabled || totalPct >= thrPct,
       });
     }
   }
 
   const allianceById = Object.fromEntries(validAlliances.map((a) => [a.id, a]));
 
-  // Barajı geçen partiler: tek başına >= %7 VEYA üyesi olduğu ittifak >= %7 (yalnızca aktif partiler)
+  // Barajı geçen partiler: tek başına >= baraj VEYA üyesi olduğu ittifak >= baraj (yalnızca aktif partiler)
   let eligibleIds = activeParties.filter((p) => {
     if (p.id === 'diger') return false;
     if (!thresholdEnabled) return true;
     const ownPct = Number(nationalPctObj[p.id]) || 0;
-    if (ownPct >= getThresholdPct()) return true;
+    if (ownPct >= thrPct) return true;
     const allId = memberToAlliance[p.id];
     if (allId && allianceById[allId]?.passedThreshold) return true;
     return false;
@@ -307,7 +310,7 @@ function getMilliBakiyeDeductionTier(mv) {
 
 function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities, unitElevatedByProv = null, baseEligibleIds = null) {
   const baseEligibleSet = new Set(baseEligibleIds || eligibleIds);
-  const entityList = entities && entities.length > 0
+  const rawEntityList = entities && entities.length > 0
     ? entities
     : eligibleIds.map((pid) => ({
         id: pid,
@@ -317,6 +320,23 @@ function computeMilliBakiye(provincesList, votesPctGetter, eligibleIds, entities
         color: PARTY_MAP[pid].color,
         members: [pid],
       }));
+  const entityList = rawEntityList
+    .filter((e) => e && Array.isArray(e.members) && e.members.length > 0)
+    .map((e) => {
+      if (e.type === 'alliance' && e.members.length === 1) {
+        const singlePid = e.members[0];
+        const pMeta = PARTY_MAP[singlePid];
+        return {
+          id: singlePid,
+          type: 'party',
+          name: pMeta?.name || e.name,
+          short: pMeta?.short || e.short || singlePid,
+          color: pMeta?.color || e.color,
+          members: [singlePid],
+        };
+      }
+      return e;
+    });
   const entityIds = entityList.map((e) => e.id);
   const entityMap = Object.fromEntries(entityList.map((e) => [e.id, e]));
   const isAlliancePoolActive = entityList.some((e) => e.type === 'alliance' && e.members.length > 1);
@@ -4345,7 +4365,7 @@ function computeDistrictLayer(lr, env) {
   return out;
 }
 
-function computeDistrictSimulation(provId, provSimVotes, layerResults, districtUncertainty, simSeed, activePartiesInput = null, allianceUnitsInput = null) {
+function computeDistrictSimulation(provId, provSimVotes, layerResults, districtUncertainty, simSeed, activePartiesInput = null, allianceUnitsInput = null, basePartyIdsInput = null) {
   const allDistData = getProvinceDistrictsDataMap();
   if (!allDistData || !allDistData[provId]) {
     return null;
@@ -4357,19 +4377,25 @@ function computeDistrictSimulation(provId, provSimVotes, layerResults, districtU
 
   const activeParties = activePartiesInput || (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES);
   const allPartyIds = activeParties.map((p) => p.id);
+  const basePartyIds =
+    Array.isArray(basePartyIdsInput) && basePartyIdsInput.length > 0
+      ? basePartyIdsInput
+      : typeof getActivePartyIds === 'function'
+        ? [...new Set([...allPartyIds, ...getActivePartyIds()])]
+        : allPartyIds;
   const provObj = PROVINCE_MAP[provId];
-  const provBase = computeEffectiveRegionBase(provObj.base, allPartyIds);
+  const provBase = computeEffectiveRegionBase(provObj.base, basePartyIds);
   const distEffBaseById = {};
   for (const dist of districts) {
-    distEffBaseById[dist.id] = computeEffectiveRegionBase(dist.base, allPartyIds);
+    distEffBaseById[dist.id] = computeEffectiveRegionBase(dist.base, basePartyIds);
   }
   // Oluşturulan partiler varsa grup seviyesi için eklenme öncesi bazlar
   let distEffBasePreById = null;
   let provBasePre = null;
   if (provObj.basePre || districts.some((d) => d.basePre)) {
-    provBasePre = computeEffectiveRegionBase(provObj.basePre || provObj.base, allPartyIds);
+    provBasePre = computeEffectiveRegionBase(provObj.basePre || provObj.base, basePartyIds);
     distEffBasePreById = {};
-    for (const dist of districts) distEffBasePreById[dist.id] = computeEffectiveRegionBase(dist.basePre || dist.base, allPartyIds);
+    for (const dist of districts) distEffBasePreById[dist.id] = computeEffectiveRegionBase(dist.basePre || dist.base, basePartyIds);
   }
   const layers = Array.isArray(layerResults) ? layerResults : [];
   const hasMultiMemberVoteGroup = layers.some((lr) => lr.hasGroups);
@@ -5442,7 +5468,8 @@ function runSimulationCore(njlPlansInput = null) {
           state.uncertaintyDistrict,
           state.simSeed,
           simParties,
-          allianceUnits
+          allianceUnits,
+          allPartyIds
         );
         if (dSim) {
           if (hasNjlActivePartners) {
@@ -5695,11 +5722,25 @@ function runSimulationCore(njlPlansInput = null) {
     .map((e) => {
       if (e.type === 'alliance') {
         const mems = e.members.filter((m) => !njlActivePartnerMap[m]);
-        return mems.length > 0 ? { ...e, members: mems } : null;
+        if (mems.length === 0) return null;
+        if (mems.length === 1) {
+          const singlePid = mems[0];
+          const pMeta = PARTY_MAP[singlePid];
+          return {
+            id: singlePid,
+            type: 'party',
+            name: pMeta?.name || e.name,
+            short: pMeta?.short || e.short || singlePid,
+            color: pMeta?.color || e.color,
+            members: [singlePid],
+          };
+        }
+        return { ...e, members: mems };
       }
       return njlActivePartnerMap[e.id] ? null : e;
     })
     .filter(Boolean);
+  const hasMultiMemberAlliance = entities.some((e) => e.type === 'alliance' && e.members.length > 1);
 
   let seatsTotal = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
   let rawSeatsTotal = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
@@ -6161,7 +6202,7 @@ function runSimulationCore(njlPlansInput = null) {
     seatSystem: state.seatSystem,
     allianceMode: state.allianceMode,
     allianceStats,
-    hasMultiMemberAlliance: entityCtx.hasMultiMemberAlliance,
+    hasMultiMemberAlliance,
     memberToAlliance: entityCtx.memberToAlliance,
     voteGroupStats,
     hasMultiMemberVoteGroup,

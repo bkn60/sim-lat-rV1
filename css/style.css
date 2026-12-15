@@ -179,6 +179,33 @@ body.sim-pending [data-party-sim] {
   animation: simPulse 1.6s ease-in-out infinite;
 }
 
+/* Seçim Gecesi TV Stüdyosu Görünümü */
+.en-studio {
+  background: radial-gradient(circle at top right, rgba(30, 41, 59, 0.55), transparent 55%), #070b14;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow: 0 18px 48px -20px rgba(2, 6, 23, 0.85);
+}
+.en-card {
+  background-color: #111827;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 14px;
+  box-shadow: 0 6px 20px -10px rgba(0, 0, 0, 0.65);
+}
+.en-subcard {
+  background-color: #0b1220;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 12px;
+}
+.en-studio .custom-scroll::-webkit-scrollbar-track {
+  background: #0b1220;
+}
+.en-studio .custom-scroll::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+.en-studio .custom-scroll::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui-card,
   .ui-inner-card,

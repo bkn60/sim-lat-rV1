@@ -1756,19 +1756,25 @@ function updateSimStatusUI() {
 }
 
 /**
- * Üçlü ekran geçişi: 'simulation' | 'modelSettings' | 'monteCarlo'
+ * Dörtlü ekran geçişi: 'simulation' | 'modelSettings' | 'monteCarlo' | 'electionNight'
  */
 function setAppView(viewName) {
-  const mode = viewName === 'modelSettings' || viewName === 'monteCarlo' ? viewName : 'simulation';
+  const prevMode = state.appView || 'simulation';
+  const mode = viewName === 'modelSettings' || viewName === 'monteCarlo' || viewName === 'electionNight' ? viewName : 'simulation';
+  if (prevMode === 'electionNight' && mode !== 'electionNight' && typeof onLeaveElectionNightView === 'function') {
+    onLeaveElectionNightView();
+  }
   state.appView = mode;
   state.modelSettingsOpen = mode === 'modelSettings';
 
   const simView = document.getElementById('simulationView');
   const modelView = document.getElementById('modelSettingsView');
   const mcView = document.getElementById('monteCarloView');
+  const enView = document.getElementById('electionNightView');
   if (simView) simView.classList.toggle('hidden', mode !== 'simulation');
   if (modelView) modelView.classList.toggle('hidden', mode !== 'modelSettings');
   if (mcView) mcView.classList.toggle('hidden', mode !== 'monteCarlo');
+  if (enView) enView.classList.toggle('hidden', mode !== 'electionNight');
 
   const ON = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold text-white transition';
   const OFF = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold border transition';
@@ -1800,9 +1806,21 @@ function setAppView(viewName) {
       : `${OFF} bg-white hover:bg-indigo-50 text-indigo-900 border-slate-200/90`;
   }
 
+  const enBtn = document.getElementById('electionNightViewBtn');
+  if (enBtn) {
+    const active = mode === 'electionNight';
+    enBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    enBtn.className = active
+      ? `${ON} bg-rose-700 hover:bg-rose-800 border border-rose-700 shadow-xs`
+      : `${OFF} bg-white hover:bg-rose-50 text-rose-800 border-slate-200/90`;
+  }
+
   if (mode === 'monteCarlo' && typeof renderMonteCarloView === 'function') {
     if (typeof syncDigerRemainder === 'function') syncDigerRemainder();
     renderMonteCarloView();
+  } else if (mode === 'electionNight' && typeof onEnterElectionNightView === 'function') {
+    if (typeof syncDigerRemainder === 'function') syncDigerRemainder();
+    onEnterElectionNightView();
   }
   window.scrollTo({ top: 0 });
 }
@@ -2622,10 +2640,11 @@ function safeBoot() {
 
     if (typeof initMonteCarloUI === 'function') initMonteCarloUI();
 
-    // Ekran düğmeleri (başlıkta: Simülasyon / Model Ayarları / Monte Carlo)
+    // Ekran düğmeleri (başlıkta: Simülasyon / Model Ayarları / Monte Carlo / Seçim Gecesi)
     document.getElementById('modelSettingsBtn')?.addEventListener('click', () => setAppView('modelSettings'));
     document.getElementById('simulationViewBtn')?.addEventListener('click', () => setAppView('simulation'));
     document.getElementById('monteCarloViewBtn')?.addEventListener('click', () => setAppView('monteCarlo'));
+    document.getElementById('electionNightViewBtn')?.addEventListener('click', () => setAppView('electionNight'));
     setAppView('simulation');
   } catch (err) {
     console.error('Simülasyon başlatma hatası:', err);

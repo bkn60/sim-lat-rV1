@@ -14,6 +14,13 @@
   <!-- D3.js v7 (Harita & Veri Görselleştirme) -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 
+  <!-- React 18 & Recharts (Seçim Gecesi Canlı Zaman Serisi Grafiği) -->
+  <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-is@18/umd/react-is.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prop-types@15/prop-types.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/recharts@2.15.0/umd/Recharts.js"></script>
+
 
   <!-- Özel Stiller -->
   <link rel="stylesheet" href="css/style.css?v=11.24" />
@@ -63,6 +70,14 @@
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-indigo-50 text-indigo-900 border border-slate-200/90 transition"
         >
           📊 Monte Carlo İhtimal
+        </button>
+        <button
+          id="electionNightViewBtn"
+          type="button"
+          aria-pressed="false"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-rose-50 text-rose-800 border border-slate-200/90 transition"
+        >
+          📺 Seçim Gecesi
         </button>
         <button
           id="modelSettingsBtn"
@@ -1331,6 +1346,13 @@
     <section id="monteCarloView" class="hidden space-y-4" aria-label="Monte Carlo Olasılık Analizi">
       <!-- mc-ui.js tarafından doldurulur -->
     </section>
+
+    <!-- ===================================================================== -->
+    <!-- SEÇİM GECESİ CANLI YAYIN SİMÜLASYONU EKRANI                           -->
+    <!-- ===================================================================== -->
+    <section id="electionNightView" class="hidden space-y-4" aria-label="Seçim Gecesi Yayını">
+      <!-- election-night.js tarafından doldurulur -->
+    </section>
   </main>
 
   <!-- Harita Hover Tooltip -->
@@ -1380,6 +1402,7 @@
   <script src="js/turkey-map-data.js?v=11.1"></script>
   <script src="js/map.js?v=11.12"></script>
   <script src="js/ui.js?v=11.55"></script>
+  <script src="js/election-night.js?v=1.0"></script>
   <script src="js/main.js?v=11.44"></script>
 </body>
 </html>

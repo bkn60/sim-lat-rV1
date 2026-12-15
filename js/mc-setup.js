@@ -161,7 +161,7 @@ function buildMcSetup(options = {}) {
         for (const pr of PROVINCES) {
           const cfg = allDistData[pr.id];
           if (!cfg || (cfg.isPlaceholder && snap.uncertaintyDistrict === 0)) continue;
-          const dSim = computeDistrictSimulation(pr.id, provMashup[pr.id], layerResults, 0, 1, simParties, units);
+          const dSim = computeDistrictSimulation(pr.id, provMashup[pr.id], layerResults, 0, 1, simParties, units, allPartyIds);
           if (dSim) {
             staticDistMashupByProv[pr.id] = (cfg.districts || []).map((d) =>
               simPartyIds.map((pid) => dSim.districtResults[d.id]?.simVotes[pid] || 0)
