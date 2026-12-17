@@ -206,13 +206,60 @@ body.sim-pending [data-party-sim] {
   background: #475569;
 }
 
+@keyframes enTsChartReveal {
+  0% {
+    opacity: 0.42;
+    transform: translateY(5px) scale(0.994);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.en-ts-entering {
+  animation: enTsChartReveal 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#enRechartsHost .recharts-tooltip-wrapper {
+  transition: transform 165ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease-out !important;
+  will-change: transform;
+}
+#enRechartsHost .recharts-active-dot circle {
+  transition: r 160ms cubic-bezier(0.22, 1, 0.36, 1), stroke-width 160ms ease;
+}
+#enRechartsHost .recharts-reference-line line {
+  transition: x1 180ms cubic-bezier(0.22, 1, 0.36, 1), x2 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.en-ts-xaxis-btn,
+.en-ts-scope-btn,
+.en-ts-race-btn,
+.en-ts-metric-btn,
+.en-ts-series-chip {
+  transition: background-color 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms ease, opacity 200ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.en-ts-xaxis-btn:active,
+.en-ts-scope-btn:active,
+.en-ts-race-btn:active,
+.en-ts-metric-btn:active,
+.en-ts-series-chip:active {
+  transform: scale(0.96);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui-card,
   .ui-inner-card,
   .province-path,
   .district-path,
   .color-dot-input,
-  .sim-run-attention {
+  .sim-run-attention,
+  .en-ts-entering,
+  #enRechartsHost .recharts-tooltip-wrapper,
+  #enRechartsHost .recharts-active-dot circle,
+  #enRechartsHost .recharts-reference-line line,
+  .en-ts-xaxis-btn,
+  .en-ts-scope-btn,
+  .en-ts-race-btn,
+  .en-ts-metric-btn,
+  .en-ts-series-chip {
     transition: none !important;
     animation: none !important;
   }
