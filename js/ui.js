@@ -3618,6 +3618,89 @@ function renderMainMapAllianceLegend() {
   }
 }
 
+function renderMainMapRegionLegend() {
+  const sim = state.sim;
+  const legendEl = document.getElementById('mapRegionLegendBar');
+  if (!sim || !legendEl) return;
+
+  const isPres = state.electionView === 'presidential' && Boolean(getActivePresData());
+  const active = isPres ? state.presMapMode === 'region' : state.mapMode === 'region';
+  if (!active || typeof computeMainMapRegionStats !== 'function') {
+    legendEl.classList.add('hidden');
+    return;
+  }
+
+  const presSim = isPres ? getActivePresData() : null;
+  const stats = computeMainMapRegionStats(sim, presSim, isPres);
+  const focusReg = state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : 'all';
+
+  legendEl.classList.remove('hidden');
+
+  const cardsHtml = stats.list.map((rSt) => {
+    const isSel = focusReg === rSt.id;
+    const top0 = rSt.ranked?.[0];
+    const top1 = rSt.ranked?.[1];
+    const wName = isPres ? (top0?.cand?.name || '—') : (top0?.party?.short || '—');
+    const wCol = (isPres ? top0?.cand?.color : top0?.party?.color) || '#64748b';
+    const wVal = top0 ? `%${top0.val.toFixed(1)}` : '—';
+    const diffNum = !isPres && top0 ? top0.diff : null;
+    const diffTxt = diffNum !== null
+      ? `<span class="${diffNum > 0.05 ? 'text-emerald-700' : diffNum < -0.05 ? 'text-rose-700' : 'text-slate-500'} font-bold">${diffNum > 0.05 ? '+' : ''}${diffNum.toFixed(1)}</span>`
+      : (top1 ? `<span class="text-slate-500 font-semibold">2. ${escapeHtml(top1.cand?.name || '')} %${top1.val.toFixed(1)}</span>` : '');
+    const mvLine = !isPres
+      ? `<div class="text-[9.5px] text-slate-500 truncate">${rSt.totalSeats} MV${rSt.seatLeader ? ` · ${escapeHtml(rSt.seatLeader.party.short)} ${rSt.seatLeader.seats} MV` : ''}</div>`
+      : `<div class="text-[9.5px] text-slate-500 truncate">${rSt.provCount} İl</div>`;
+
+    return `
+      <button
+        type="button"
+        data-main-region-pick="${escapeHtml(rSt.id)}"
+        class="text-left rounded-lg p-2 border transition ${
+          isSel
+            ? 'bg-sky-50 border-sky-500 shadow-xs ring-1 ring-sky-400/50'
+            : 'bg-white hover:bg-slate-50 border-slate-200/90'
+        }"
+      >
+        <div class="pointer-events-none flex items-center justify-between gap-1">
+          <span class="inline-flex items-center gap-1 text-[10.5px] font-extrabold text-slate-900 truncate">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${rSt.color}"></span>
+            <span class="truncate">${escapeHtml(rSt.id)}</span>
+          </span>
+          <span class="text-[9.5px] font-bold text-slate-400">${rSt.provCount} İl</span>
+        </div>
+        <div class="pointer-events-none flex items-center justify-between gap-1 mt-1 text-[10.5px]">
+          <span class="inline-flex items-center gap-1 font-extrabold text-slate-900 truncate">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${wCol}"></span>
+            <span class="truncate">${escapeHtml(wName)}</span>
+          </span>
+          <span class="font-black text-slate-900 shrink-0">${wVal}</span>
+        </div>
+        <div class="pointer-events-none flex items-center justify-between gap-1 mt-0.5 text-[9.5px]">
+          ${mvLine}
+          ${diffTxt}
+        </div>
+      </button>
+    `;
+  }).join('');
+
+  legendEl.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-extrabold text-slate-900">🧭 Bölgesel Bakış (7 Coğrafi Bölge)</span>
+        ${focusReg !== 'all'
+          ? `<button type="button" data-main-region-pick="all" class="px-2 py-0.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-bold transition">← Tüm Bölgeler (Odak: ${escapeHtml(focusReg)})</button>`
+          : '<span class="text-[10px] text-slate-500">İller ve bölge sonucunu açmak için haritadan veya alttan bir bölgeye tıklayın</span>'}
+      </div>
+      <span class="text-[10px] font-semibold text-slate-500">${
+        focusReg !== 'all'
+          ? `${escapeHtml(focusReg)} bölgesi illeri kendi sonuçlarıyla gösteriliyor · İlçeler için bir ile tıklayın`
+          : `Aynı bölgedeki iller birleşik gösterilir; bir bölgeye tıklayınca o bölgenin illeri ve sonucu açılır`
+      }</span>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5">${cardsHtml}</div>
+  `;
+}
+
 /*************************************************************************
  * 10B. CUMHURBAŞKANLIĞI ARAYÜZÜ (ÖZET, ADAY STÜDYOSU, MATRİS VE SKALA)
  *************************************************************************/
@@ -4490,6 +4573,7 @@ function renderMainMapPresLegend() {
   });
 
   const isSingle = state.presMapMode === 'candidate';
+  const isPresSpecial = state.presMapMode === 'region' || state.presMapMode === 'turnout';
   const activeCid = presSim.candById[state.presMapCandId] ? state.presMapCandId : presSim.candIds[0];
   if (state.presMapCandId !== activeCid) state.presMapCandId = activeCid;
   const activeCand = presSim.candById[activeCid];
@@ -4502,6 +4586,11 @@ function renderMainMapPresLegend() {
   }
   if (selWrap) selWrap.classList.toggle('hidden', !isSingle);
   if (selDot && activeCand) selDot.style.background = activeCand.color;
+
+  if (isPresSpecial) {
+    legendEl.classList.add('hidden');
+    return;
+  }
 
   const isDistLevel = state.mapLevel === 'district';
   const unitName = isDistLevel ? 'ilçe' : 'il';
@@ -4697,16 +4786,24 @@ function renderSummaryCards() {
   const isDistLevel = state.mapLevel === 'district';
   const zoomedPid = !isDistLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
   const zoomedProvObj = zoomedPid ? PROVINCE_MAP[zoomedPid] : null;
+  const isActiveRegionMode = isPresView ? state.presMapMode === 'region' : state.mapMode === 'region';
+  const focusedGeoReg = isActiveRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : null;
   const exitZoomBtn = document.getElementById('mapExitProvinceZoomBtn');
   if (exitZoomBtn) {
-    exitZoomBtn.classList.toggle('hidden', !zoomedProvObj);
+    const showExitBtn = Boolean(zoomedProvObj || focusedGeoReg);
+    exitZoomBtn.classList.toggle('hidden', !showExitBtn);
     if (zoomedProvObj) {
-      exitZoomBtn.textContent = `← ${zoomedProvObj.name} İlçelerinden Çık`;
+      exitZoomBtn.textContent = focusedGeoReg
+        ? `← ${focusedGeoReg} Bölgesine Dön`
+        : `← ${zoomedProvObj.name} İlçelerinden Çık`;
+    } else if (focusedGeoReg) {
+      exitZoomBtn.textContent = '← Tüm Bölgelere Dön';
     }
   }
   const isMapPartyMode = state.mapMode === 'party';
   const isMapPartyDeltaMode = state.mapMode === 'partyDelta';
   const isMapAllianceMode = state.mapMode === 'alliance';
+  const isMapRegionMode = state.mapMode === 'region';
   const activeMapParty = PARTY_MAP[state.mapPartyId] || PARTIES[0];
   const focusedAllianceObj =
     isMapAllianceMode && state.mapAllianceFocusId && state.mapAllianceFocusId !== 'all'
@@ -4718,6 +4815,7 @@ function renderSummaryCards() {
     const pSim = getActivePresData();
     const roundLbl = pSim.isRunoff ? '2. Tur' : '1. Tur';
     const isSinglePres = state.presMapMode === 'candidate';
+    const isPresRegionMode = state.presMapMode === 'region';
     const actCand = pSim.candById[state.presMapCandId] || pSim.candidates[0];
     if (mapTitleEl) {
       if (zoomedProvObj) {
@@ -4725,6 +4823,10 @@ function renderSummaryCards() {
         mapTitleEl.textContent = isSinglePres && actCand
           ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · CB ${roundLbl} · ${actCand.name}`
           : `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe) · CB ${roundLbl}`;
+      } else if (isPresRegionMode) {
+        mapTitleEl.textContent = focusedGeoReg
+          ? `${focusedGeoReg} Bölgesi (${PROVINCES.filter((p) => (p.region || 'Marmara') === focusedGeoReg).length} İl) · CB ${roundLbl}`
+          : `7 Coğrafi Bölge · CB ${roundLbl} · Birleşik Bölgesel Bakış`;
       } else {
         mapTitleEl.textContent = isSinglePres && actCand
           ? `${isDistLevel ? '973 İlçe' : '81 İl'} · CB ${roundLbl} · ${actCand.name} Oy Dağılımı`
@@ -4734,6 +4836,10 @@ function renderSummaryCards() {
     if (mapSubEl) {
       if (zoomedProvObj) {
         mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçe üzerine gelerek oy oranlarını görün, başka bir ile tıklayarak o ile geçin.`;
+      } else if (isPresRegionMode) {
+        mapSubEl.textContent = focusedGeoReg
+          ? `${focusedGeoReg} bölgesindeki iller CB ${roundLbl} sonuçlarıyla gösteriliyor; ilçeleri görmek için bir ile tıklayın.`
+          : `7 coğrafi bölgedeki iller birleşik gösterilir; bir bölgeye tıklayarak o bölgenin illerini ve CB ${roundLbl} sonucunu görün.`;
       } else {
         mapSubEl.textContent = isSinglePres && actCand
           ? `${actCand.name} adayının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} CB ${roundLbl} oy yoğunluğu (açıktan koyuya).`
@@ -4745,6 +4851,7 @@ function renderSummaryCards() {
     if (pLeg) pLeg.classList.add('hidden');
     if (aLeg) aLeg.classList.add('hidden');
     renderMainMapPresLegend();
+    renderMainMapRegionLegend();
   } else {
     if (mapTitleEl) {
       if (zoomedProvObj) {
@@ -4757,6 +4864,8 @@ function renderSummaryCards() {
           mapTitleEl.textContent = focusedAllianceObj
             ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${focusedAllianceObj.name}`
             : `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · İttifak Görünümü`;
+        } else if (isMapRegionMode) {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · Bölgesel Bakış (${zoomedProvObj.region || 'Marmara'})`;
         } else {
           mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe)`;
         }
@@ -4776,6 +4885,10 @@ function renderSummaryCards() {
           : isDistLevel
             ? '973 İlçe · İttifak Bazlı Seçim Haritası'
             : '81 İl · İttifak Bazlı Seçim Haritası';
+      } else if (isMapRegionMode) {
+        mapTitleEl.textContent = focusedGeoReg
+          ? `${focusedGeoReg} Bölgesi (${PROVINCES.filter((p) => (p.region || 'Marmara') === focusedGeoReg).length} İl) · Bölgesel Bakış`
+          : '7 Coğrafi Bölge · Birleşik Bölgesel Bakış';
       } else {
         mapTitleEl.textContent = isDistLevel
           ? 'Türkiye Geneli İlçe Seçim Haritası (973 İlçe)'
@@ -4797,6 +4910,10 @@ function renderSummaryCards() {
         mapSubEl.textContent = focusedAllianceObj
           ? `${focusedAllianceObj.name} ittifakının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} toplam oy yoğunluğu (açıktan koyuya).`
           : `İttifakların ve bağımsız partilerin ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} toplam oyuna göre 1. olan bloklar ve ittifak bazlı vekiller.`;
+      } else if (isMapRegionMode) {
+        mapSubEl.textContent = focusedGeoReg
+          ? `${focusedGeoReg} bölgesindeki iller kendi sonuçlarıyla gösteriliyor; bir ilin ilçelerini görmek için o ile tıklayın.`
+          : `Aynı bölgedeki iller birleşik gösterilir; bir bölgeye tıklayarak o bölgenin illerini ve seçim sonucunu açın.`;
       } else {
         mapSubEl.textContent = isDistLevel
           ? '973 ilçenin tamamını ülke genelinde görün; fare tekerleğiyle yakınlaştırın, bir ilçeye tıklayarak o ile yakınlaşın.'
@@ -4805,6 +4922,7 @@ function renderSummaryCards() {
     }
     renderMainMapPartyLegend();
     renderMainMapAllianceLegend();
+    renderMainMapRegionLegend();
     const prLeg = document.getElementById('mapPresLegendBar');
     if (prLeg) prLeg.classList.add('hidden');
   }
@@ -5048,6 +5166,8 @@ function renderSummaryCards() {
   renderNationalVotesCard();
   renderMilliBakiyeInspector();
   if (typeof renderSimCoalitionBuilder === 'function') renderSimCoalitionBuilder();
+  if (typeof renderSimSwingStudioShell === 'function') renderSimSwingStudioShell();
+  if (typeof renderSimSeatBattles === 'function') renderSimSeatBattles();
 }
 
 function renderNationalVotesCard() {
@@ -5385,6 +5505,176 @@ function renderMapSideResultsPanel() {
     state.selectedRegionId = null;
   }
 
+  // Bölgesel Bakış: Coğrafi bölge odaklı sonuç ve bölgedeki iller listesi
+  const isGeoRegionMode = isPres ? state.presMapMode === 'region' : state.mapMode === 'region';
+  const focusGeoReg = isGeoRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all'
+    ? state.mapRegionFocus
+    : null;
+  if (
+    focusGeoReg &&
+    state.regionSideView &&
+    !state.zoomedProvinceId &&
+    !selDistId &&
+    !selRegId &&
+    typeof computeMainMapRegionStats === 'function'
+  ) {
+    const rStats = computeMainMapRegionStats(sim, presSim, isPres);
+    const rSt = rStats?.byId?.[focusGeoReg];
+    if (rSt) {
+      if (regSelWrap) regSelWrap.classList.add('hidden');
+      if (backBtn) {
+        backBtn.classList.remove('hidden');
+        backBtn.textContent = '← Tüm Bölgeler';
+      }
+      const shortMap = {
+        Marmara: 'MA',
+        Ege: 'EG',
+        Akdeniz: 'AK',
+        'İç Anadolu': 'İA',
+        Karadeniz: 'KA',
+        'Doğu Anadolu': 'DA',
+        'Güneydoğu Anadolu': 'GA',
+      };
+      badgeEl.textContent = shortMap[focusGeoReg] || 'BG';
+      titleEl.textContent = `${focusGeoReg} Bölgesi`;
+
+      const regProvs = PROVINCES
+        .filter((p) => (p.region || 'Marmara') === focusGeoReg)
+        .slice()
+        .sort((a, b) => (b.mv - a.mv) || (b.votes - a.votes));
+
+      if (isPres && presSim) {
+        const roundLbl = presSim.isRunoff ? '2. Tur' : '1. Tur';
+        const top1 = rSt.ranked?.[0];
+        const top2 = rSt.ranked?.[1];
+        metaEl.textContent = `${rSt.provCount} İl · ~${Math.round(rSt.validVotes || 0).toLocaleString('tr-TR')} geçerli oy · CB ${roundLbl}`;
+        statusRowEl.innerHTML = `
+          <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 border border-violet-200 font-bold">
+            1. Aday: ${escapeHtml(top1?.cand?.name || '—')} (%${(top1?.val || 0).toFixed(2)})
+          </span>
+          ${top2 ? `<span class="text-slate-500 font-semibold">+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)} puan</span>` : ''}
+        `;
+        theadEl.innerHTML = `
+          <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+            <th class="py-1 pr-1.5">Aday</th>
+            <th class="py-1 px-1 text-right">Ülke</th>
+            <th class="py-1 px-1 text-right">Bölge</th>
+            <th class="py-1 pl-1 text-right">Fark</th>
+          </tr>
+        `;
+        tbodyEl.innerHTML = (rSt.ranked || [])
+          .map((item) => {
+            const sign = item.diffNat > 0.005 ? '+' : '';
+            const cls = item.diffNat > 0.005 ? 'text-emerald-600' : item.diffNat < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            return `
+              <tr class="hover:bg-white/80">
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.cand?.color || '#94a3b8'}"></span>
+                  <span class="truncate max-w-[115px]">${escapeHtml(item.cand?.name || item.id)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${(item.natVal || 0).toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-black text-slate-950">%${(item.val || 0).toFixed(2)}</td>
+                <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${(item.diffNat || 0).toFixed(1)}</td>
+              </tr>
+            `;
+          })
+          .join('');
+
+        const provBtns = regProvs
+          .map((p) => {
+            const pr = presSim.provinceResults?.[p.id];
+            const wCand = pr?.winnerId ? presSim.candById?.[pr.winnerId] : null;
+            const wCol = wCand?.color || '#94a3b8';
+            const wVal = pr?.ranked?.[0]?.val;
+            return `
+              <button
+                type="button"
+                data-side-reg-prov="${p.id}"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-300 font-bold text-slate-800 text-[10px] transition"
+                title="${escapeHtml(p.name)} ilçelerini görmek için tıklayın"
+              >
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${wCol}"></span>
+                <span>${escapeHtml(p.name)}</span>
+                ${wVal !== undefined ? `<span class="text-slate-400 font-semibold">%${wVal.toFixed(0)}</span>` : ''}
+              </button>
+            `;
+          })
+          .join('');
+        footerEl.innerHTML = `
+          <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Bölgedeki İller (${regProvs.length}) — İlçeler için tıklayın</div>
+          <div class="flex flex-wrap gap-1">${provBtns}</div>
+        `;
+        return;
+      }
+
+      const top1 = rSt.ranked?.[0];
+      const top2 = rSt.ranked?.[1];
+      const p1 = top1?.party || getPartyMeta(top1?.id);
+      metaEl.textContent = `${rSt.provCount} İl · ${rSt.totalSeats} MV · ~${Math.round(rSt.validVotes || 0).toLocaleString('tr-TR')} geçerli oy`;
+      statusRowEl.innerHTML = `
+        <span class="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 font-bold">
+          1. Parti: ${escapeHtml(p1?.short || '—')} (%${(top1?.val || 0).toFixed(2)})
+        </span>
+        ${top2 ? `<span class="text-slate-500 font-semibold">+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)} puan</span>` : ''}
+        ${rSt.seatLeader ? `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">MV Lideri: ${escapeHtml(rSt.seatLeader.party.short)} (${rSt.seatLeader.seats})</span>` : ''}
+      `;
+      theadEl.innerHTML = `
+        <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+          <th class="py-1 pr-1.5">Parti</th>
+          <th class="py-1 px-1 text-right">2023</th>
+          <th class="py-1 px-1 text-right">Bölge</th>
+          <th class="py-1 px-1 text-right">Fark</th>
+          <th class="py-1 pl-1 text-right">MV</th>
+        </tr>
+      `;
+      tbodyEl.innerHTML = (rSt.ranked || [])
+        .map((item) => {
+          const p = item.party || getPartyMeta(item.id);
+          const sign = item.diff > 0.005 ? '+' : '';
+          const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+          return `
+            <tr class="hover:bg-white/80">
+              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                <span>${escapeHtml(p.short)}</span>
+              </td>
+              <td class="py-1 px-1 text-right text-slate-500">%${(item.base || 0).toFixed(1)}</td>
+              <td class="py-1 px-1 text-right font-bold text-slate-900">%${(item.val || 0).toFixed(2)}</td>
+              <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${(item.diff || 0).toFixed(1)}</td>
+              <td class="py-1 pl-1 text-right whitespace-nowrap">${item.seats > 0 ? `<span class="font-black text-slate-950">${item.seats}</span>` : '<span class="text-slate-300">0</span>'}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      const provBtns = regProvs
+        .map((p) => {
+          const pr = sim.provinceResults?.[p.id];
+          const wp = pr?.winnerId ? getPartyMeta(pr.winnerId) : null;
+          const wCol = wp?.color || '#94a3b8';
+          return `
+            <button
+              type="button"
+              data-side-reg-prov="${p.id}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-300 font-bold text-slate-800 text-[10px] transition"
+              title="${escapeHtml(p.name)} (${p.mv} MV) — İlçelerini görmek için tıklayın"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${wCol}"></span>
+              <span>${escapeHtml(p.name)}</span>
+              <span class="text-slate-400 font-semibold">${p.mv}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      footerEl.innerHTML = `
+        <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Bölgedeki İller (${regProvs.length}) — İlçeler için tıklayın</div>
+        <div class="flex flex-wrap gap-1">${provBtns}</div>
+      `;
+      return;
+    }
+  }
+
   // Çoklu seçim bölgeli il (İstanbul, Ankara, İzmir, Bursa) için bölge butonlarını çiz
   if (regSelWrap && regBtnsEl) {
     if (regionsList && regionsList.length > 1) {
@@ -5426,12 +5716,15 @@ function renderMapSideResultsPanel() {
     }
   }
 
-  // Geri Dön düğmesi (ilçe veya seçim bölgesi seçiliyse görünür)
+  // Geri Dön düğmesi (ilçe, seçim bölgesi seçiliyse veya odaklanmış coğrafi bölgedeysek görünür)
   if (backBtn) {
-    const showBack = Boolean(selDistId || selRegId);
+    const canBackToGeoReg = Boolean(focusGeoReg);
+    const showBack = Boolean(selDistId || selRegId || canBackToGeoReg);
     backBtn.classList.toggle('hidden', !showBack);
-    if (showBack) {
+    if (selDistId || selRegId) {
       backBtn.textContent = `← ${prov.name} Geneli`;
+    } else if (canBackToGeoReg) {
+      backBtn.textContent = `← ${focusGeoReg}`;
     }
   }
 
@@ -7454,6 +7747,646 @@ function renderSimCoalitionBuilder() {
         </div>
         <div class="space-y-1.5">${renderPresetList(min360, 'Meclisteki mevcut partilerle 360+ kombinasyonu oluşmadı.')}</div>
       </div>
+    </div>
+  `;
+}
+
+function formatSignedPctPt(v, decimals = 1) {
+  const n = Number(v) || 0;
+  if (Math.abs(n) < 1e-6) return `${(0).toFixed(decimals).replace('.', ',')} %p`;
+  return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(decimals).replace('.', ',')} %p`;
+}
+
+function formatIntTr(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return Math.round(n).toLocaleString('tr-TR');
+}
+
+function getSwingStudioTierMeta(tierId) {
+  if (tierId === 'metropol') return { label: 'Metropol', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' };
+  if (tierId === 'ortaSehir') return { label: 'Orta Şehir', cls: 'bg-sky-50 text-sky-800 border-sky-200' };
+  return { label: 'Kırsal', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+}
+
+function renderSimSwingStudioShell() {
+  const bodyEl = document.getElementById('simSwingBattlesBody');
+  const toggleBtn = document.getElementById('simSwingBattlesToggleBtn');
+  const pillEl = document.getElementById('simSwingBattlesSummaryPill');
+  if (!bodyEl || !toggleBtn) return;
+
+  const isOpen = state.simSwingStudioOpen !== false;
+  bodyEl.classList.toggle('hidden', !isOpen);
+  toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  toggleBtn.textContent = isOpen ? '▲ Daralt' : '▼ Genişlet';
+
+  if (pillEl) {
+    const regSwings = state.simRegionSwings || {};
+    const demoSwings = state.simDemoSwings || {};
+    const activeWaves =
+      Object.values(regSwings).filter((v) => Math.abs(Number(v) || 0) > 1e-6).length +
+      Object.values(demoSwings).filter((v) => Math.abs(Number(v) || 0) > 1e-6).length;
+    const sb = state.simHasRun && state.sim?.seatBattles ? state.sim.seatBattles : null;
+    if (sb && sb.closestUnit) {
+      const cu = sb.closestUnit;
+      const party = PARTY_MAP[state.simSwingPartyId];
+      const waveTxt = activeWaves > 0 ? ` · ${party ? party.short : ''} ${activeWaves} dalga` : '';
+      pillEl.textContent = `En Yakın: ${cu.shortName} (${cu.swapPct.toFixed(2).replace('.', ',')} %p · ${formatIntTr(cu.swapVotes)} oy) · <1,5p: ${sb.battlegroundCount} çevre${waveTxt}`;
+    } else if (activeWaves > 0) {
+      const party = PARTY_MAP[state.simSwingPartyId];
+      pillEl.textContent = `${party ? party.short : 'Parti'} · ${activeWaves} aktif bölge/demografi dalgası (Simüle et)`;
+    } else {
+      pillEl.textContent = '87 Çevre · 81 İl · 973 İlçe';
+    }
+  }
+}
+
+function syncSimSwingControlsInPlace() {
+  const container = document.getElementById('simSwingControlsContainer');
+  if (!container) return false;
+  if (container.getAttribute('data-swing-controls-built') !== '1') return false;
+
+  const regSwings = state.simRegionSwings || {};
+  const demoSwings = state.simDemoSwings || {};
+
+  container.querySelectorAll('[data-sim-reg-swing]').forEach((inp) => {
+    const reg = inp.getAttribute('data-sim-reg-swing');
+    const val = Number(regSwings[reg]) || 0;
+    if (document.activeElement !== inp) inp.value = String(val);
+    const badge = container.querySelector(`[data-sim-reg-val="${CSS.escape(reg)}"]`);
+    if (badge) {
+      badge.textContent = formatSignedPctPt(val, 1);
+      badge.className = `text-[11px] font-black tabular-nums ${val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500'}`;
+    }
+  });
+
+  container.querySelectorAll('[data-sim-demo-swing]').forEach((inp) => {
+    const tid = inp.getAttribute('data-sim-demo-swing');
+    const val = Number(demoSwings[tid]) || 0;
+    if (document.activeElement !== inp) inp.value = String(val);
+    const badge = container.querySelector(`[data-sim-demo-val="${CSS.escape(tid)}"]`);
+    if (badge) {
+      badge.textContent = formatSignedPctPt(val, 1);
+      badge.className = `text-[11px] font-black tabular-nums ${val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500'}`;
+    }
+  });
+
+  renderSimSwingStudioShell();
+  return true;
+}
+
+function renderSimSwingStudioControls() {
+  renderSimSwingStudioShell();
+  const container = document.getElementById('simSwingControlsContainer');
+  if (!container) return;
+
+  const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const njlPartnerMap =
+    typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
+  const swingParties = activeParties.filter((p) => !njlPartnerMap[p.id]);
+  if (!swingParties.some((p) => p.id === state.simSwingPartyId)) {
+    state.simSwingPartyId = (swingParties.find((p) => p.id !== 'diger') || swingParties[0])?.id || 'chp';
+  }
+  const selParty = PARTY_MAP[state.simSwingPartyId] || swingParties[0] || PARTIES[0];
+
+  const regions = typeof SIM_GEO_REGIONS !== 'undefined'
+    ? SIM_GEO_REGIONS
+    : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
+  const tiers = typeof SIM_DEMO_TIERS !== 'undefined'
+    ? SIM_DEMO_TIERS
+    : [
+        { id: 'metropol', label: 'Metropol Merkez İlçeler', desc: '120.000+ oy · 129 ilçe' },
+        { id: 'ortaSehir', label: 'Orta Ölçekli Şehirler', desc: '30.000 – 119.999 oy · 220 ilçe' },
+        { id: 'kirsal', label: 'Kırsal & Küçük İlçeler', desc: '30.000 altı oy · 624 ilçe' },
+      ];
+
+  const regSwings = state.simRegionSwings || {};
+  const demoSwings = state.simDemoSwings || {};
+  const simSummary = state.simHasRun && state.sim?.swingStudioSummary ? state.sim.swingStudioSummary : null;
+  const regSimMap = simSummary ? Object.fromEntries((simSummary.byRegion || []).map((r) => [r.region, r])) : {};
+  const tierSimMap = simSummary ? Object.fromEntries((simSummary.byTier || []).map((t) => [t.id, t])) : {};
+
+  // İl/ilçe sayım meta verisi
+  const regCounts = Object.fromEntries(regions.map((r) => [r, { provs: 0, dists: 0 }]));
+  const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
+  for (const prov of PROVINCES) {
+    const r = prov.region || 'Marmara';
+    if (!regCounts[r]) regCounts[r] = { provs: 0, dists: 0 };
+    regCounts[r].provs += 1;
+    const dLen = allDistData && allDistData[prov.id]?.districts ? allDistData[prov.id].districts.length : 0;
+    regCounts[r].dists += dLen;
+  }
+
+  const partyOptionsHtml = swingParties
+    .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === selParty.id ? 'selected' : ''}>${escapeHtml(p.short)} — ${escapeHtml(p.name)}</option>`)
+    .join('');
+
+  const regRowsHtml = regions
+    .map((reg) => {
+      const val = Number(regSwings[reg]) || 0;
+      const rc = regCounts[reg] || { provs: 0, dists: 0 };
+      const rs = regSimMap[reg];
+      const valCls = val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500';
+      const simNote = rs && simSummary?.targetPartyId === selParty.id
+        ? `<span class="text-[10px] text-slate-500 tabular-nums">Sim: %${rs.postPct.toFixed(1).replace('.', ',')}</span>`
+        : '';
+      return `
+        <div class="p-2 rounded-lg bg-slate-50/90 border border-slate-200/80 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0 flex items-baseline gap-1.5">
+              <span class="text-xs font-extrabold text-slate-800 truncate">${escapeHtml(reg)}</span>
+              <span class="text-[10px] text-slate-400 tabular-nums">${rc.provs} il · ${rc.dists} ilçe</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${simNote}
+              <span data-sim-reg-val="${escapeHtml(reg)}" class="text-[11px] font-black tabular-nums ${valCls}">${formatSignedPctPt(val, 1)}</span>
+            </div>
+          </div>
+          <input type="range" min="-15" max="15" step="0.5" value="${val}" data-sim-reg-swing="${escapeHtml(reg)}" class="w-full h-1.5 accent-rose-600 cursor-pointer" aria-label="${escapeHtml(reg)} oy kayması" />
+        </div>
+      `;
+    })
+    .join('');
+
+  const tierRowsHtml = tiers
+    .map((t) => {
+      const val = Number(demoSwings[t.id]) || 0;
+      const ts = tierSimMap[t.id];
+      const valCls = val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500';
+      const simNote = ts && simSummary?.targetPartyId === selParty.id
+        ? `<span class="text-[10px] text-slate-500 tabular-nums">Sim: %${ts.postPct.toFixed(1).replace('.', ',')}</span>`
+        : '';
+      return `
+        <div class="p-2 rounded-lg bg-slate-50/90 border border-slate-200/80 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold text-slate-800">${escapeHtml(t.label)}</div>
+              <div class="text-[10px] text-slate-500">${escapeHtml(t.desc)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${simNote}
+              <span data-sim-demo-val="${escapeHtml(t.id)}" class="text-[11px] font-black tabular-nums ${valCls}">${formatSignedPctPt(val, 1)}</span>
+            </div>
+          </div>
+          <input type="range" min="-15" max="15" step="0.5" value="${val}" data-sim-demo-swing="${escapeHtml(t.id)}" class="w-full h-1.5 accent-indigo-600 cursor-pointer" aria-label="${escapeHtml(t.label)} oy kayması" />
+        </div>
+      `;
+    })
+    .join('');
+
+  let swingStatusHtml = '';
+  if (simSummary && simSummary.active && simSummary.targetPartyId) {
+    const sp = PARTY_MAP[simSummary.targetPartyId];
+    swingStatusHtml = `
+      <div class="px-2.5 py-2 rounded-lg bg-emerald-50/80 border border-emerald-200/90 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-1.5 tabular-nums">
+        <span><strong>${escapeHtml(sp ? sp.short : simSummary.targetPartyId)}</strong> dalgası <strong>${simSummary.affectedDistricts}</strong> ilçede (${simSummary.affectedProvinces} il) aktif</span>
+        <span class="font-extrabold">Ulusal Etki: ${formatSignedPctPt(simSummary.deltaNationalPct, 2)}</span>
+      </div>
+    `;
+  } else {
+    swingStatusHtml = `
+      <div class="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[10.5px] text-slate-600">
+        Kaydırma çubukları 973 ilçeye yerel şok uygular; ağırlıklı toplam 81 il, 87 seçim çevresi ve TBMM'ye yansır.
+      </div>
+    `;
+  }
+
+  container.setAttribute('data-swing-controls-built', '1');
+  container.innerHTML = `
+    <div class="ui-subcard p-3 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-3 h-3 rounded-full shrink-0 border border-black/10" style="background:${selParty.color}"></span>
+          <label for="simSwingPartySelect" class="text-xs font-extrabold text-slate-900 shrink-0">Dalga Partisi:</label>
+          <select id="simSwingPartySelect" class="text-xs font-bold bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-900 max-w-[200px]">
+            ${partyOptionsHtml}
+          </select>
+        </div>
+        <div class="flex flex-wrap items-center gap-1 text-[10.5px]">
+          <button type="button" data-sim-swing-preset="coastal" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 font-bold text-slate-700 transition">Kıyı +3p</button>
+          <button type="button" data-sim-swing-preset="metropol" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 font-bold text-slate-700 transition">Metropol +4p</button>
+          <button type="button" data-sim-swing-preset="anatolia" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 font-bold text-slate-700 transition">Anadolu +3p</button>
+        </div>
+      </div>
+
+      ${swingStatusHtml}
+
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] font-extrabold text-slate-700">
+          <span>7 Coğrafi Bölge Kayması (%p)</span>
+          <span class="text-[10px] font-semibold text-slate-400">−15 / +15 %p</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-1.5">
+          ${regRowsHtml}
+        </div>
+      </div>
+
+      <div class="space-y-1.5 pt-2 border-t border-slate-200/80">
+        <div class="flex items-center justify-between text-[11px] font-extrabold text-slate-700">
+          <span>İlçe Kentleşme &amp; Demografi Kademeleri (973 İlçe)</span>
+          <span class="text-[10px] font-semibold text-slate-400">−15 / +15 %p</span>
+        </div>
+        <div class="space-y-1.5">
+          ${tierRowsHtml}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderSimSeatBattles() {
+  renderSimSwingStudioShell();
+  const container = document.getElementById('simSeatBattlesContainer');
+  if (!container) return;
+
+  if (!state.simHasRun || !state.sim || !state.sim.seatBattles) {
+    container.innerHTML = `
+      <div class="ui-subcard p-5 text-center space-y-2">
+        <div class="text-xs font-extrabold text-slate-800">En Yakın D'Hondt Vekil Yarışları &amp; Çevirme Marjları</div>
+        <p class="text-[11px] text-slate-500 max-w-md mx-auto">
+          87 seçim çevresi, 81 il ve 973 ilçedeki son milletvekilini çevirmek için gereken oy ve yüzdelik marjları görmek üzere <strong>▶ Simüle Et</strong> veya <strong>▶ Uygula &amp; Simüle Et</strong> düğmesine bas.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  const sb = state.sim.seatBattles;
+  const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const eligibleIds = new Set(state.sim.eligibleParties || []);
+  const filterParties = activeParties.filter((p) => p.id !== 'diger' && (eligibleIds.has(p.id) || (state.sim.seatsTotal[p.id] || 0) > 0));
+  const regions = typeof SIM_GEO_REGIONS !== 'undefined'
+    ? SIM_GEO_REGIONS
+    : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
+
+  const partyFilter = state.simBattlePartyFilter || 'all';
+  const regionFilter = state.simBattleRegionFilter || 'all';
+  const closeOnly = Boolean(state.simBattleCloseOnly);
+  const searchRaw = (state.simBattleSearch || '').trim();
+  const searchLower = searchRaw.toLocaleLowerCase('tr-TR');
+  const sortBy = state.simBattleSortBy || 'swapPct';
+
+  const matchesParty = (b) => {
+    if (partyFilter === 'all') return true;
+    const isDefender =
+      b.lastPartyId === partyFilter ||
+      b.lastActualMpPartyId === partyFilter;
+    const isAnyChallenger = (b.allChallengers || []).some(
+      (c) => c.partyId === partyFilter || c.actualMpPartyId === partyFilter
+    );
+    return isDefender || isAnyChallenger;
+  };
+
+  let filtered = (sb.battles || []).filter((b) => {
+    if (regionFilter !== 'all' && b.region !== regionFilter) return false;
+    if (!matchesParty(b)) return false;
+    if (closeOnly && !(b.swapPct < 1.5)) return false;
+    if (searchLower) {
+      const unitMatch =
+        b.unitName.toLocaleLowerCase('tr-TR').includes(searchLower) ||
+        b.provName.toLocaleLowerCase('tr-TR').includes(searchLower) ||
+        String(b.plate).includes(searchLower);
+      const distMatch = (b.districtImpacts || []).some((d) =>
+        d.name.toLocaleLowerCase('tr-TR').includes(searchLower)
+      );
+      if (!unitMatch && !distMatch) return false;
+    }
+    return true;
+  });
+
+  // Parti filtresi aktifse, o partinin kendi bakış açısından marjı hesapla (defans veya en iyi atak)
+  const getPerspectiveBattle = (b) => {
+    if (partyFilter === 'all') {
+      return {
+        role: 'general',
+        swapPct: b.swapPct,
+        swapVotes: b.swapVotes,
+        gainPct: b.gainPct,
+        gainVotes: b.gainVotes,
+        challenger: b.closest,
+      };
+    }
+    const isDef = b.lastPartyId === partyFilter || b.lastActualMpPartyId === partyFilter;
+    if (isDef) {
+      return {
+        role: 'defend',
+        swapPct: b.swapPct,
+        swapVotes: b.swapVotes,
+        gainPct: b.gainPct,
+        gainVotes: b.gainVotes,
+        challenger: b.closest,
+      };
+    }
+    const ch = (b.allChallengers || []).find(
+      (c) => c.partyId === partyFilter || c.actualMpPartyId === partyFilter
+    );
+    return {
+      role: 'attack',
+      swapPct: ch ? ch.swapPct : b.swapPct,
+      swapVotes: ch ? ch.swapVotes : b.swapVotes,
+      gainPct: ch ? ch.gainPct : b.gainPct,
+      gainVotes: ch ? ch.gainVotes : b.gainVotes,
+      challenger: ch || b.closest,
+    };
+  };
+
+  filtered = filtered.map((b) => ({ b, pView: getPerspectiveBattle(b) }));
+
+  filtered.sort((x, y) => {
+    if (sortBy === 'swapVotes') return (x.pView.swapVotes - y.pView.swapVotes) || (x.pView.swapPct - y.pView.swapPct);
+    if (sortBy === 'mv') return (y.b.mv - x.b.mv) || (x.pView.swapPct - y.pView.swapPct);
+    return (x.pView.swapPct - y.pView.swapPct) || (x.pView.swapVotes - y.pView.swapVotes);
+  });
+
+  // 81 il özet sayısı (filtrede kaç ilde kritik koltuk var)
+  const battlegroundProvincesCount = new Set(
+    (sb.battles || []).filter((b) => b.swapPct < 1.5).map((b) => b.provId)
+  ).size;
+
+  // Parti filtresi varsa risk & fırsat özetini çıkar
+  let kpi3Title = 'Seçim Sistemi & Kapsam';
+  let kpi3Val = sb.isStage1Note ? 'Milli Bakiye (1. Aşama)' : "D'Hondt · 87 Çevre";
+  let kpi3Sub = `${sb.totalProvinces} İl · ${sb.totalDistrictsCovered} İlçe`;
+  if (partyFilter !== 'all') {
+    const fp = PARTY_MAP[partyFilter];
+    const atRisk = filtered.filter((x) => x.pView.role === 'defend' && x.pView.swapPct < 1.5).length;
+    const nearWin = filtered.filter((x) => x.pView.role === 'attack' && x.pView.swapPct < 1.5).length;
+    kpi3Title = `${fp ? fp.short : partyFilter} Kritik Koltuk (<1,5p)`;
+    kpi3Val = `${nearWin} Fırsat · ${atRisk} Risk`;
+    kpi3Sub = `Toplam ${state.sim.seatsTotal[partyFilter] || 0} MV (%${(state.sim.weightedNational[partyFilter] || 0).toFixed(1).replace('.', ',')})`;
+  }
+
+  const cu = sb.closestUnit;
+  const flippedDistTot = state.sim.districtSummary?.flippedDistrictsTotal || 0;
+  const showLimit = state.simBattleShowAll ? filtered.length : 18;
+  const visibleRows = filtered.slice(0, showLimit);
+
+  const partyOptionsHtml = [
+    `<option value="all" ${partyFilter === 'all' ? 'selected' : ''}>Tüm Partiler (Genel Sıralama)</option>`,
+    ...filterParties.map(
+      (p) => `<option value="${escapeHtml(p.id)}" ${p.id === partyFilter ? 'selected' : ''}>${escapeHtml(p.short)} (${state.sim.seatsTotal[p.id] || 0} MV)</option>`
+    ),
+  ].join('');
+
+  const regionOptionsHtml = [
+    `<option value="all" ${regionFilter === 'all' ? 'selected' : ''}>Tüm Bölgeler (7)</option>`,
+    ...regions.map(
+      (r) => `<option value="${escapeHtml(r)}" ${r === regionFilter ? 'selected' : ''}>${escapeHtml(r)}</option>`
+    ),
+  ].join('');
+
+  const rowsHtml = visibleRows.length === 0
+    ? `<div class="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200/80">Filtreye uyan seçim çevresi bulunamadı.</div>`
+    : visibleRows
+        .map(({ b, pView }) => {
+          const ch = pView.challenger;
+          const isExpanded = state.simBattleExpandedUnitId === b.unitId;
+          const lastDispParty = PARTY_MAP[b.lastActualMpPartyId || b.lastPartyId];
+          const chDispParty = ch ? PARTY_MAP[ch.actualMpPartyId || ch.partyId] : null;
+          const lastColor = lastDispParty ? lastDispParty.color : b.lastEntColor;
+          const chColor = chDispParty ? chDispParty.color : (ch ? ch.entColor : '#94A3B8');
+
+          const marginSeverity =
+            pView.swapPct < 0.5
+              ? 'bg-rose-50 text-rose-800 border-rose-200'
+              : pView.swapPct < 1.5
+                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                : 'bg-slate-100 text-slate-800 border-slate-200';
+
+          const roleBadge = pView.role === 'defend'
+            ? `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9.5px] font-extrabold">Koruma Riski</span>`
+            : pView.role === 'attack'
+              ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9.5px] font-extrabold">Kazanma Fırsatı</span>`
+              : '';
+
+          const lastJlNote = b.lastJointListName && b.lastActualMpPartyId !== b.lastPartyId
+            ? ` <span class="text-[9.5px] text-indigo-700 font-bold">(${escapeHtml(PARTY_MAP[b.lastPartyId]?.short || '')} list.)</span>`
+            : '';
+          const chJlNote = ch && ch.jointListName && ch.actualMpPartyId !== ch.partyId
+            ? ` <span class="text-[9.5px] text-indigo-700 font-bold">(${escapeHtml(PARTY_MAP[ch.partyId]?.short || '')} list.)</span>`
+            : '';
+
+          let expandedHtml = '';
+          if (isExpanded) {
+            const topChHtml = (b.challengers || [])
+              .map((c, idx) => {
+                const cp = PARTY_MAP[c.actualMpPartyId || c.partyId];
+                return `
+                  <tr class="border-t border-slate-100 text-[11px] tabular-nums">
+                    <td class="py-1 pr-2 font-bold text-slate-700">${idx + 1}. ${escapeHtml(cp ? cp.short : c.entShort)}${c.entType === 'alliance' ? ` <span class="text-[9.5px] text-slate-400">(${escapeHtml(c.entName)})</span>` : ''}</td>
+                    <td class="py-1 px-2 text-slate-600">${c.currentEntSeats} MV · %${c.votePct.toFixed(1).replace('.', ',')}</td>
+                    <td class="py-1 px-2 font-extrabold text-slate-900">${c.swapPct.toFixed(2).replace('.', ',')} %p (~${formatIntTr(c.swapVotes)} oy)</td>
+                    <td class="py-1 pl-2 text-right text-slate-600">+${c.gainPct.toFixed(2).replace('.', ',')} %p (+${formatIntTr(c.gainVotes)} oy)</td>
+                  </tr>
+                `;
+              })
+              .join('');
+
+            const distList = searchLower
+              ? b.districtImpacts.filter((d) => d.name.toLocaleLowerCase('tr-TR').includes(searchLower) || b.unitName.toLocaleLowerCase('tr-TR').includes(searchLower) || b.provName.toLocaleLowerCase('tr-TR').includes(searchLower))
+              : b.districtImpacts;
+
+            const distRowsHtml = distList
+              .map((d) => {
+                const tm = getSwingStudioTierMeta(d.tierId);
+                const wParty = PARTY_MAP[d.winnerId];
+                const gapSign = d.localGapPct > 0 ? '+' : '−';
+                const gapCls = d.localGapPct > 0 ? 'text-emerald-700' : 'text-slate-600';
+                return `
+                  <tr class="border-t border-slate-100 text-[11px] tabular-nums hover:bg-slate-50/90">
+                    <td class="py-1.5 pr-2">
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-bold text-slate-900">${escapeHtml(d.name)}</span>
+                        <span class="px-1 py-0.5 rounded border text-[9px] font-bold ${tm.cls}">${tm.label}</span>
+                        ${d.flipped ? '<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">El Değiştirdi</span>' : ''}
+                      </div>
+                    </td>
+                    <td class="py-1.5 px-2 text-slate-600">${formatIntTr(d.votes)} <span class="text-[9.5px] text-slate-400">(%${d.weightPct.toFixed(1).replace('.', ',')})</span></td>
+                    <td class="py-1.5 px-2">
+                      <span class="inline-flex items-center gap-1 font-bold text-slate-800">
+                        <span class="w-1.5 h-1.5 rounded-full" style="background:${wParty ? wParty.color : '#64748B'}"></span>
+                        ${escapeHtml(wParty ? wParty.short : d.winnerId)}
+                      </span>
+                    </td>
+                    <td class="py-1.5 px-2 text-slate-700">%${d.lastDistPct.toFixed(1).replace('.', ',')} vs %${d.challDistPct.toFixed(1).replace('.', ',')} <span class="${gapCls} text-[10px]">(${gapSign}${Math.abs(d.localGapPct).toFixed(1).replace('.', ',')})</span></td>
+                    <td class="py-1.5 px-2 font-bold text-slate-900">~${formatIntTr(d.proportionalSwapVotes)} oy</td>
+                    <td class="py-1.5 pl-2 text-right">
+                      <button type="button" data-sim-battle-focus-dist="${b.provId}|${escapeHtml(d.id)}" class="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold transition">Odakla</button>
+                    </td>
+                  </tr>
+                `;
+              })
+              .join('');
+
+            expandedHtml = `
+              <div class="mt-2.5 pt-2.5 border-t border-slate-200/80 space-y-3">
+                <div>
+                  <div class="text-[10.5px] font-extrabold text-slate-700 mb-1">En Yakın Rakipler &amp; D'Hondt Çevirme Seçenekleri</div>
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                      <thead>
+                        <tr class="text-[10px] text-slate-400 font-bold uppercase">
+                          <th class="py-1 pr-2">Takipçi</th>
+                          <th class="py-1 px-2">Mevcut</th>
+                          <th class="py-1 px-2">1'e 1 Geçiş</th>
+                          <th class="py-1 pl-2 text-right">Tek Taraflı Ek Oy</th>
+                        </tr>
+                      </thead>
+                      <tbody>${topChHtml}</tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <span class="text-[10.5px] font-extrabold text-slate-700">973 İlçe Kırılımı · ${escapeHtml(b.shortName)} (${distList.length} İlçe)</span>
+                    <span class="text-[10px] text-slate-500">Orantılı pay: çevre genelindeki geçiş oyunun ilçe seçmen ağırlığına düşen kısmı</span>
+                  </div>
+                  <div class="max-h-60 overflow-y-auto overflow-x-auto rounded-lg border border-slate-200/80 bg-white px-2">
+                    <table class="w-full text-left border-collapse">
+                      <thead class="sticky top-0 bg-white border-b border-slate-200">
+                        <tr class="text-[10px] text-slate-500 font-bold">
+                          <th class="py-1.5 pr-2">İlçe &amp; Kademe</th>
+                          <th class="py-1.5 px-2">Oy (Çevre Payı)</th>
+                          <th class="py-1.5 px-2">1. Parti</th>
+                          <th class="py-1.5 px-2">Son Vekil / Rakip</th>
+                          <th class="py-1.5 px-2">Orantılı Pay</th>
+                          <th class="py-1.5 pl-2 text-right">Harita</th>
+                        </tr>
+                      </thead>
+                      <tbody>${distRowsHtml}</tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
+
+          return `
+            <div class="ui-inner-card p-3 transition ${isExpanded ? 'ring-1 ring-indigo-300 bg-indigo-50/15' : ''}">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-black tabular-nums">${String(b.plate).padStart(2, '0')}</span>
+                  <span class="text-xs sm:text-sm font-extrabold text-slate-900 truncate">${escapeHtml(b.shortName)}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-600">${escapeHtml(b.region)}</span>
+                  <span class="text-[11px] font-bold text-slate-700 tabular-nums">${b.mv} MV · ${b.districtCount} ilçe</span>
+                  ${roleBadge}
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0 text-[10.5px]">
+                  <button type="button" data-sim-battle-open-map="${b.provId}|${b.isMultiRegionUnit ? escapeHtml(b.unitId) : ''}" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 font-bold text-slate-700 transition">Haritada Aç</button>
+                  <button type="button" data-sim-battle-expand="${escapeHtml(b.unitId)}" class="px-2 py-1 rounded-md ${isExpanded ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'} border font-bold transition">
+                    ${isExpanded ? '▲ İlçeleri Gizle' : `▼ ${b.districtCount} İlçe Etkisi`}
+                  </button>
+                </div>
+              </div>
+
+              <div class="mt-2 grid grid-cols-1 md:grid-cols-12 gap-2 items-center tabular-nums">
+                <div class="md:col-span-4 p-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-[9.5px] font-bold text-slate-400 uppercase">Son Koltuk (#${b.mv})</div>
+                    <div class="flex items-center gap-1.5 mt-0.5">
+                      <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${lastColor}"></span>
+                      <span class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(lastDispParty ? lastDispParty.short : b.lastEntShort)}${lastJlNote}</span>
+                    </div>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <div class="text-xs font-black text-slate-800">${b.lastEntSeats} MV</div>
+                    <div class="text-[10px] text-slate-500">Bölüm: ${b.lastQuotient.toFixed(2).replace('.', ',')}</div>
+                  </div>
+                </div>
+
+                <div class="md:col-span-4 p-2 rounded-lg border text-center ${marginSeverity}">
+                  ${ch ? `
+                    <div class="text-[9.5px] font-bold uppercase opacity-80">1'e 1 Geçiş Marjı</div>
+                    <div class="text-sm font-black leading-tight mt-0.5">${pView.swapPct.toFixed(2).replace('.', ',')} %p · ~${formatIntTr(pView.swapVotes)} oy</div>
+                    <div class="text-[10px] opacity-85 mt-0.5">Ek oy: +${formatIntTr(pView.gainVotes)} (+${pView.gainPct.toFixed(2).replace('.', ',')} %p)</div>
+                  ` : `<div class="text-[11px] font-bold py-1">Rakip birim yok</div>`}
+                </div>
+
+                <div class="md:col-span-4 p-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+                  ${ch ? `
+                    <div class="min-w-0">
+                      <div class="text-[9.5px] font-bold text-slate-400 uppercase">Takipçi</div>
+                      <div class="flex items-center gap-1.5 mt-0.5">
+                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${chColor}"></span>
+                        <span class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(chDispParty ? chDispParty.short : ch.entShort)}${chJlNote}</span>
+                      </div>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="text-xs font-black text-slate-800">${ch.currentEntSeats} MV</div>
+                      <div class="text-[10px] text-slate-500">Bölüm: ${ch.nextQuotient.toFixed(2).replace('.', ',')}</div>
+                    </div>
+                  ` : `<div class="text-[11px] text-slate-400">—</div>`}
+                </div>
+              </div>
+
+              ${expandedHtml}
+            </div>
+          `;
+        })
+        .join('');
+
+  const showMoreBtnHtml = filtered.length > 18
+    ? `
+      <div class="text-center pt-1">
+        <button type="button" id="simBattleShowAllBtn" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-extrabold transition">
+          ${state.simBattleShowAll ? 'İlk 18 Çevreyi Göster' : `Tüm Eşleşen ${filtered.length} Çevreyi Göster`}
+        </button>
+      </div>
+    `
+    : '';
+
+  container.innerHTML = `
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 tabular-nums">
+      <div class="ui-subcard p-2.5">
+        <div class="text-[10px] font-bold text-slate-500">En Yakın Koltuk (87 Çevre)</div>
+        <div class="text-sm font-black text-rose-700 mt-0.5 truncate">${cu ? escapeHtml(cu.shortName) : '—'}</div>
+        <div class="text-[10.5px] text-slate-600 font-semibold mt-0.5">${cu && cu.closest ? `${cu.swapPct.toFixed(2).replace('.', ',')} %p · ~${formatIntTr(cu.swapVotes)} oy` : '—'}</div>
+      </div>
+
+      <div class="ui-subcard p-2.5">
+        <div class="text-[10px] font-bold text-slate-500">Kritik Seçim Çevreleri</div>
+        <div class="text-sm font-black text-slate-900 mt-0.5">${sb.razorThinCount} &lt;0,5p · ${sb.battlegroundCount} &lt;1,5p</div>
+        <div class="text-[10.5px] text-slate-600 font-semibold mt-0.5">${battlegroundProvincesCount} / 81 ilde yakın yarış</div>
+      </div>
+
+      <div class="ui-subcard p-2.5">
+        <div class="text-[10px] font-bold text-slate-500 truncate">${escapeHtml(kpi3Title)}</div>
+        <div class="text-sm font-black text-indigo-800 mt-0.5 truncate">${escapeHtml(kpi3Val)}</div>
+        <div class="text-[10.5px] text-slate-600 font-semibold mt-0.5 truncate">${escapeHtml(kpi3Sub)}</div>
+      </div>
+
+      <div class="ui-subcard p-2.5">
+        <div class="text-[10px] font-bold text-slate-500">973 İlçe Etkisi</div>
+        <div class="text-sm font-black text-slate-900 mt-0.5">${flippedDistTot} El Değiştiren</div>
+        <div class="text-[10.5px] text-slate-600 font-semibold mt-0.5">${sb.totalDistrictsCovered} ilçede tam kırılım</div>
+      </div>
+    </div>
+
+    <div class="ui-subcard p-2.5 flex flex-wrap items-center gap-2">
+      <select id="simBattlePartyFilterSel" class="text-xs font-bold bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-800" aria-label="Partiye göre filtrele">
+        ${partyOptionsHtml}
+      </select>
+      <select id="simBattleRegionFilterSel" class="text-xs font-bold bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-800" aria-label="Bölgeye göre filtrele">
+        ${regionOptionsHtml}
+      </select>
+      <select id="simBattleSortSel" class="text-xs font-bold bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-800" aria-label="Sıralama ölçütü">
+        <option value="swapPct" ${sortBy === 'swapPct' ? 'selected' : ''}>Sıra: En Yakın %p Marjı</option>
+        <option value="swapVotes" ${sortBy === 'swapVotes' ? 'selected' : ''}>Sıra: En Az Oy Farkı</option>
+        <option value="mv" ${sortBy === 'mv' ? 'selected' : ''}>Sıra: Vekil Sayısı (MV)</option>
+      </select>
+      <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 px-2 py-1 rounded-lg bg-white border border-slate-200 cursor-pointer select-none">
+        <input id="simBattleCloseOnlyChk" type="checkbox" ${closeOnly ? 'checked' : ''} class="accent-rose-600" />
+        <span>&lt;1,5 %p</span>
+      </label>
+      <input id="simBattleSearchInput" type="search" value="${escapeHtml(searchRaw)}" placeholder="İl, çevre veya ilçe ara..." class="flex-1 min-w-[150px] text-xs font-semibold bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-slate-900 placeholder:text-slate-400" />
+    </div>
+
+    ${sb.isStage1Note ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] font-semibold text-amber-900">Not: Milli Bakiye seçili olduğu için bu tablo 1. Aşama D'Hondt çevre marjlarını gösterir; kesin koltuklar ulusal bakiye ile tamamlanır.</div>` : ''}
+
+    <div class="space-y-2">
+      ${rowsHtml}
+      ${showMoreBtnHtml}
     </div>
   `;
 }

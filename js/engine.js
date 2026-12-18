@@ -4082,10 +4082,11 @@ function runSimulation() {
     for (const d of (cfg && cfg.districts) || []) {
       const ad = adj.dist[d.id];
       if (!ad) continue;
-      saved.push([d, d.base, d.votes, d.basePre]);
+      saved.push([d, d.base, d.votes, d.basePre, d.votesBase]);
       d.base = ad.base;
       d.votes = ad.votes;
       d.basePre = ad.basePre;
+      d.votesBase = ad.votesBase;
     }
   }
   const njlPlans = computeNationalJointListPlans(adj);
@@ -4093,11 +4094,13 @@ function runSimulation() {
   try {
     sim = runSimulationCore(njlPlans);
   } finally {
-    for (const [obj, base, votes, basePre] of saved) {
+    for (const [obj, base, votes, basePre, votesBase] of saved) {
       obj.base = base;
       obj.votes = votes;
       if (basePre === undefined) delete obj.basePre;
       else obj.basePre = basePre;
+      if (votesBase === undefined) delete obj.votesBase;
+      else obj.votesBase = votesBase;
     }
   }
 
@@ -5238,6 +5241,521 @@ function buildLayerProvinceGroupBreakdown(lr, provId) {
   return out;
 }
 
+function getDistrictDemographicTierId(dist) {
+  const v = Number(dist?.votesBase ?? dist?.votes) || 0;
+  if (v >= 120000) return 'metropol';
+  if (v >= 30000) return 'ortaSehir';
+  return 'kirsal';
+}
+
+/**
+ * Bölge (7 coğrafi bölge) ve Demografi (3 ilçe seçmen büyüklüğü kademesi) kayma stüdyosu:
+ * 973 ilçeye yerel oy dalgasını uygular, oyları %100'de tutarak diğer aktif partilerden orantılı alıp verir,
+ * ardından ilçe ağırlıklarıyla 81 il sonuçlarını ve ulusal/bölgesel toplamları günceller.
+ */
+function applyRegionalAndDemographicSwings({
+  simParties,
+  simPartyIds,
+  activeParties,
+  provinceResults,
+  districtDemos,
+  njlPartnerIds,
+  njlActivePartnerMap,
+  weightedNational,
+}) {
+  const regions = typeof SIM_GEO_REGIONS !== 'undefined'
+    ? SIM_GEO_REGIONS
+    : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
+  const tiers = typeof SIM_DEMO_TIERS !== 'undefined'
+    ? SIM_DEMO_TIERS
+    : [
+        { id: 'metropol', label: 'Metropol Merkez İlçeler', desc: '120.000+ oy' },
+        { id: 'ortaSehir', label: 'Orta Ölçekli Şehirler', desc: '30.000 – 119.999 oy' },
+        { id: 'kirsal', label: 'Kırsal & Küçük İlçeler', desc: '30.000 altı oy' },
+      ];
+
+  const regSwings = state.simRegionSwings || {};
+  const demoSwings = state.simDemoSwings || {};
+  let targetPid = state.simSwingPartyId || simPartyIds[0] || 'chp';
+  if (njlActivePartnerMap && njlActivePartnerMap[targetPid]) {
+    targetPid = njlActivePartnerMap[targetPid];
+  }
+  if (!simPartyIds.includes(targetPid)) {
+    targetPid = simPartyIds.find((id) => id !== 'diger') || simPartyIds[0] || null;
+  }
+
+  const hasReg = regions.some((r) => Math.abs(Number(regSwings[r]) || 0) > 1e-6);
+  const hasDemo = tiers.some((t) => Math.abs(Number(demoSwings[t.id]) || 0) > 1e-6);
+  const active = Boolean(targetPid && (hasReg || hasDemo));
+
+  const regAccum = Object.fromEntries(regions.map((r) => [r, { distCount: 0, provCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
+  const tierAccum = Object.fromEntries(tiers.map((t) => [t.id, { distCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
+
+  const preSwingNationalPct = targetPid ? (weightedNational[targetPid] || 0) : 0;
+  let affectedDistricts = 0;
+  let affectedProvinces = 0;
+
+  for (const prov of PROVINCES) {
+    const provRes = provinceResults[prov.id];
+    const regName = prov.region || 'Marmara';
+    const regAcc = regAccum[regName];
+    const regDelta = active ? (Number(regSwings[regName]) || 0) : 0;
+    const dSim = districtDemos[prov.id];
+    let provTouched = false;
+
+    if (regAcc) regAcc.provCount += 1;
+
+    if (dSim && Array.isArray(dSim.districts) && dSim.districtResults) {
+      let distChangedInProv = false;
+      const weightedSums = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
+      let distVoteTotal = 0;
+
+      for (const dist of dSim.districts) {
+        const dr = dSim.districtResults[dist.id];
+        if (!dr) continue;
+        const dv = Math.max(1, Number(dr.votes ?? dist.votes) || 1);
+        const tierId = getDistrictDemographicTierId(dist);
+        const demoDelta = active ? (Number(demoSwings[tierId]) || 0) : 0;
+        const delta = active ? regDelta + demoDelta : 0;
+        const preVal = targetPid ? (dr.simVotes[targetPid] || 0) : 0;
+
+        if (regAcc) {
+          regAcc.distCount += 1;
+          regAcc.votes += dv;
+          regAcc.preSum += (preVal / 100) * dv;
+        }
+        if (tierAccum[tierId]) {
+          tierAccum[tierId].distCount += 1;
+          tierAccum[tierId].votes += dv;
+          tierAccum[tierId].preSum += (preVal / 100) * dv;
+        }
+
+        if (active && Math.abs(delta) > 1e-6) {
+          if (!dr.preSwingSimVotes) dr.preSwingSimVotes = { ...dr.simVotes };
+          const row = dr.simVotes;
+          const cur = Math.max(0, Number(row[targetPid]) || 0);
+          const others = simPartyIds.filter((id) => id !== targetPid);
+          const nextVal = Math.max(0, Math.min(100, cur + delta));
+          const actualDelta = nextVal - cur;
+
+          if (Math.abs(actualDelta) > 1e-9 && others.length > 0) {
+            const otherSum = others.reduce((a, id) => a + Math.max(0, Number(row[id]) || 0), 0);
+            if (actualDelta > 0) {
+              if (otherSum > 1e-9) {
+                const takeFactor = Math.max(0, (otherSum - actualDelta) / otherSum);
+                for (const oid of others) row[oid] = Math.max(0, (row[oid] || 0) * takeFactor);
+              }
+            } else {
+              const addAmt = -actualDelta;
+              if (otherSum > 1e-9) {
+                for (const oid of others) row[oid] = Math.max(0, (row[oid] || 0) + addAmt * ((row[oid] || 0) / otherSum));
+              } else {
+                const eq = addAmt / others.length;
+                for (const oid of others) row[oid] = eq;
+              }
+            }
+            row[targetPid] = nextVal;
+            const totalRow = simPartyIds.reduce((a, id) => a + Math.max(0, Number(row[id]) || 0), 0);
+            if (totalRow > 1e-9 && Math.abs(totalRow - 100) > 1e-5) {
+              const norm = 100 / totalRow;
+              for (const id of simPartyIds) row[id] = Math.max(0, (row[id] || 0) * norm);
+            }
+          }
+
+          dr.swingStudioDelta = (row[targetPid] || 0) - cur;
+          dr.ranked = activeParties.map((p) => ({
+            id: p.id,
+            val: row[p.id] || 0,
+            base: dr.effBase[p.id] || 0,
+            diff: (row[p.id] || 0) - (dr.effBase[p.id] || 0),
+          })).sort((a, b) => b.val - a.val);
+          dr.winnerId = dr.ranked[0].id;
+          dr.flipped = dr.winnerId !== dr.baseWinnerId;
+          affectedDistricts += 1;
+          distChangedInProv = true;
+          provTouched = true;
+        } else {
+          dr.swingStudioDelta = 0;
+        }
+
+        const postVal = targetPid ? (dr.simVotes[targetPid] || 0) : 0;
+        if (regAcc) regAcc.postSum += (postVal / 100) * dv;
+        if (tierAccum[tierId]) tierAccum[tierId].postSum += (postVal / 100) * dv;
+
+        distVoteTotal += dv;
+        for (const p of activeParties) {
+          weightedSums[p.id] += ((dr.simVotes[p.id] || 0) / 100) * dv;
+        }
+      }
+
+      if (distChangedInProv && provRes) {
+        dSim.districtWinnersCount = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
+        dSim.flippedDistricts = [];
+        for (const dist of dSim.districts) {
+          const dr = dSim.districtResults[dist.id];
+          if (!dr) continue;
+          dSim.districtWinnersCount[dr.winnerId] = (dSim.districtWinnersCount[dr.winnerId] || 0) + 1;
+          if (dr.flipped) dSim.flippedDistricts.push(dist.id);
+        }
+        if (distVoteTotal > 1e-9) {
+          if (!provRes.preSwingSimVotes) provRes.preSwingSimVotes = { ...provRes.simVotes };
+          for (const p of simParties) {
+            const pct = (weightedSums[p.id] / distVoteTotal) * 100;
+            provRes.simVotes[p.id] = pct;
+            if (dSim.weightedProvinceCheck) dSim.weightedProvinceCheck[p.id] = pct;
+          }
+          for (const pid of njlPartnerIds) {
+            provRes.simVotes[pid] = 0;
+            if (dSim.weightedProvinceCheck) dSim.weightedProvinceCheck[pid] = 0;
+          }
+          provRes.ranked = activeParties.map((p) => ({
+            id: p.id,
+            val: provRes.simVotes[p.id] || 0,
+            base: provRes.effBase[p.id] || 0,
+            diff: (provRes.simVotes[p.id] || 0) - (provRes.effBase[p.id] || 0),
+          })).sort((a, b) => b.val - a.val);
+          provRes.winnerId = provRes.ranked[0].id;
+          provRes.flipped = provRes.winnerId !== provRes.baseWinnerId;
+        }
+      }
+    }
+
+    if (provTouched) affectedProvinces += 1;
+  }
+
+  let updatedWeightedNational = weightedNational;
+  let updatedProvinceWinnersCount = null;
+  let updatedFlippedProvinces = null;
+  let updatedNatDistWinners = null;
+  let updatedTotalFlippedDist = null;
+  let updatedTotalWeightedVotes = null;
+
+  if (active && affectedDistricts > 0) {
+    const wSums = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+    updatedProvinceWinnersCount = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+    updatedFlippedProvinces = [];
+    for (const prov of PROVINCES) {
+      const r = provinceResults[prov.id];
+      if (!r) continue;
+      updatedProvinceWinnersCount[r.winnerId] = (updatedProvinceWinnersCount[r.winnerId] || 0) + 1;
+      if (r.flipped) updatedFlippedProvinces.push(prov.id);
+      for (const p of activeParties) {
+        wSums[p.id] += ((r.simVotes[p.id] || 0) / 100) * prov.votes;
+      }
+    }
+    const totSum = Object.values(wSums).reduce((a, b) => a + b, 0);
+    updatedTotalWeightedVotes = totSum;
+    updatedWeightedNational = {};
+    for (const p of activeParties) {
+      updatedWeightedNational[p.id] = totSum > 0 ? (wSums[p.id] / totSum) * 100 : 0;
+    }
+    updatedNatDistWinners = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
+    updatedTotalFlippedDist = 0;
+    for (const dSim of Object.values(districtDemos)) {
+      if (!dSim) continue;
+      updatedTotalFlippedDist += dSim.flippedDistricts ? dSim.flippedDistricts.length : 0;
+      for (const p of PARTIES) {
+        updatedNatDistWinners[p.id] += dSim.districtWinnersCount?.[p.id] || 0;
+      }
+    }
+  }
+
+  const postSwingNationalPct = targetPid ? (updatedWeightedNational[targetPid] || 0) : 0;
+
+  return {
+    updatedWeightedNational,
+    updatedProvinceWinnersCount,
+    updatedFlippedProvinces,
+    updatedNatDistWinners,
+    updatedTotalFlippedDist,
+    updatedTotalWeightedVotes,
+    summary: {
+      active,
+      targetPartyId: targetPid,
+      affectedDistricts,
+      affectedProvinces,
+      preSwingNationalPct,
+      postSwingNationalPct,
+      deltaNationalPct: postSwingNationalPct - preSwingNationalPct,
+      regionSwings: { ...regSwings },
+      demoSwings: { ...demoSwings },
+      byRegion: regions.map((r) => {
+        const a = regAccum[r];
+        const pre = a.votes > 0 ? (a.preSum / a.votes) * 100 : 0;
+        const post = a.votes > 0 ? (a.postSum / a.votes) * 100 : 0;
+        return {
+          region: r,
+          swingPct: Number(regSwings[r]) || 0,
+          distCount: a.distCount,
+          provCount: a.provCount,
+          votes: a.votes,
+          prePct: pre,
+          postPct: post,
+          netDelta: post - pre,
+        };
+      }),
+      byTier: tiers.map((t) => {
+        const a = tierAccum[t.id];
+        const pre = a.votes > 0 ? (a.preSum / a.votes) * 100 : 0;
+        const post = a.votes > 0 ? (a.postSum / a.votes) * 100 : 0;
+        return {
+          id: t.id,
+          label: t.label,
+          desc: t.desc,
+          swingPct: Number(demoSwings[t.id]) || 0,
+          distCount: a.distCount,
+          votes: a.votes,
+          prePct: pre,
+          postPct: post,
+          netDelta: post - pre,
+        };
+      }),
+    },
+  };
+}
+
+/**
+ * 87 Seçim Çevresinde (81 İl + 973 İlçe etkisiyle) D'Hondt son koltuk yarışları ve çevirme marjları.
+ * İttifak havuzu (allianceSeats), tekil baraj ve ortak liste slotlarını dikkate alır.
+ */
+function computeDHondtSeatBattles({ constituencies, unitOutputs, entities, provinceResults, districtDemos, seatSystem }) {
+  const unitsList = Array.isArray(constituencies) ? constituencies : [];
+  const battles = [];
+  const byProvince = {};
+
+  const resolveJointListSlotParty = (uOut, compPartyId, slotIndexZeroBased) => {
+    const details = uOut && Array.isArray(uOut.jointListDetails) ? uOut.jointListDetails : [];
+    const jl = details.find((d) => d.mainPartyId === compPartyId);
+    if (!jl || !Array.isArray(jl.slots) || !jl.slots[slotIndexZeroBased]) {
+      return { partyId: compPartyId, jointListName: null };
+    }
+    return {
+      partyId: jl.slots[slotIndexZeroBased].partyId || compPartyId,
+      jointListName: jl.listName || null,
+    };
+  };
+
+  for (const unit of unitsList) {
+    const uOut = unitOutputs[unit.id] || {};
+    const uVotes = unit.seatSimVotes || unit.simVotes || {};
+    const uVotesTotal = Math.max(1, Number(unit.votes) || 1);
+    const prov = PROVINCE_MAP[unit.provId];
+    const provName = prov ? prov.name : unit.name;
+    const regionName = prov ? prov.region : 'Marmara';
+
+    const entityVotes = {};
+    const entitySeats = {};
+    for (const ent of entities) {
+      entityVotes[ent.id] = ent.members.reduce((acc, m) => acc + (uVotes[m] || 0), 0);
+      entitySeats[ent.id] = 0;
+    }
+
+    let lastWinnerEnt = null;
+    let lastQuotient = 0;
+
+    for (let s = 0; s < unit.mv; s++) {
+      let bestEnt = null;
+      let bestQ = -1;
+      for (const ent of entities) {
+        const v = entityVotes[ent.id] || 0;
+        const q = v / (entitySeats[ent.id] + 1);
+        if (q > bestQ + 1e-9 || (Math.abs(q - bestQ) <= 1e-9 && bestEnt && v > (entityVotes[bestEnt.id] || 0))) {
+          bestQ = q;
+          bestEnt = ent;
+        }
+      }
+      if (!bestEnt) break;
+      entitySeats[bestEnt.id] += 1;
+      if (s === unit.mv - 1) {
+        lastWinnerEnt = bestEnt;
+        lastQuotient = bestQ;
+      }
+    }
+
+    let lastPartyId = null;
+    let lastEntSeats = 0;
+    let lastEntVotePct = 0;
+    let lastInnerSeats = {};
+    if (lastWinnerEnt) {
+      lastEntSeats = entitySeats[lastWinnerEnt.id] || 0;
+      lastEntVotePct = entityVotes[lastWinnerEnt.id] || 0;
+      if (lastWinnerEnt.type === 'party') {
+        lastPartyId = lastWinnerEnt.id;
+        lastInnerSeats = { [lastPartyId]: lastEntSeats };
+      } else {
+        const inner = distributeAllianceSeatsOrdered(uVotes, lastEntSeats, lastWinnerEnt.members);
+        lastInnerSeats = inner.seats;
+        lastPartyId = inner.order[lastEntSeats - 1] || lastWinnerEnt.members[0];
+      }
+    }
+
+    const lastCompPartySeats = lastPartyId ? (lastInnerSeats[lastPartyId] || 0) : 0;
+    const lastResolved = lastPartyId
+      ? resolveJointListSlotParty(uOut, lastPartyId, Math.max(0, lastCompPartySeats - 1))
+      : { partyId: null, jointListName: null };
+
+    const challengers = [];
+    if (lastWinnerEnt && lastEntSeats > 0 && lastEntVotePct > 1e-9) {
+      for (const chEnt of entities) {
+        if (chEnt.id === lastWinnerEnt.id) continue;
+        const sC = entitySeats[chEnt.id] || 0;
+        const vC = entityVotes[chEnt.id] || 0;
+        const vW = lastEntVotePct;
+        const sW = lastEntSeats;
+        const nextQ = vC / (sC + 1);
+        const gainPct = Math.max(0, lastQuotient * (sC + 1) - vC);
+        const swapPct = Math.max(0, (vW * (sC + 1) - vC * sW) / (sW + sC + 1));
+        const gainVotes = Math.max(1, Math.ceil((gainPct / 100) * uVotesTotal));
+        const swapVotes = Math.max(1, Math.ceil((swapPct / 100) * uVotesTotal));
+
+        let chPartyId = chEnt.id;
+        let chInnerSeats = { [chEnt.id]: sC };
+        if (chEnt.type === 'alliance') {
+          const nextInner = distributeAllianceSeatsOrdered(uVotes, sC + 1, chEnt.members);
+          chPartyId = nextInner.order[sC] || chEnt.members[0];
+          const curInner = distributeAllianceSeatsOrdered(uVotes, sC, chEnt.members);
+          chInnerSeats = curInner.seats;
+        }
+        const chCompSeatsBefore = chInnerSeats[chPartyId] || 0;
+        const chResolved = resolveJointListSlotParty(uOut, chPartyId, chCompSeatsBefore);
+
+        challengers.push({
+          entId: chEnt.id,
+          entType: chEnt.type,
+          entName: chEnt.name,
+          entShort: chEnt.short || chEnt.name,
+          entColor: chEnt.color,
+          members: chEnt.members,
+          partyId: chPartyId,
+          actualMpPartyId: chResolved.partyId,
+          jointListName: chResolved.jointListName,
+          currentEntSeats: sC,
+          currentPartySeats: chCompSeatsBefore,
+          votePct: vC,
+          nextQuotient: nextQ,
+          quotientGap: Math.max(0, lastQuotient - nextQ),
+          gainPct,
+          gainVotes,
+          swapPct,
+          swapVotes,
+        });
+      }
+    }
+    challengers.sort((a, b) => (a.swapPct - b.swapPct) || (a.gainVotes - b.gainVotes));
+    const closest = challengers[0] || null;
+
+    // 973-İlçe etki dökümü: bu seçim çevresine bağlı ilçeler
+    const dSim = districtDemos ? districtDemos[unit.provId] : null;
+    const districtImpacts = [];
+    if (dSim && dSim.districtResults) {
+      const targetIds = unit.isMultiRegionUnit && Array.isArray(unit.districtIds)
+        ? unit.districtIds
+        : (dSim.districts || []).map((d) => d.id);
+      for (const did of targetIds) {
+        const dr = dSim.districtResults[did];
+        if (!dr || !dr.district) continue;
+        const dist = dr.district;
+        const dVotes = Math.max(1, Number(dr.votes ?? dist.votes) || 1);
+        const weightPct = (dVotes / uVotesTotal) * 100;
+        const tierId = getDistrictDemographicTierId(dist);
+        const lastDistPct = lastPartyId ? (dr.simVotes[lastPartyId] || 0) : 0;
+        const challDistPct = closest ? (dr.simVotes[closest.partyId] || 0) : 0;
+        const proportionalSwapVotes = closest ? Math.round((closest.swapPct / 100) * dVotes) : 0;
+        const localConcentratedPct = closest ? (closest.swapVotes / dVotes) * 100 : 0;
+        districtImpacts.push({
+          id: dist.id,
+          name: dist.name,
+          provId: unit.provId,
+          votes: dVotes,
+          weightPct,
+          tierId,
+          winnerId: dr.winnerId,
+          flipped: Boolean(dr.flipped),
+          lastDistPct,
+          challDistPct,
+          localGapPct: challDistPct - lastDistPct,
+          proportionalSwapVotes,
+          localConcentratedPct,
+          swingStudioDelta: dr.swingStudioDelta || 0,
+        });
+      }
+      districtImpacts.sort((a, b) => b.votes - a.votes);
+    }
+
+    const battle = {
+      unitId: unit.id,
+      provId: unit.provId,
+      provName,
+      plate: unit.plate,
+      region: regionName,
+      unitName: unit.name,
+      shortName: unit.shortName || unit.name,
+      isMultiRegionUnit: Boolean(unit.isMultiRegionUnit),
+      mv: unit.mv,
+      votes: uVotesTotal,
+      lastEntId: lastWinnerEnt ? lastWinnerEnt.id : null,
+      lastEntType: lastWinnerEnt ? lastWinnerEnt.type : null,
+      lastEntName: lastWinnerEnt ? lastWinnerEnt.name : '—',
+      lastEntShort: lastWinnerEnt ? (lastWinnerEnt.short || lastWinnerEnt.name) : '—',
+      lastEntColor: lastWinnerEnt ? lastWinnerEnt.color : '#64748B',
+      lastPartyId,
+      lastActualMpPartyId: lastResolved.partyId,
+      lastJointListName: lastResolved.jointListName,
+      lastEntSeats,
+      lastEntVotePct,
+      lastQuotient,
+      closest,
+      challengers: challengers.slice(0, 4),
+      allChallengers: challengers,
+      swapPct: closest ? closest.swapPct : Infinity,
+      swapVotes: closest ? closest.swapVotes : Infinity,
+      gainPct: closest ? closest.gainPct : Infinity,
+      gainVotes: closest ? closest.gainVotes : Infinity,
+      districtImpacts,
+      districtCount: districtImpacts.length,
+    };
+    battles.push(battle);
+
+    if (!byProvince[unit.provId]) {
+      byProvince[unit.provId] = {
+        provId: unit.provId,
+        provName,
+        plate: unit.plate,
+        region: regionName,
+        mv: 0,
+        units: [],
+        tightestBattle: battle,
+      };
+    }
+    const pb = byProvince[unit.provId];
+    pb.mv += unit.mv;
+    pb.units.push(battle);
+    if (battle.swapPct < pb.tightestBattle.swapPct) {
+      pb.tightestBattle = battle;
+    }
+  }
+
+  const ranked = battles.slice().sort((a, b) => (a.swapPct - b.swapPct) || (a.swapVotes - b.swapVotes));
+  const razorThinCount = ranked.filter((b) => b.swapPct < 0.5).length;
+  const battlegroundCount = ranked.filter((b) => b.swapPct < 1.5).length;
+  const totalDistrictsCovered = battles.reduce((acc, b) => acc + b.districtCount, 0);
+
+  return {
+    seatSystem,
+    isStage1Note: seatSystem === 'milliBakiye',
+    totalUnits: battles.length,
+    totalProvinces: Object.keys(byProvince).length,
+    totalDistrictsCovered,
+    razorThinCount,
+    battlegroundCount,
+    closestUnit: ranked[0] || null,
+    battles,
+    ranked,
+    byUnitId: Object.fromEntries(battles.map((b) => [b.unitId, b])),
+    byProvince,
+  };
+}
+
 function runSimulationCore(njlPlansInput = null) {
   const t0 = performance.now();
 
@@ -5500,6 +6018,27 @@ function runSimulationCore(njlPlansInput = null) {
         }
       }
     }
+  }
+
+  // 5B. Bölge & Demografi Kayma Stüdyosu (7 coğrafi bölge + 3 ilçe kademesi, 973 ilçeden 81 ile ağırlıklı yansır)
+  const swingStep = applyRegionalAndDemographicSwings({
+    simParties,
+    simPartyIds,
+    activeParties,
+    provinceResults,
+    districtDemos,
+    njlPartnerIds,
+    njlActivePartnerMap,
+    weightedNational,
+  });
+  const swingStudioSummary = swingStep.summary;
+  if (swingStudioSummary.active && swingStudioSummary.affectedDistricts > 0) {
+    weightedNational = swingStep.updatedWeightedNational;
+    if (swingStep.updatedProvinceWinnersCount) provinceWinnersCount = swingStep.updatedProvinceWinnersCount;
+    if (swingStep.updatedFlippedProvinces) flippedProvinces = swingStep.updatedFlippedProvinces;
+    if (swingStep.updatedNatDistWinners) nationalDistWinners = swingStep.updatedNatDistWinners;
+    if (swingStep.updatedTotalFlippedDist !== null) totalFlippedDistricts = swingStep.updatedTotalFlippedDist;
+    if (swingStep.updatedTotalWeightedVotes !== null) totalWeightedSum = swingStep.updatedTotalWeightedVotes;
   }
 
   const nationalJointPlans = njlPlansInput || computeNationalJointListPlans();
@@ -6164,6 +6703,16 @@ function runSimulationCore(njlPlansInput = null) {
   const voteGroupInactiveBaseIds = [...new Set(layerResults.flatMap((lr) => lr.voteGroupCtx.inactiveBaseIds || []))];
   const swingRef = layerResults[0];
 
+  // 6E. 87 Seçim Çevresi En Yakın D'Hondt Vekil Yarışları & Oy Çevirme Marjları (81 İl · 973 İlçe)
+  const seatBattles = computeDHondtSeatBattles({
+    constituencies,
+    unitOutputs,
+    entities,
+    provinceResults,
+    districtDemos,
+    seatSystem: state.seatSystem,
+  });
+
   const elapsedMs = performance.now() - t0;
 
   return {
@@ -6233,5 +6782,7 @@ function runSimulationCore(njlPlansInput = null) {
     regionalJointMap,
     regionalBaseMergeMap,
     jointListElectedSummary,
+    swingStudioSummary,
+    seatBattles,
   };
 }

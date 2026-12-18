@@ -12,6 +12,30 @@ const INITIAL_PRES_DATA =
     ? clonePresidentialPreset('preset2023')
     : { candidates: [], transfers: {}, nextCandSeq: 1 };
 
+const SIM_GEO_REGIONS = ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
+const SIM_GEO_REGION_COLORS = {
+  Marmara: '#38bdf8',
+  Ege: '#60a5fa',
+  Akdeniz: '#f59e0b',
+  'İç Anadolu': '#fb7185',
+  Karadeniz: '#34d399',
+  'Doğu Anadolu': '#a78bfa',
+  'Güneydoğu Anadolu': '#f472b6',
+};
+const SIM_DEMO_TIERS = [
+  { id: 'metropol', label: 'Metropol Merkez İlçeler', desc: '120.000+ oy · 129 ilçe', minVotes: 120000 },
+  { id: 'ortaSehir', label: 'Orta Ölçekli Şehirler', desc: '30.000 – 119.999 oy · 220 ilçe', minVotes: 30000 },
+  { id: 'kirsal', label: 'Kırsal & Küçük İlçeler', desc: '30.000 altı oy · 624 ilçe', minVotes: 0 },
+];
+
+function createDefaultRegionSwings() {
+  return Object.fromEntries(SIM_GEO_REGIONS.map((r) => [r, 0]));
+}
+
+function createDefaultDemoSwings() {
+  return { metropol: 0, ortaSehir: 0, kirsal: 0 };
+}
+
 const state = {
   electionView: 'parliament', // Harita & detay görünümü: 'parliament' | 'presidential'
   presCandidates: INITIAL_PRES_DATA.candidates,
@@ -23,7 +47,7 @@ const state = {
   presRunoffNone: {},         // pairKey -> { [rowId]: 2. turda Hiçbiri % }
   presNonVoterTransfers: { __none: 100 }, // Katılmayanlar satırı: candId/__none -> %
   presRunoffOpen: false,      // CB 2. tur dağıtım matrisi isteğe bağlı açılır/kapanır
-  presMapMode: 'winner',      // 'winner' | 'candidate'
+  presMapMode: 'winner',      // 'winner' | 'candidate' | 'region' | 'turnout'
   presMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
   presDistMapMode: 'winner',  // 'winner' | 'candidate'
   presDistMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
@@ -85,9 +109,11 @@ const state = {
   mcIpfEnabled: true,       // Monte Carlo olasılık analizi IPF (RAS) ulusal dengeleme
   simSeed: 20230514,      // Deterministik PRNG tohumu
   drawCount: 0,
-  mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'turnout'
+  mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'region' | 'turnout'
   mapPartyId: 'akp',      // Tek parti / oy değişimi ana haritada seçili parti
   mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
+  mapRegionFocus: 'all',  // 'all' | coğrafi bölge adı (Bölgesel Bakış odak filtresi)
+  regionSideView: false,  // Bölge odaklandığında yan panelde bölge sonucunu göster
   seatDotSize: 'md',      // 'off' | 'sm' | 'md' | 'lg'
   showLabels: false,
   mbTab: 'assigned',      // 'assigned' | 'deducted'
@@ -100,6 +126,16 @@ const state = {
   simDirty: true,   // Ayarlar son hesaplamadan sonra değişti mi
   simCoalitionPartyIds: null, // Simülasyon içi koalisyon kurucuda seçili partiler (null -> lider parti)
   simCoalitionOpen: true,     // Koalisyon kurucu kartı açık/kapalı
+  simSwingStudioOpen: true,   // Bölge & Demografi Kayma + D'Hondt Vekil Yarışı stüdyosu açık/kapalı
+  simSwingPartyId: 'chp',     // Bölge ve demografi dalgası uygulanacak hedef parti
+  simRegionSwings: createDefaultRegionSwings(), // 7 coğrafi bölge %p kayma (-15..+15)
+  simDemoSwings: createDefaultDemoSwings(),     // 3 ilçe demografi/kentleşme kademesi %p kayma (-15..+15)
+  simBattlePartyFilter: 'all',  // D'Hondt yarışlarında parti filtresi
+  simBattleRegionFilter: 'all', // D'Hondt yarışlarında 7 bölge filtresi
+  simBattleCloseOnly: false,    // Sadece kritik marjlar (<1.5 %p)
+  simBattleSearch: '',          // İl / seçim çevresi / ilçe arama
+  simBattleSortBy: 'swapPct',   // 'swapPct' | 'swapVotes' | 'mv'
+  simBattleExpandedUnitId: null, // 973-ilçe etki dökümü açılan seçim çevresi ID'si
 };
 
 

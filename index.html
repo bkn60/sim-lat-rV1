@@ -312,6 +312,40 @@
       </div>
     </section>
 
+    <!-- DARALTILABİLİR STÜDYO: BÖLGE & DEMOGRAFİ KAYMASI + D'HONDT VEKİL YARIŞLARI (81 İL · 87 ÇEVRE · 973 İLÇE) -->
+    <section id="simSwingBattlesSection" class="ui-card p-4 space-y-3" aria-label="Bölge ve Demografi Stüdyosu ile D'Hondt Vekil Yarışları">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <h2 class="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-rose-600 shrink-0"></span>
+            <span>Bölge &amp; Demografi Stüdyosu · D'Hondt Koltuk Yarışları</span>
+          </h2>
+          <span id="simSwingBattlesSummaryPill" class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200/90 text-[11px] font-extrabold tabular-nums">87 Çevre · 81 İl · 973 İlçe</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <button id="simSwingResetBtn" type="button" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 font-bold border border-slate-200/90 transition">
+            Dalgaları Sıfırla
+          </button>
+          <button id="simSwingApplyBtn" type="button" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold border border-emerald-700 shadow-xs transition">
+            ▶ Uygula &amp; Simüle Et
+          </button>
+          <button id="simSwingBattlesToggleBtn" type="button" aria-expanded="true" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-bold border border-slate-200/90 transition">
+            ▲ Daralt
+          </button>
+        </div>
+      </div>
+
+      <div id="simSwingBattlesBody" class="pt-3 border-t border-slate-100 grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <div id="simSwingControlsContainer" class="xl:col-span-5 space-y-3">
+          <!-- JS ile doldurulur -->
+        </div>
+        <div id="simSeatBattlesContainer" class="xl:col-span-7 space-y-3">
+          <!-- JS ile doldurulur -->
+        </div>
+      </div>
+    </section>
+
     <!-- ÜST ÖZET KARTLARI: CUMHURBAŞKANLIĞI SEÇİMİ (%50 + 1) + KPI KARTLARI -->
     <section id="presidentialTopSection" class="grid grid-cols-1 xl:grid-cols-12 gap-4">
       <!-- CB Oy Dağılım Kartı -->
@@ -996,6 +1030,9 @@
                   <button type="button" data-map-mode="alliance" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
                     İttifak
                   </button>
+                  <button type="button" data-map-mode="region" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
+                    Bölgesel Bakış
+                  </button>
                   <button type="button" data-map-mode="turnout" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
                     Katılım
                   </button>
@@ -1016,6 +1053,9 @@
                   </button>
                   <button type="button" data-pres-map-mode="candidate" class="pres-map-mode-btn px-2 py-1 rounded-md font-semibold transition">
                     Tek Aday
+                  </button>
+                  <button type="button" data-pres-map-mode="region" class="pres-map-mode-btn px-2 py-1 rounded-md font-semibold transition">
+                    Bölgesel Bakış
                   </button>
                   <button type="button" data-pres-map-mode="turnout" class="pres-map-mode-btn px-2 py-1 rounded-md font-semibold transition">
                     Katılım
@@ -1153,6 +1193,11 @@
 
           <!-- Katılım Haritası Renk Skalası (Sadece Katılım modunda görünür) -->
           <div id="mapTurnoutLegendBar" class="hidden mt-2.5 px-3 py-2.5 ui-strip text-[11px] text-slate-800 space-y-2 tabular-nums">
+            <!-- JS ile doldurulur -->
+          </div>
+
+          <!-- Bölgesel Bakış Harita Özeti & Odak Seçici (Sadece Bölgesel Bakış modunda görünür) -->
+          <div id="mapRegionLegendBar" class="hidden mt-2.5 px-3 py-2.5 ui-strip text-[11px] text-slate-800 space-y-2 tabular-nums">
             <!-- JS ile doldurulur -->
           </div>
 

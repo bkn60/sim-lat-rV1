@@ -15,6 +15,48 @@ const EN_BROADCAST_CHAOS_COEFF = 0.14; // Arka plan belirsizlik / kaos katsayıs
 let enBroadcastSeq = 0;
 const EN_BASE_PARTIES_FALLBACK = typeof PARTIES !== 'undefined' ? PARTIES : [];
 
+const EN_GEO_REGIONS = [
+  { id: 'Marmara', short: 'Marmara', color: '#38bdf8' },
+  { id: 'Ege', short: 'Ege', color: '#60a5fa' },
+  { id: 'Akdeniz', short: 'Akdeniz', color: '#f59e0b' },
+  { id: 'İç Anadolu', short: 'İç Anadolu', color: '#fb7185' },
+  { id: 'Karadeniz', short: 'Karadeniz', color: '#34d399' },
+  { id: 'Doğu Anadolu', short: 'Doğu Anadolu', color: '#a78bfa' },
+  { id: 'Güneydoğu Anadolu', short: 'Güneydoğu Anadolu', color: '#f472b6' },
+];
+const EN_GEO_REGION_BY_ID = Object.fromEntries(EN_GEO_REGIONS.map((r) => [r.id, r]));
+
+const EN_REGIONAL_PRESETS = [
+  {
+    id: 'westFirst',
+    label: 'Batı Önce',
+    desc: 'Marmara, Ege ve Akdeniz sandıkları erken açılır',
+    waves: { Marmara: 65, Ege: 55, Akdeniz: 35, Karadeniz: -15, 'İç Anadolu': -10, 'Doğu Anadolu': -55, 'Güneydoğu Anadolu': -55 },
+    shocks: {},
+  },
+  {
+    id: 'eastFirst',
+    label: 'Doğu Önce',
+    desc: 'Doğu ve Güneydoğu Anadolu sandıkları erken gelir',
+    waves: { 'Doğu Anadolu': 70, 'Güneydoğu Anadolu': 70, Karadeniz: 20, 'İç Anadolu': 5, Akdeniz: -20, Ege: -45, Marmara: -55 },
+    shocks: {},
+  },
+  {
+    id: 'coastalWave',
+    label: 'Kıyı Dalgası',
+    desc: 'Kıyı bölgelerinde +4,5 puanlık oy şoku',
+    waves: { Marmara: 25, Ege: 25, Akdeniz: 25 },
+    shocks: { Marmara: 4.5, Ege: 4.5, Akdeniz: 4.5 },
+  },
+  {
+    id: 'anatolianSwing',
+    label: 'Anadolu Sürprizi',
+    desc: 'İç Anadolu, Karadeniz ve Doğu bölgelerinde +5 puanlık şok',
+    waves: { 'İç Anadolu': 30, Karadeniz: 20 },
+    shocks: { 'İç Anadolu': 5.0, Karadeniz: 4.5, 'Doğu Anadolu': 4.0 },
+  },
+];
+
 const enState = {
   configured: false,
   showSetupModal: true,
@@ -42,14 +84,18 @@ const enState = {
   selectedProvinceId: 34,
   selectedRegionId: null,
   selectedDistrictId: null,
-  mvMapMode: 'winner', // 'winner' | 'flipped' | 'party' | 'alliance' | 'ballot'
+  mvMapMode: 'winner', // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'region' | 'ballot'
   mvMapPartyId: 'akp',
   mvMapAllianceFocusId: 'all',
-  cbMapMode: 'winner', // 'winner' | 'candidate' | 'ballot'
+  cbMapMode: 'winner', // 'winner' | 'candidate' | 'region' | 'ballot'
   cbMapCandId: null,
+  mapRegionFocus: 'all', // 'all' | coğrafi bölge adı (Bölgesel Bakış odak filtresi)
+  regionSideView: false, // Bölge tıklandığında sağ panelde bölge sonucu gösterilsin mi
   showLabels: false,
   showDistrictLabels: true,
   showSeatDots: true,
+  tableLevel: 'province', // 'province' | 'district'
+  tableRegionFilter: 'all', // 'all' | regionId
   tableSearch: '',
   tableFilter: 'all',
   tsScope: 'national', // 'national' | 'province' | 'district'
@@ -64,6 +110,9 @@ const enState = {
   banPct: 10, // Yasağın kalkacağı minimum açılan oy oranı (%)
   mvBiasById: {}, // Meclis parti ilçe açılış sırası/hızı katsayıları (-100 .. +100)
   mvEarlyBiasById: {}, // Meclis parti ilçe içi ilk veri girişi oy yönü katsayıları (-100 .. +100)
+  regionalWaveByRegion: {}, // 7 bölge sandık açılış dalgası (-100 .. +100)
+  regionalShockByRegion: {}, // 7 bölge oy şoku (-15 .. +15 %p)
+  regionalShockPartyId: 'chp', // Bölgesel oy şokunun uygulanacağı hedef parti
   sourceSignature: null,
   dismissedChangeSig: null,
   broadcast: null,
@@ -83,10 +132,38 @@ let enProjLastRenderMs = 0;
 let enWasEmbargoActive = false;
 let enGlobalTvListenersBound = false;
 let enNativeFullscreenActive = false;
+let enGeoRegionMetaCache = null;
+
+function enGetGeoRegionMeta() {
+  if (enGeoRegionMetaCache) return enGeoRegionMetaCache;
+  const distMap = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
+  const meta = {};
+  for (const r of EN_GEO_REGIONS) {
+    meta[r.id] = { ...r, provIds: [], mvVotes: 0, mvTotalSeats: 0, distCount: 0, provCount: 0 };
+  }
+  if (typeof PROVINCES !== 'undefined') {
+    for (const prov of PROVINCES) {
+      const rId = prov.region || 'Marmara';
+      if (!meta[rId]) meta[rId] = { id: rId, short: rId, color: '#94a3b8', provIds: [], mvVotes: 0, mvTotalSeats: 0, distCount: 0, provCount: 0 };
+      const m = meta[rId];
+      m.provIds.push(prov.id);
+      m.provCount += 1;
+      m.mvTotalSeats += Number(prov.mv) || 0;
+      const pCfg = distMap ? distMap[prov.id] : null;
+      const pDists = Array.isArray(pCfg) ? pCfg : (pCfg?.districts || []);
+      m.distCount += pDists.length;
+      for (const d of pDists) {
+        m.mvVotes += Math.max(1, Number(d.votes) || 0);
+      }
+    }
+  }
+  if (distMap) enGeoRegionMetaCache = meta;
+  return meta;
+}
 
 const enMapRuntimes = {
-  mv: { svgId: 'enMvMapSvg', zoomBehavior: null, rootG: null, provincesG: null, focusedDistrictsG: null, focusedDistrictLabelsG: null, nationalDistrictsG: null, nationalBordersG: null, dotsG: null, labelsG: null, centroids: {}, focusedProvId: null, focusedLabelsProvId: null, lastRaisedProvId: null, lastDotsSig: null, labelsBuilt: false, nationalBuilt: false, initialized: false },
-  cb: { svgId: 'enCbMapSvg', zoomBehavior: null, rootG: null, provincesG: null, focusedDistrictsG: null, focusedDistrictLabelsG: null, nationalDistrictsG: null, nationalBordersG: null, dotsG: null, labelsG: null, centroids: {}, focusedProvId: null, focusedLabelsProvId: null, lastRaisedProvId: null, lastDotsSig: null, labelsBuilt: false, nationalBuilt: false, initialized: false },
+  mv: { svgId: 'enMvMapSvg', zoomBehavior: null, rootG: null, provincesG: null, regionsMergedG: null, regionLabelsG: null, focusedDistrictsG: null, focusedDistrictLabelsG: null, nationalDistrictsG: null, nationalBordersG: null, dotsG: null, labelsG: null, centroids: {}, regionCentroids: {}, focusedProvId: null, focusedLabelsProvId: null, lastRaisedProvId: null, lastDotsSig: null, lastRegDotsFocus: null, labelsBuilt: false, regionLabelsBuilt: false, nationalBuilt: false, initialized: false },
+  cb: { svgId: 'enCbMapSvg', zoomBehavior: null, rootG: null, provincesG: null, regionsMergedG: null, regionLabelsG: null, focusedDistrictsG: null, focusedDistrictLabelsG: null, nationalDistrictsG: null, nationalBordersG: null, dotsG: null, labelsG: null, centroids: {}, regionCentroids: {}, focusedProvId: null, focusedLabelsProvId: null, lastRaisedProvId: null, lastDotsSig: null, lastRegDotsFocus: null, labelsBuilt: false, regionLabelsBuilt: false, nationalBuilt: false, initialized: false },
 };
 
 /* ---------- Yardımcılar ---------- */
@@ -903,6 +980,7 @@ function buildElectionNightBroadcast(options = {}) {
         name: d.name,
         provId: prov.id,
         provName: prov.name,
+        region: prov.region || 'Marmara',
         votes,
         mvEffBase: { ...effBase },
         mvBaseWinnerId: dr?.baseWinnerId || pRes?.baseWinnerId || activePartyIds[0],
@@ -940,8 +1018,100 @@ function buildElectionNightBroadcast(options = {}) {
   const effMvEarlyBias = resolveMvCoeffMap(options.mvEarlyBiasById || enState.mvEarlyBiasById || {});
   const activeMvEarlyIds = Object.keys(effMvEarlyBias).filter((k) => Math.abs(effMvEarlyBias[k]) >= 1e-6);
 
-  if (hasMv || activeMvBiasIds.length > 0 || activeMvEarlyIds.length > 0) {
+  // 7 Coğrafi Bölge dalga (açılış hızı/sırası) ve oy şoku (puan kayması) parametrelerini çöz
+  const rawWaveMap = options.regionalWaveByRegion || enState.regionalWaveByRegion || {};
+  const rawShockMap = options.regionalShockByRegion || enState.regionalShockByRegion || {};
+  const effWaveByRegion = {};
+  const effShockByRegion = {};
+  for (const r of EN_GEO_REGIONS) {
+    const wv = Number(rawWaveMap[r.id]);
+    if (Number.isFinite(wv) && Math.abs(wv) >= 0.5) {
+      effWaveByRegion[r.id] = Math.max(-100, Math.min(100, Math.round(wv)));
+    }
+    const sv = Number(rawShockMap[r.id]);
+    if (Number.isFinite(sv) && Math.abs(sv) >= 0.05) {
+      effShockByRegion[r.id] = Math.max(-15, Math.min(15, Math.round(sv * 10) / 10));
+    }
+  }
+  const activeWaveRegions = Object.keys(effWaveByRegion);
+  const activeShockRegions = Object.keys(effShockByRegion);
+  const rawShockParty = options.regionalShockPartyId || enState.regionalShockPartyId || activePartyIds[0] || 'chp';
+  const mappedShockParty = njlPartnerMap[rawShockParty] || rawShockParty;
+  const effShockPartyId = simPartyIds.includes(mappedShockParty) ? mappedShockParty : (simPartyIds[0] || null);
+
+  if (hasMv || activeMvBiasIds.length > 0 || activeMvEarlyIds.length > 0 || activeShockRegions.length > 0) {
     reconcileDistrictTargetsToUnits(districts, mvTargetsByDist, units, mvUnitTargets, simPartyIds);
+  }
+
+  // Bölgesel oy şoku varsa hedef bölgedeki ilçelerin oy dağılımını ve seçim çevresi hedeflerini güncelle
+  const distMvShockDeltaMap = {};
+  if (activeShockRegions.length > 0 && effShockPartyId) {
+    const shockedRegionsSet = new Set(activeShockRegions);
+    for (const d of districts) {
+      const reg = d.region || 'Marmara';
+      if (!shockedRegionsSet.has(reg)) continue;
+      const deltaPp = effShockByRegion[reg] || 0;
+      if (Math.abs(deltaPp) < 0.05) continue;
+      const row = mvTargetsByDist[d.id];
+      if (!row) continue;
+
+      let rowSum = 0;
+      for (const pid of simPartyIds) rowSum += Math.max(0, Number(row[pid]) || 0);
+      if (rowSum <= 1e-9) continue;
+
+      const origNorm = {};
+      for (const pid of simPartyIds) origNorm[pid] = (Math.max(0, Number(row[pid]) || 0) / rowSum) * 100;
+
+      const oldTarget = origNorm[effShockPartyId] || 0;
+      const newTarget = Math.max(0, Math.min(100, oldTarget + deltaPp));
+      const actualDelta = newTarget - oldTarget;
+      if (Math.abs(actualDelta) < 1e-6) continue;
+
+      let otherSum = 0;
+      for (const pid of simPartyIds) {
+        if (pid !== effShockPartyId) otherSum += origNorm[pid];
+      }
+      const nextNorm = {};
+      nextNorm[effShockPartyId] = newTarget;
+      if (otherSum > 1e-9) {
+        const scale = (100 - newTarget) / otherSum;
+        for (const pid of simPartyIds) {
+          if (pid !== effShockPartyId) nextNorm[pid] = origNorm[pid] * scale;
+        }
+      } else {
+        const otherCount = Math.max(1, simPartyIds.length - 1);
+        const each = (100 - newTarget) / otherCount;
+        for (const pid of simPartyIds) {
+          if (pid !== effShockPartyId) nextNorm[pid] = each;
+        }
+      }
+
+      const dDelta = {};
+      for (const pid of simPartyIds) {
+        row[pid] = nextNorm[pid];
+        dDelta[pid] = nextNorm[pid] - origNorm[pid];
+      }
+      distMvShockDeltaMap[d.id] = dDelta;
+    }
+
+    // Seçim çevresi hedeflerini şok uygulanmış ilçe ortalamalarıyla eşitle
+    for (const u of units) {
+      let uTotalV = 0;
+      const uSums = {};
+      for (const pid of simPartyIds) uSums[pid] = 0;
+      for (const did of u.districtIds || []) {
+        const dObj = distById[did];
+        const dr = mvTargetsByDist[did];
+        if (!dObj || !dr) continue;
+        uTotalV += dObj.votes;
+        for (const pid of simPartyIds) uSums[pid] += (dr[pid] || 0) * dObj.votes;
+      }
+      if (uTotalV > 0) {
+        const nextU = {};
+        for (const pid of simPartyIds) nextU[pid] = uSums[pid] / uTotalV;
+        mvUnitTargets[u.id] = nextU;
+      }
+    }
   }
 
   // CB hedefleri (1. Tur ve varsa 2. Tur)
@@ -953,10 +1123,14 @@ function buildElectionNightBroadcast(options = {}) {
   const cbTargetsByDist = {};
   const cbVotesByDist = {};
   const cbProvTargets = {};
+  let presBaseTransfers = null;
 
   if (hasCb && presSim) {
     const r2 = activeRound === 2 && presSim.runoff ? presSim.runoff : null;
     cbIsRunoff = Boolean(r2);
+    presBaseTransfers = cbIsRunoff
+      ? (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.presetRunoff?.transfers : null)
+      : (typeof state !== 'undefined' && state.presidential?.transfers ? state.presidential.transfers : (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.preset2023?.transfers : null));
     const activePresObj = r2 || presSim;
     cbCandidates = (activePresObj.candidates || []).map((c) => ({ ...c }));
     cbCandIds = cbCandidates.map((c) => c.id);
@@ -987,6 +1161,85 @@ function buildElectionNightBroadcast(options = {}) {
       // CB ilçe hedeflerini il hedefine (ve geçerli CB oyu ağırlığına) uydur
       const cbWeightedDists = districts.map((d) => ({ ...d, votes: cbVotesByDist[d.id] || d.votes }));
       reconcileDistrictTargetsToUnits(cbWeightedDists, cbTargetsByDist, provUnitsForCb, cbProvTargets, cbCandIds);
+
+      // Bölgesel Meclis oy şoku varsa transfer matrisi korelasyonuyla CB ilçe hedeflerine yansıt
+      if (activeShockRegions.length > 0 && effShockPartyId && cbCandIds.length > 1) {
+        const partyToCbVec = {};
+        for (const pid of simPartyIds) {
+          const vec = {};
+          let vSum = 0;
+          const pTr = presBaseTransfers?.[pid];
+          if (pTr) {
+            for (const cid of cbCandIds) {
+              const w = Math.max(0, Number(pTr[cid]) || 0);
+              vec[cid] = w;
+              vSum += w;
+            }
+          }
+          if (vSum > 1e-9) {
+            for (const cid of cbCandIds) vec[cid] /= vSum;
+          } else {
+            let matchedCid = null;
+            for (const cid of cbCandIds) {
+              const cParties = cbCandById[cid]?.parties || [];
+              if (cParties.includes(pid)) {
+                matchedCid = cid;
+                break;
+              }
+            }
+            if (matchedCid) {
+              for (const cid of cbCandIds) vec[cid] = cid === matchedCid ? 1 : 0;
+            } else {
+              for (const cid of cbCandIds) vec[cid] = 1 / cbCandIds.length;
+            }
+          }
+          partyToCbVec[pid] = vec;
+        }
+
+        const touchedProvs = new Set();
+        for (const d of districts) {
+          const dDelta = distMvShockDeltaMap[d.id];
+          if (!dDelta) continue;
+          const cbRow = cbTargetsByDist[d.id];
+          if (!cbRow) continue;
+          touchedProvs.add(d.provId);
+          for (const pid of simPartyIds) {
+            const dp = dDelta[pid] || 0;
+            if (Math.abs(dp) < 1e-6) continue;
+            const vec = partyToCbVec[pid];
+            for (const cid of cbCandIds) {
+              cbRow[cid] = (cbRow[cid] || 0) + dp * (vec[cid] || 0);
+            }
+          }
+          let cSum = 0;
+          for (const cid of cbCandIds) {
+            cbRow[cid] = Math.max(0, cbRow[cid] || 0);
+            cSum += cbRow[cid];
+          }
+          if (cSum > 1e-9) {
+            const invC = 100 / cSum;
+            for (const cid of cbCandIds) cbRow[cid] *= invC;
+          }
+        }
+
+        for (const pidProv of touchedProvs) {
+          let pTotalV = 0;
+          const pSums = {};
+          for (const cid of cbCandIds) pSums[cid] = 0;
+          for (const dItem of distsByProvId[pidProv] || []) {
+            const wv = cbVotesByDist[dItem.id] || dItem.votes;
+            const cr = cbTargetsByDist[dItem.id];
+            if (!cr) continue;
+            pTotalV += wv;
+            for (const cid of cbCandIds) pSums[cid] += (cr[cid] || 0) * wv;
+          }
+          if (pTotalV > 0) {
+            const nextP = {};
+            for (const cid of cbCandIds) nextP[cid] = pSums[cid] / pTotalV;
+            cbProvTargets[pidProv] = nextP;
+          }
+        }
+      }
     }
   }
 
@@ -1105,6 +1358,19 @@ function buildElectionNightBroadcast(options = {}) {
     }
   }
 
+  // Bölgesel açılış dalgalarını ilçe öncelik skoruna ekle
+  if (activeWaveRegions.length > 0) {
+    for (const rId of activeWaveRegions) {
+      const aw = Math.abs(effWaveByRegion[rId]);
+      sumAbsCoeff += aw;
+      if (aw > maxAbsCoeff) maxAbsCoeff = aw;
+    }
+    for (let i = 0; i < D; i++) {
+      const wReg = effWaveByRegion[districts[i].region || 'Marmara'] || 0;
+      if (Math.abs(wReg) >= 1e-6) rawScore[i] += wReg * 1.5;
+    }
+  }
+
   // Katsayı şiddet faktörü lambda in [0, 1] (-100..100 ölçeği) ve sıralama kuantili q[i] in [0, 1]
   const biasLambda = sumAbsCoeff > 1e-6
     ? Math.min(1, Math.pow((0.7 * maxAbsCoeff + 0.3 * Math.min(sumAbsCoeff, 200)) / 90, 0.75))
@@ -1130,13 +1396,13 @@ function buildElectionNightBroadcast(options = {}) {
       const dS = rawScore[i] - sMean;
       sVar += dS * dS;
     }
-    const sStd = Math.sqrt(sVar / D + 1e-9);
+    const sStd = Math.sqrt(sVar / D);
 
     const rankedIndices = new Array(D);
     const blendedScore = new Float64Array(D);
     const minChaosJitter = 0.05 + EN_BROADCAST_CHAOS_COEFF * 0.85;
     for (let i = 0; i < D; i++) {
-      const zS = (rawScore[i] - sMean) / sStd;
+      const zS = sStd > 1e-9 ? (rawScore[i] - sMean) / sStd : 0;
       const chaosNudge = (chaosRng() + chaosRng() - 1.0) * 1.35;
       blendedScore[i] = biasLambda * zS + (1 - biasLambda) * jitterArr[i] + minChaosJitter * chaosNudge;
       rankedIndices[i] = i;
@@ -1325,6 +1591,34 @@ function buildElectionNightBroadcast(options = {}) {
     };
   }
 
+  const regionMetaById = {};
+  for (const r of EN_GEO_REGIONS) {
+    const rProvs = PROVINCES.filter((p) => (p.region || 'Marmara') === r.id);
+    const provIds = rProvs.map((p) => p.id);
+    const dIndices = [];
+    let regMvVotes = 0;
+    let regCbVotes = 0;
+    let regSeats = 0;
+    for (const p of rProvs) {
+      const pm = provMetaById[p.id];
+      if (!pm) continue;
+      regMvVotes += pm.totalMvVotes;
+      regCbVotes += pm.totalCbVotes;
+      regSeats += Number(p.mv) || 0;
+      for (const idx of pm.dIndices) dIndices.push(idx);
+    }
+    regionMetaById[r.id] = {
+      id: r.id,
+      short: r.short,
+      color: r.color,
+      provIds,
+      dIndices,
+      totalMvVotes: regMvVotes,
+      totalCbVotes: regCbVotes,
+      totalSeats: regSeats,
+    };
+  }
+
   const broadcast = {
     id: `en_${Date.now()}`,
     mode: effectiveMode,
@@ -1358,6 +1652,7 @@ function buildElectionNightBroadcast(options = {}) {
     units,
     unitById,
     provMetaById,
+    regionMetaById,
     totalMvVotesAll,
     totalCbVotesAll,
     cbVotesByDist,
@@ -1370,6 +1665,13 @@ function buildElectionNightBroadcast(options = {}) {
       biasLambda,
       effMvBias,
       effMvEarlyBias,
+    },
+    regionalMeta: {
+      activeWaveCount: activeWaveRegions.length,
+      activeShockCount: activeShockRegions.length,
+      effWaveByRegion,
+      effShockByRegion,
+      effShockPartyId,
     },
     mvCumByIdx,
     cbCumByIdx,
@@ -1405,9 +1707,6 @@ function buildElectionNightBroadcast(options = {}) {
   const Dcnt = districts.length;
   const mvSimK = simPartyIds.length;
   const mvBaseArrays = new Array(Dcnt);
-  const presBaseTransfers = cbIsRunoff
-    ? (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.presetRunoff?.transfers : null)
-    : (typeof state !== 'undefined' && state.presidential?.transfers ? state.presidential.transfers : (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.preset2023?.transfers : null));
   const cbBaseArrays = cbActive ? new Array(Dcnt) : null;
   const cbCandK = cbCandIds.length;
 
@@ -2722,6 +3021,96 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
   const openDistrictsCount = mvFrame ? mvFrame.openDistrictsCount : cbFrame ? cbFrame.openDistrictsCount : 0;
   const openProvincesCount = mvFrame ? mvFrame.openProvincesCount : cbFrame ? cbFrame.openProvincesCount : 0;
 
+  // 7 Coğrafi Bölge anlık sonuçları
+  const regionResults = {};
+  const rMetaMap = broadcast.regionMetaById || {};
+  for (const r of EN_GEO_REGIONS) {
+    const rm = rMetaMap[r.id];
+    if (!rm) continue;
+    let openedVotes = 0;
+    let totalVotes = 0;
+    const seatsByParty = {};
+    const mvVoteSums = {};
+    const cbVoteSums = {};
+
+    if (mvFrame) {
+      totalVotes = rm.totalMvVotes;
+      for (const pid of rm.provIds) {
+        const pr = mvFrame.provinceResults[pid];
+        if (!pr || pr.openedVotes <= 1e-9) continue;
+        openedVotes += pr.openedVotes;
+        for (const pId of broadcast.activePartyIds) {
+          mvVoteSums[pId] = (mvVoteSums[pId] || 0) + (pr.simVotes[pId] || 0) * pr.openedVotes;
+          const st = pr.seats?.[pId] || 0;
+          if (st > 0) seatsByParty[pId] = (seatsByParty[pId] || 0) + st;
+        }
+      }
+    } else if (cbFrame) {
+      totalVotes = rm.totalCbVotes;
+      for (const pid of rm.provIds) {
+        const pr = cbFrame.provinceResults[pid];
+        if (!pr || pr.openedVotes <= 1e-9) continue;
+        openedVotes += pr.openedVotes;
+      }
+    }
+    if (cbFrame) {
+      let cbOpenV = 0;
+      for (const pid of rm.provIds) {
+        const pr = cbFrame.provinceResults[pid];
+        if (!pr || pr.openedVotes <= 1e-9) continue;
+        cbOpenV += pr.openedVotes;
+        for (const cid of broadcast.cbCandIds) {
+          cbVoteSums[cid] = (cbVoteSums[cid] || 0) + (pr.simVotes[cid] || 0) * pr.openedVotes;
+        }
+      }
+      if (cbOpenV > 1e-9) {
+        for (const cid of broadcast.cbCandIds) cbVoteSums[cid] /= cbOpenV;
+      }
+    }
+
+    const openPct = totalVotes > 0 ? (openedVotes / totalVotes) * 100 : 0;
+    let mvRanked = [];
+    if (mvFrame && openedVotes > 1e-9) {
+      for (const pId of broadcast.activePartyIds) mvVoteSums[pId] = (mvVoteSums[pId] || 0) / openedVotes;
+      mvRanked = broadcast.parties
+        .filter((p) => !broadcast.njlPartnerMap[p.id])
+        .map((p) => ({
+          id: p.id,
+          short: p.short,
+          color: p.color,
+          val: mvVoteSums[p.id] || 0,
+          seats: seatsByParty[p.id] || 0,
+        }))
+        .sort((a, b) => b.val - a.val || b.seats - a.seats);
+    }
+    let cbRanked = [];
+    if (cbFrame && openedVotes > 1e-9) {
+      cbRanked = broadcast.cbCandidates
+        .map((c) => ({ id: c.id, name: c.name, color: c.color, val: cbVoteSums[c.id] || 0 }))
+        .sort((a, b) => b.val - a.val);
+    }
+    const mvSeatTop = Object.entries(seatsByParty).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1])[0];
+
+    regionResults[r.id] = {
+      id: r.id,
+      short: r.short,
+      color: r.color,
+      openPct,
+      openedVotes,
+      totalVotes,
+      totalSeats: rm.totalSeats,
+      leader: mvFrame ? (mvRanked[0] || null) : (cbRanked[0] || null),
+      runnerUp: mvFrame ? (mvRanked[1] || null) : (cbRanked[1] || null),
+      mvRanked,
+      cbRanked,
+      seatsByParty,
+      mvLeaderSeats: mvSeatTop ? { id: mvSeatTop[0], short: broadcast.partyById[mvSeatTop[0]]?.short || mvSeatTop[0], seats: mvSeatTop[1], color: broadcast.partyById[mvSeatTop[0]]?.color || '#94a3b8' } : null,
+      waveVal: broadcast.regionalMeta?.effWaveByRegion?.[r.id] || 0,
+      shockVal: broadcast.regionalMeta?.effShockByRegion?.[r.id] || 0,
+      shockPartyId: broadcast.regionalMeta?.effShockPartyId || null,
+    };
+  }
+
   const frame = {
     frameIdx: f,
     uTime,
@@ -2732,6 +3121,7 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
     distOpenFrac,
     mv: mvFrame,
     cb: cbFrame,
+    regionResults,
   };
   if (!isContinuous) {
     broadcast.frameCache[f] = frame;
@@ -2751,6 +3141,7 @@ function computeBroadcastMilestones(broadcast) {
   let prevLeaderCb = null;
   const seenOpenBucket = new Set();
   const seenProvFinish = new Set();
+  const seenRegion50 = new Set();
   const keyProvIds = [34, 6, 35, 16, 7, 1, 42, 27, 21, 61];
 
   for (let f = sampleStep; f <= T; f += sampleStep) {
@@ -2760,6 +3151,22 @@ function computeBroadcastMilestones(broadcast) {
     if (bucket >= 25 && !seenOpenBucket.has(bucket) && bucket < 100) {
       seenOpenBucket.add(bucket);
       milestones.push({ frameIdx: f, clock: fr.clock, provId: null, text: `Türkiye genelinde açılan sandık %${bucket}'i geçti` });
+    }
+    if (fr.regionResults) {
+      for (const r of EN_GEO_REGIONS) {
+        const rr = fr.regionResults[r.id];
+        if (rr && rr.openPct >= 50 && !seenRegion50.has(r.id)) {
+          seenRegion50.add(r.id);
+          const lName = rr.leader ? (rr.leader.short || rr.leader.name) : '—';
+          const lVal = rr.leader ? `%${enFmtPct(rr.leader.val, 1)}` : '';
+          milestones.push({
+            frameIdx: f,
+            clock: fr.clock,
+            provId: broadcast.regionMetaById?.[r.id]?.provIds?.[0] || null,
+            text: `${r.short} Bölgesinde sandıkların %50'si açıldı · Önde: ${lName} (${lVal})`,
+          });
+        }
+      }
     }
     if (fr.mv) {
       const top = fr.mv.partyBoard[0];
@@ -3033,6 +3440,15 @@ function startNewElectionNightBroadcast(overrides = {}) {
   if (overrides.mvEarlyBiasById && typeof overrides.mvEarlyBiasById === 'object') {
     enState.mvEarlyBiasById = { ...overrides.mvEarlyBiasById };
   }
+  if (overrides.regionalWaveByRegion && typeof overrides.regionalWaveByRegion === 'object') {
+    enState.regionalWaveByRegion = { ...overrides.regionalWaveByRegion };
+  }
+  if (overrides.regionalShockByRegion && typeof overrides.regionalShockByRegion === 'object') {
+    enState.regionalShockByRegion = { ...overrides.regionalShockByRegion };
+  }
+  if (overrides.regionalShockPartyId) {
+    enState.regionalShockPartyId = overrides.regionalShockPartyId;
+  }
   if (overrides.banEnabled !== undefined) {
     enState.banEnabled = Boolean(overrides.banEnabled);
   }
@@ -3061,6 +3477,9 @@ function startNewElectionNightBroadcast(overrides = {}) {
     activeRound,
     mvBiasById: enState.mvBiasById,
     mvEarlyBiasById: enState.mvEarlyBiasById,
+    regionalWaveByRegion: enState.regionalWaveByRegion,
+    regionalShockByRegion: enState.regionalShockByRegion,
+    regionalShockPartyId: enState.regionalShockPartyId,
     banEnabled: enState.banEnabled,
     banMode: enState.banMode,
     banTimeMin: enState.banTimeMin,
@@ -3090,6 +3509,7 @@ function startNewElectionNightBroadcast(overrides = {}) {
   enTsLastChartSig = null;
   enTsLastLineSig = null;
   enTableLastRenderMs = 0;
+  enProjLastRenderMs = 0;
   enWasEmbargoActive = false;
 
   // Harita SVG kapsayıcılarını sıfırla (mod değiştiyse yeniden bağlanabilsin)
@@ -3221,13 +3641,15 @@ function initEnMapRuntime(kind) {
 
   const rootG = svg.append('g').attr('class', 'en-root-g');
   rt.rootG = rootG;
-  rt.provincesG = rootG.append('g').attr('class', 'en-provinces-layer');
+  rt.provincesG = rootG.append('g').attr('class', 'en-provinces-layer').attr('stroke-linecap', 'round').attr('stroke-linejoin', 'round');
+  rt.regionsMergedG = rootG.append('g').attr('class', 'en-regions-merged-layer').attr('stroke-linecap', 'round').attr('stroke-linejoin', 'round').style('display', 'none');
   rt.focusedDistrictsG = rootG.append('g').attr('class', 'en-focused-districts-layer').style('display', 'none');
   rt.focusedDistrictLabelsG = rootG.append('g').attr('class', 'en-focused-dist-labels-layer pointer-events-none').style('display', 'none');
   rt.nationalDistrictsG = rootG.append('g').attr('class', 'en-national-districts-layer').style('display', 'none');
   rt.nationalBordersG = rootG.append('g').attr('class', 'en-national-borders-layer pointer-events-none').style('display', 'none');
   rt.dotsG = rootG.append('g').attr('class', 'en-dots-layer pointer-events-none');
   rt.labelsG = rootG.append('g').attr('class', 'en-labels-layer pointer-events-none');
+  rt.regionLabelsG = rootG.append('g').attr('class', 'en-region-labels-layer pointer-events-none').style('display', 'none');
 
   const zoomBehavior = d3
     .zoom()
@@ -3241,11 +3663,14 @@ function initEnMapRuntime(kind) {
   rt.zoomBehavior = zoomBehavior;
   rt.viewBox = vb;
   rt.centroids = {};
+  rt.regionCentroids = {};
   rt.focusedProvId = null;
   rt.focusedLabelsProvId = null;
   rt.lastRaisedProvId = null;
   rt.lastDotsSig = null;
+  rt.lastRegDotsFocus = null;
   rt.labelsBuilt = false;
+  rt.regionLabelsBuilt = false;
   rt.nationalBuilt = false;
   rt.initialized = true;
 
@@ -3271,7 +3696,45 @@ function initEnMapRuntime(kind) {
     .on('mouseenter', (event, d) => enShowTooltip(event, kind, 'province', d.id, null))
     .on('mousemove', (event) => typeof moveMapTooltip === 'function' && moveMapTooltip(event))
     .on('mouseleave', () => typeof hideMapTooltip === 'function' && hideMapTooltip())
-    .on('click', (_, d) => enSelectProvince(d.id, true));
+    .on('click', (_, d) => enHandleProvinceClick(kind, d.id));
+
+  // Bölgesel Bakış: Aynı coğrafi bölgedeki illeri iç çizgisiz tek gövde gösteren katman
+  for (const rCfg of EN_GEO_REGIONS) {
+    const rProvs = mappedProvs.filter((p) => (p.region || 'Marmara') === rCfg.id);
+    if (rProvs.length === 0) continue;
+    let sx = 0, sy = 0, sc = 0;
+    for (const p of rProvs) {
+      if (Array.isArray(p._center)) { sx += p._center[0]; sy += p._center[1]; sc += 1; }
+    }
+    if (sc > 0) rt.regionCentroids[rCfg.id] = [sx / sc, sy / sc];
+
+    const rg = rt.regionsMergedG
+      .append('g')
+      .attr('class', 'en-reg-union cursor-pointer')
+      .attr('data-en-geo-region', rCfg.id);
+
+    rg.selectAll('path.en-reg-union-border')
+      .data(rProvs, (d) => d.id)
+      .join('path')
+      .attr('class', 'en-reg-union-border')
+      .attr('d', (d) => d._d)
+      .attr('fill', 'none')
+      .attr('stroke', '#020617')
+      .attr('stroke-width', 3.2)
+      .style('pointer-events', 'none');
+
+    rg.selectAll('path.en-reg-union-fill')
+      .data(rProvs, (d) => d.id)
+      .join('path')
+      .attr('class', 'en-reg-union-fill')
+      .attr('d', (d) => d._d)
+      .attr('stroke-width', 0.95);
+
+    rg.on('mouseenter', (event) => enShowGeoRegionTooltip(event, kind, rCfg.id))
+      .on('mousemove', (event) => typeof moveMapTooltip === 'function' && moveMapTooltip(event))
+      .on('mouseleave', () => typeof hideMapTooltip === 'function' && hideMapTooltip())
+      .on('click', () => enSelectGeoRegion(rCfg.id, true));
+  }
 
   return true;
 }
@@ -3303,7 +3766,17 @@ function enBuildNationalDistricts(kind) {
     .on('mouseenter', (event, d) => enShowTooltip(event, kind, 'district', d.provId, d.id))
     .on('mousemove', (event) => typeof moveMapTooltip === 'function' && moveMapTooltip(event))
     .on('mouseleave', () => typeof hideMapTooltip === 'function' && hideMapTooltip())
-    .on('click', (_, d) => enSelectDistrict(d.provId, d.id));
+    .on('click', (_, d) => {
+      const isRegMode = kind === 'mv' ? enState.mvMapMode === 'region' : enState.cbMapMode === 'region';
+      if (isRegMode) {
+        const regName = PROVINCE_MAP[Number(d.provId)]?.region || 'Marmara';
+        if (!enState.mapRegionFocus || enState.mapRegionFocus === 'all' || regName !== enState.mapRegionFocus) {
+          enSelectGeoRegion(regName, true);
+          return;
+        }
+      }
+      enSelectDistrict(d.provId, d.id);
+    });
 
   const svgData = typeof TURKEY_SVG_PROVINCES !== 'undefined' ? TURKEY_SVG_PROVINCES : {};
   const borders = PROVINCES.filter((p) => svgData[p.id] && svgData[p.id].d).map((p) => ({ id: p.id, d: svgData[p.id].d }));
@@ -3375,17 +3848,118 @@ function enZoomMapToProvince(kind, provId) {
   rt.svg.transition().duration(320).call(rt.zoomBehavior.transform, transform);
 }
 
+function enZoomMapToGeoRegion(kind, regionName) {
+  const rt = enMapRuntimes[kind];
+  if (!rt.initialized || !rt.svg || !rt.zoomBehavior || !regionName) return;
+  const vbParts = rt.viewBox.split(/\s+/).map(Number);
+  const vbX = vbParts[0] || -15;
+  const vbY = vbParts[1] || -15;
+  const vbW = vbParts[2] || 1470;
+  const vbH = vbParts[3] || 660;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  rt.provincesG
+    .selectAll('path.en-prov-path')
+    .filter(function () {
+      const pid = Number(this.getAttribute('data-prov-id'));
+      return (PROVINCE_MAP[pid]?.region || 'Marmara') === regionName;
+    })
+    .each(function () {
+      if (typeof this.getBBox !== 'function') return;
+      try {
+        const b = this.getBBox();
+        if (b && b.width > 0 && b.height > 0) {
+          if (b.x < minX) minX = b.x;
+          if (b.y < minY) minY = b.y;
+          if (b.x + b.width > maxX) maxX = b.x + b.width;
+          if (b.y + b.height > maxY) maxY = b.y + b.height;
+        }
+      } catch (_) {}
+    });
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+  const k = Math.max(1.45, Math.min(7.5, Math.min(vbW / (w * 1.28), vbH / (h * 1.28))));
+  const cx = minX + w / 2;
+  const cy = minY + h / 2;
+  const transform = d3.zoomIdentity.translate(vbX + vbW / 2 - k * cx, vbY + vbH / 2 - k * cy).scale(k);
+  rt.svg.transition().duration(320).call(rt.zoomBehavior.transform, transform);
+}
+
+function enSelectGeoRegion(regionName, zoomInto = true) {
+  if (!regionName) return;
+  enState.zoomedProvinceId = null;
+  enState.selectedRegionId = null;
+  enState.selectedDistrictId = null;
+  enState.mapRegionFocus = regionName;
+  enState.tableRegionFilter = regionName;
+  enState.regionSideView = true;
+  for (const kind of ['mv', 'cb']) {
+    const rt = enMapRuntimes[kind];
+    if (!rt.initialized) continue;
+    rt.focusedProvId = null;
+    const isKindReg = kind === 'mv' ? enState.mvMapMode === 'region' : enState.cbMapMode === 'region';
+    if (zoomInto && isKindReg) {
+      enZoomMapToGeoRegion(kind, regionName);
+    }
+  }
+  renderElectionNightFrame();
+}
+
+function enResetGeoRegionFocus() {
+  enState.zoomedProvinceId = null;
+  enState.selectedRegionId = null;
+  enState.selectedDistrictId = null;
+  enState.mapRegionFocus = 'all';
+  enState.tableRegionFilter = 'all';
+  enState.regionSideView = false;
+  for (const kind of ['mv', 'cb']) {
+    const rt = enMapRuntimes[kind];
+    if (!rt.initialized || !rt.svg || !rt.zoomBehavior) continue;
+    rt.focusedProvId = null;
+    rt.svg.transition().duration(260).call(rt.zoomBehavior.transform, d3.zoomIdentity);
+  }
+  renderElectionNightFrame();
+}
+
+function enHandleProvinceClick(kind, provId) {
+  const isRegMode = kind === 'mv' ? enState.mvMapMode === 'region' : enState.cbMapMode === 'region';
+  if (isRegMode) {
+    const regName = PROVINCE_MAP[Number(provId)]?.region || 'Marmara';
+    if (!enState.mapRegionFocus || enState.mapRegionFocus === 'all' || regName !== enState.mapRegionFocus) {
+      enSelectGeoRegion(regName, true);
+      return;
+    }
+  }
+  enSelectProvince(provId, true);
+}
+
 function enResetMapZoom(clearFocus = true) {
+  const wasZoomedProv = enState.zoomedProvinceId !== null;
+  const anyRegionMode = enState.mvMapMode === 'region' || enState.cbMapMode === 'region';
+  const hasGeoRegFocus = anyRegionMode && enState.mapRegionFocus && enState.mapRegionFocus !== 'all';
+
   if (clearFocus) {
     enState.zoomedProvinceId = null;
     enState.selectedRegionId = null;
     enState.selectedDistrictId = null;
+    if (wasZoomedProv && hasGeoRegFocus) {
+      enState.regionSideView = true;
+    } else if (!wasZoomedProv && hasGeoRegFocus) {
+      enState.mapRegionFocus = 'all';
+      enState.tableRegionFilter = 'all';
+      enState.regionSideView = false;
+    }
   }
   for (const kind of ['mv', 'cb']) {
     const rt = enMapRuntimes[kind];
     if (!rt.initialized || !rt.svg || !rt.zoomBehavior) continue;
     if (clearFocus) rt.focusedProvId = null;
-    rt.svg.transition().duration(260).call(rt.zoomBehavior.transform, d3.zoomIdentity);
+    const isKindReg = kind === 'mv' ? enState.mvMapMode === 'region' : enState.cbMapMode === 'region';
+    if (wasZoomedProv && hasGeoRegFocus && isKindReg) {
+      enZoomMapToGeoRegion(kind, enState.mapRegionFocus);
+    } else {
+      rt.svg.transition().duration(260).call(rt.zoomBehavior.transform, d3.zoomIdentity);
+    }
   }
   renderElectionNightFrame();
 }
@@ -3402,6 +3976,7 @@ function enSelectProvince(provId, zoomInto = true) {
   const sameProv = enState.selectedProvinceId === pid;
   enState.selectedProvinceId = pid;
   enState.selectedDistrictId = null;
+  enState.regionSideView = false;
   if (!sameProv) enState.selectedRegionId = null;
 
   if (zoomInto && enState.mapLevel !== 'district') {
@@ -3416,6 +3991,7 @@ function enSelectProvince(provId, zoomInto = true) {
 function enSelectDistrict(provId, distId) {
   enState.selectedProvinceId = Number(provId);
   enState.selectedDistrictId = distId;
+  enState.regionSideView = false;
   if (typeof ELECTORAL_REGIONS_BY_PROVINCE !== 'undefined') {
     const regs = ELECTORAL_REGIONS_BY_PROVINCE[Number(provId)];
     if (regs) {
@@ -3432,6 +4008,7 @@ function enSelectRegion(provId, regionId) {
   enState.selectedProvinceId = Number(provId);
   enState.selectedRegionId = enState.selectedRegionId === regionId ? null : regionId;
   enState.selectedDistrictId = null;
+  enState.regionSideView = false;
   if (enState.mapLevel !== 'district') {
     enState.zoomedProvinceId = Number(provId);
     for (const kind of ['mv', 'cb']) {
@@ -3561,10 +4138,23 @@ function enPaintMap(kind, frame) {
 
   const embargoActive = enEvaluateEmbargoStatus(bc, frame).active;
 
-  const colorMvRegion = (r, isOpened) => {
+  const isRegMode = isMv ? mvMode === 'region' : cbMode === 'region';
+  const activeRegFocus = isRegMode && enState.mapRegionFocus && enState.mapRegionFocus !== 'all' ? enState.mapRegionFocus : null;
+
+  const colorMvRegion = (r, isOpened, geoReg = null) => {
     if (!isOpened) return '#1e293b';
     if (mvMode === 'ballot') return enGetBallotColor(r.openPct !== undefined ? r.openPct : r.openFrac * 100);
     if (embargoActive) return '#1e293b';
+    if (mvMode === 'region') {
+      if (activeRegFocus) {
+        if (geoReg !== activeRegFocus) return '#1e293b';
+        return bc.partyById[r.winnerId]?.color || '#64748b';
+      }
+      const rr = geoReg ? frame.regionResults?.[geoReg] : null;
+      if (!rr || rr.openedVotes <= 1e-9) return '#1e293b';
+      const leadId = rr.mvRanked?.[0]?.id || rr.leader?.id;
+      return bc.partyById[leadId]?.color || '#64748b';
+    }
     if (mvMode === 'party') return scale.colorFor(r.simVotes[enState.mvMapPartyId] || 0);
     if (mvMode === 'partyDelta') {
       const pid = enState.mvMapPartyId;
@@ -3586,10 +4176,20 @@ function enPaintMap(kind, frame) {
     return bc.partyById[r.winnerId]?.color || '#64748b';
   };
 
-  const colorCbRegion = (r, isOpened) => {
+  const colorCbRegion = (r, isOpened, geoReg = null) => {
     if (!isOpened) return '#1e293b';
     if (cbMode === 'ballot') return enGetBallotColor(r.openPct !== undefined ? r.openPct : r.openFrac * 100);
     if (embargoActive) return '#1e293b';
+    if (cbMode === 'region') {
+      if (activeRegFocus) {
+        if (geoReg !== activeRegFocus) return '#1e293b';
+        return bc.cbCandById[r.winnerId]?.color || '#64748b';
+      }
+      const rr = geoReg ? frame.regionResults?.[geoReg] : null;
+      if (!rr || rr.openedVotes <= 1e-9) return '#1e293b';
+      const leadId = rr.cbRanked?.[0]?.id || rr.leader?.id;
+      return bc.cbCandById[leadId]?.color || '#64748b';
+    }
     if (cbMode === 'candidate') return scale.colorFor(r.simVotes[enState.cbMapCandId] || 0);
     return bc.cbCandById[r.winnerId]?.color || '#64748b';
   };
@@ -3604,6 +4204,7 @@ function enPaintMap(kind, frame) {
     const vbScale = Math.max(vbParts[2] || 180, vbParts[3] || 120);
     const baseStroke = Math.max(0.28, Math.min(0.95, vbScale * 0.0042));
     const selStroke = Math.max(0.85, Math.min(2.3, vbScale * 0.01));
+    const focReg = (typeof PROVINCE_MAP !== 'undefined' ? PROVINCE_MAP[cfg.provId]?.region : null) || 'Marmara';
 
     rt.focusedDistrictsG.style('display', null);
     rt.focusedDistrictsG
@@ -3613,7 +4214,7 @@ function enPaintMap(kind, frame) {
         const idx = bc.distIndexById[did];
         if (idx === undefined) return '#1e293b';
         const r = data.distResults[idx];
-        return isMv ? colorMvRegion(r, r.openFrac > 1e-9) : colorCbRegion(r, r.openFrac > 1e-9);
+        return isMv ? colorMvRegion(r, r.openFrac > 1e-9, focReg) : colorCbRegion(r, r.openFrac > 1e-9, focReg);
       })
       .attr('fill-opacity', function () {
         const did = this.getAttribute('data-dist-id');
@@ -3657,7 +4258,93 @@ function enPaintMap(kind, frame) {
     }
   };
 
-  if (isDistrictLevel) {
+  const isMergedRegView = Boolean(isRegMode && !activeRegFocus && !zoomedPid && rt.regionsMergedG);
+
+  if (isMergedRegView) {
+    rt.provincesG.style('display', 'none');
+    rt.nationalDistrictsG.style('display', 'none');
+    rt.nationalBordersG.style('display', 'none');
+    rt.focusedDistrictsG.style('display', 'none');
+    rt.focusedDistrictLabelsG.style('display', 'none');
+    rt.dotsG.style('display', 'none');
+    rt.labelsG.style('display', 'none');
+    rt.regionsMergedG.style('display', null);
+    if (rt.regionLabelsG) rt.regionLabelsG.style('display', null);
+
+    rt.regionsMergedG.selectAll('g.en-reg-union').each(function () {
+      const rName = this.getAttribute('data-en-geo-region');
+      const rr = rName ? frame.regionResults?.[rName] : null;
+      let fill = '#1e293b';
+      if (!embargoActive && rr && rr.openedVotes > 1e-9) {
+        const leadId = isMv ? (rr.mvRanked?.[0]?.id || rr.leader?.id) : (rr.cbRanked?.[0]?.id || rr.leader?.id);
+        fill = (isMv ? bc.partyById[leadId]?.color : bc.cbCandById[leadId]?.color) || '#64748b';
+      }
+      if (this.__enFill !== fill) {
+        this.__enFill = fill;
+        d3.select(this).attr('opacity', fill === '#1e293b' ? '0.88' : '0.94');
+        d3.select(this).selectAll('path.en-reg-union-fill').attr('fill', fill).attr('stroke', fill);
+      }
+    });
+
+    if (rt.regionLabelsG) {
+      if (!rt.regionLabelsBuilt) {
+        const rLblData = EN_GEO_REGIONS.filter((r) => rt.regionCentroids[r.id]).map((r) => ({
+          id: r.id,
+          name: r.short,
+          x: rt.regionCentroids[r.id][0],
+          y: rt.regionCentroids[r.id][1],
+        }));
+        const lGroups = rt.regionLabelsG
+          .selectAll('g.en-reg-lbl-item')
+          .data(rLblData, (d) => d.id)
+          .join('g')
+          .attr('class', 'en-reg-lbl-item')
+          .attr('data-en-lbl-reg', (d) => d.id);
+        lGroups.append('text')
+          .attr('class', 'en-reg-lbl-title')
+          .attr('x', (d) => d.x)
+          .attr('y', (d) => d.y - 3)
+          .attr('text-anchor', 'middle')
+          .attr('font-size', '12.5px')
+          .attr('font-weight', '800')
+          .attr('fill', '#ffffff')
+          .attr('stroke', '#020617')
+          .attr('stroke-width', 3.4)
+          .attr('paint-order', 'stroke')
+          .text((d) => d.name);
+        lGroups.append('text')
+          .attr('class', 'en-reg-lbl-sub')
+          .attr('x', (d) => d.x)
+          .attr('y', (d) => d.y + 11)
+          .attr('text-anchor', 'middle')
+          .attr('font-size', '10.5px')
+          .attr('font-weight', '800')
+          .attr('fill', '#e2e8f0')
+          .attr('stroke', '#020617')
+          .attr('stroke-width', 3)
+          .attr('paint-order', 'stroke');
+        rt.regionLabelsBuilt = true;
+      }
+      rt.regionLabelsG.selectAll('g.en-reg-lbl-item').each(function (d) {
+        const rr = frame.regionResults?.[d.id];
+        let subTxt = 'Bekleniyor';
+        if (rr) {
+          if (embargoActive) subTxt = `%${enFmtPct(rr.openPct, 0)} · Gizli`;
+          else if (rr.openedVotes > 1e-9) {
+            const lead = isMv ? (rr.mvRanked?.[0] || rr.leader) : (rr.cbRanked?.[0] || rr.leader);
+            const lNm = lead ? (lead.short || lead.name) : '';
+            subTxt = lead ? `${lNm} %${enFmtPct(lead.val, 1)}` : `%${enFmtPct(rr.openPct, 0)}`;
+          }
+        }
+        if (this.__lastSub !== subTxt) {
+          this.__lastSub = subTxt;
+          d3.select(this).select('text.en-reg-lbl-sub').text(subTxt);
+        }
+      });
+    }
+  } else if (isDistrictLevel) {
+    if (rt.regionsMergedG) rt.regionsMergedG.style('display', 'none');
+    if (rt.regionLabelsG) rt.regionLabelsG.style('display', 'none');
     enBuildNationalDistricts(kind);
     rt.provincesG.style('display', 'none');
     rt.focusedDistrictsG.style('display', 'none');
@@ -3673,14 +4360,18 @@ function enPaintMap(kind, frame) {
       .each(function (d) {
         const idx = bc.distIndexById[d?.id];
         let fill = '#1e293b';
+        let distReg = 'Marmara';
         if (idx !== undefined) {
           const r = data.distResults[idx];
-          fill = isMv ? colorMvRegion(r, r.openFrac > 1e-9) : colorCbRegion(r, r.openFrac > 1e-9);
+          distReg = bc.districts[idx]?.region || 'Marmara';
+          fill = isMv ? colorMvRegion(r, r.openFrac > 1e-9, distReg) : colorCbRegion(r, r.openFrac > 1e-9, distReg);
         }
+        const op = activeRegFocus ? (distReg === activeRegFocus ? '0.96' : '0.2') : '1';
         const isSel = d?.id === selDist;
         const stroke = isSel ? '#facc15' : 'rgba(15,23,42,0.5)';
         const sw = isSel ? '1.8' : '0.45';
         if (this.__enFill !== fill) { this.setAttribute('fill', fill); this.__enFill = fill; }
+        if (this.__enOp !== op) { this.setAttribute('fill-opacity', op); this.__enOp = op; }
         if (this.__enStroke !== stroke) { this.setAttribute('stroke', stroke); this.__enStroke = stroke; }
         if (this.__enSw !== sw) { this.setAttribute('stroke-width', sw); this.__enSw = sw; }
       });
@@ -3688,13 +4379,17 @@ function enPaintMap(kind, frame) {
     rt.nationalBordersG
       .selectAll('path.en-nat-border')
       .each(function (d) {
-        const isSel = Number(d?.id) === selProv;
-        const stroke = isSel ? '#facc15' : 'rgba(255,255,255,0.6)';
-        const sw = isSel ? '2.2' : '1.1';
+        const pid = Number(d?.id);
+        const isSel = pid === selProv;
+        const pReg = (typeof PROVINCE_MAP !== 'undefined' ? PROVINCE_MAP[pid]?.region : null) || 'Marmara';
+        const stroke = isSel ? '#facc15' : (activeRegFocus && pReg === activeRegFocus ? '#f8fafc' : 'rgba(255,255,255,0.6)');
+        const sw = isSel ? '2.2' : (activeRegFocus && pReg === activeRegFocus ? '1.65' : '1.1');
         if (this.__enStroke !== stroke) { this.setAttribute('stroke', stroke); this.__enStroke = stroke; }
         if (this.__enSw !== sw) { this.setAttribute('stroke-width', sw); this.__enSw = sw; }
       });
   } else {
+    if (rt.regionsMergedG) rt.regionsMergedG.style('display', 'none');
+    if (rt.regionLabelsG) rt.regionLabelsG.style('display', 'none');
     rt.nationalDistrictsG.style('display', 'none');
     rt.nationalBordersG.style('display', 'none');
     rt.provincesG.style('display', null);
@@ -3705,11 +4400,18 @@ function enPaintMap(kind, frame) {
       .each(function (d) {
         const pid = Number(d?.id);
         const r = data.provinceResults[pid];
-        const fill = r ? (isMv ? colorMvRegion(r, r.openedVotes > 1e-9) : colorCbRegion(r, r.openedVotes > 1e-9)) : '#1e293b';
-        const op = (zoomedPid && pid === zoomedPid) ? '0.14' : (zoomedPid && pid !== zoomedPid) ? '0.28' : (!r || r.openedVotes <= 1e-9) ? '0.85' : '0.94';
+        const pReg = r?.province?.region || (typeof PROVINCE_MAP !== 'undefined' ? PROVINCE_MAP[pid]?.region : null) || 'Marmara';
+        const fill = r ? (isMv ? colorMvRegion(r, r.openedVotes > 1e-9, pReg) : colorCbRegion(r, r.openedVotes > 1e-9, pReg)) : '#1e293b';
+        const op = (zoomedPid && pid === zoomedPid)
+          ? '0.14'
+          : (zoomedPid && pid !== zoomedPid)
+            ? '0.28'
+            : activeRegFocus
+              ? (pReg === activeRegFocus ? '0.96' : '0.22')
+              : (!r || r.openedVotes <= 1e-9) ? '0.85' : '0.94';
         const isSel = pid === selProv;
-        const stroke = isSel ? '#facc15' : '#0f172a';
-        const sw = isSel ? '2.8' : '1.2';
+        const stroke = isSel ? '#facc15' : (activeRegFocus && pReg === activeRegFocus ? '#f8fafc' : '#0f172a');
+        const sw = isSel ? '2.8' : (activeRegFocus && pReg === activeRegFocus ? '1.6' : '1.2');
         if (this.__enFill !== fill) { this.setAttribute('fill', fill); this.__enFill = fill; }
         if (this.__enOp !== op) { this.setAttribute('fill-opacity', op); this.__enOp = op; }
         if (this.__enStroke !== stroke) { this.setAttribute('stroke', stroke); this.__enStroke = stroke; }
@@ -3735,9 +4437,10 @@ function enPaintMap(kind, frame) {
     // Vekil noktaları (sadece MV haritası + il düzeyi + yakınlaşmasızken + yasak yokken + yalnızca değiştiğinde yeniden çiz)
     if (!embargoActive && isMv && enState.showSeatDots && !zoomedPid && mvMode !== 'ballot') {
       rt.dotsG.style('display', null);
-      let dotsSig = `${bc.id}|${data.openProvincesCount}|${mvMode}`;
+      let dotsSig = `${bc.id}|${data.openProvincesCount}|${mvMode}|${activeRegFocus || 'all'}`;
       for (let pi = 0; pi < PROVINCES.length; pi++) {
         const prov = PROVINCES[pi];
+        if (activeRegFocus && (prov.region || 'Marmara') !== activeRegFocus) continue;
         const r = data.provinceResults[prov.id];
         if (!r || r.openedVotes <= 1e-9) continue;
         const sObj = r.seats;
@@ -3747,10 +4450,12 @@ function enPaintMap(kind, frame) {
           if (v > 0) dotsSig += `${a}=${v},`;
         }
       }
-      if (rt.lastDotsSig !== dotsSig) {
+      if (rt.lastDotsSig !== dotsSig || rt.lastRegDotsFocus !== activeRegFocus) {
         rt.lastDotsSig = dotsSig;
+        rt.lastRegDotsFocus = activeRegFocus;
         const dotItems = [];
         for (const prov of PROVINCES) {
+          if (activeRegFocus && (prov.region || 'Marmara') !== activeRegFocus) continue;
           const r = data.provinceResults[prov.id];
           const center = rt.centroids[prov.id];
           if (!r || !center || r.openedVotes <= 1e-9) continue;
@@ -3793,21 +4498,25 @@ function enPaintMap(kind, frame) {
     }
   }
 
-  const showPlateLabels = Boolean(enState.showLabels && !isDistrictLevel && !zoomedPid);
+  const showPlateLabels = Boolean(!isMergedRegView && (enState.showLabels || (isRegMode && activeRegFocus)) && !isDistrictLevel && !zoomedPid);
   if (!showPlateLabels) {
     rt.labelsG.style('display', 'none');
   } else {
     rt.labelsG.style('display', null);
     if (!rt.labelsBuilt) {
       const lbls = PROVINCES.filter((p) => rt.centroids[p.id]).map((p) => ({
-        text: `${p.plate}`,
+        id: p.id,
+        region: p.region || 'Marmara',
+        plate: `${p.plate}`,
+        name: p.name,
         x: rt.centroids[p.id][0],
         y: rt.centroids[p.id][1] + 4,
       }));
       rt.labelsG
         .selectAll('text')
-        .data(lbls)
+        .data(lbls, (d) => d.id)
         .join('text')
+        .attr('class', 'en-prov-lbl')
         .attr('x', (d) => d.x)
         .attr('y', (d) => d.y)
         .attr('text-anchor', 'middle')
@@ -3817,58 +4526,220 @@ function enPaintMap(kind, frame) {
         .attr('stroke', '#020617')
         .attr('stroke-width', 2.8)
         .attr('paint-order', 'stroke')
-        .text((d) => d.text);
+        .text((d) => d.plate);
       rt.labelsBuilt = true;
+    }
+    const lblModeKey = isRegMode && activeRegFocus ? `reg:${activeRegFocus}` : 'all';
+    if (rt.lastLblModeKey !== lblModeKey) {
+      rt.lastLblModeKey = lblModeKey;
+      rt.labelsG.selectAll('text.en-prov-lbl').each(function (d) {
+        const show = !activeRegFocus || !isRegMode || d.region === activeRegFocus;
+        this.style.display = show ? '' : 'none';
+        const txt = isRegMode && activeRegFocus ? d.name : d.plate;
+        if (this.textContent !== txt) this.textContent = txt;
+        if (isRegMode && activeRegFocus) this.setAttribute('font-size', '8.5px');
+        else this.setAttribute('font-size', '10px');
+      });
     }
   }
 
-  // Harita altı renk skalası / açılan sandık göstergesi
+  // Harita altı renk skalası / açılan sandık / Bölgesel Bakış göstergesi
   const legEl = document.getElementById(isMv ? 'enMvMapLegend' : 'enCbMapLegend');
   if (legEl) {
     const activeMode = isMv ? mvMode : cbMode;
-    if (activeMode === 'ballot') {
-      legEl.classList.remove('hidden');
-      legEl.innerHTML = `
-        <span class="font-bold text-emerald-300 shrink-0">Açılan Sandık</span>
-        <span class="text-slate-400 shrink-0">%0</span>
-        <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:linear-gradient(90deg,#1e293b 0%,#334155 20%,#0284c7 55%,#10b981 80%,#22c55e 100%)"></div>
-        <span class="text-slate-200 font-bold shrink-0">%100</span>
-      `;
-    } else if (embargoActive) {
-      legEl.classList.add('hidden');
-      legEl.innerHTML = '';
-    } else if (isMv && mvMode === 'partyDelta') {
-      const label = bc.partyById[enState.mvMapPartyId]?.short || '';
-      const maxAbs = Number.isFinite(scale?.maxAbs) ? scale.maxAbs : 5;
-      legEl.classList.remove('hidden');
-      legEl.innerHTML = `
-        <span class="font-bold text-white shrink-0">${enEscapeHtml(label)} Δ</span>
-        <span class="text-rose-300 font-bold shrink-0">−${enFmtPct(maxAbs, 1)}</span>
-        <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:${scale?.gradientCss || '#f8fafc'}"></div>
-        <span class="text-slate-400 shrink-0">0</span>
-        <span class="text-emerald-300 font-bold shrink-0">+${enFmtPct(maxAbs, 1)}</span>
-      `;
-    } else if ((isMv && (mvMode === 'party' || (mvMode === 'alliance' && mvFocusAllBlock))) || (!isMv && cbMode === 'candidate')) {
-      const label = isMv
-        ? (mvMode === 'party' ? bc.partyById[enState.mvMapPartyId]?.short : mvFocusAllBlock?.name)
-        : bc.cbCandById[enState.cbMapCandId]?.name;
-      const mnVal = Number.isFinite(scale?.minVal) ? scale.minVal : 0;
-      const mxVal = Number.isFinite(scale?.maxVal) ? scale.maxVal : 50;
-      legEl.classList.remove('hidden');
-      legEl.innerHTML = `
-        <span class="font-bold text-white shrink-0">${enEscapeHtml(label || '')}</span>
-        <span class="text-slate-400 shrink-0">%${enFmtPct(mnVal, 1)}</span>
-        <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:${scale?.gradientCss || '#38bdf8'}"></div>
-        <span class="text-slate-200 font-bold shrink-0">%${enFmtPct(mxVal, 1)}</span>
-      `;
+    if (activeMode === 'region') {
+      enRenderMapRegionLegend(legEl, isMv ? 'mv' : 'cb', bc, frame, embargoActive);
     } else {
-      legEl.classList.add('hidden');
-      legEl.innerHTML = '';
+      legEl.removeAttribute('data-reg-leg-init');
+      if (activeMode === 'ballot') {
+        legEl.className = 'flex items-center gap-2 text-[10.5px] tabular-nums pt-0.5';
+        legEl.innerHTML = `
+          <span class="font-bold text-emerald-300 shrink-0">Açılan Sandık</span>
+          <span class="text-slate-400 shrink-0">%0</span>
+          <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:linear-gradient(90deg,#1e293b 0%,#334155 20%,#0284c7 55%,#10b981 80%,#22c55e 100%)"></div>
+          <span class="text-slate-200 font-bold shrink-0">%100</span>
+        `;
+      } else if (embargoActive) {
+        legEl.className = 'hidden flex items-center gap-2 text-[10.5px] tabular-nums pt-0.5';
+        legEl.innerHTML = '';
+      } else if (isMv && mvMode === 'partyDelta') {
+        const label = bc.partyById[enState.mvMapPartyId]?.short || '';
+        const maxAbs = Number.isFinite(scale?.maxAbs) ? scale.maxAbs : 5;
+        legEl.className = 'flex items-center gap-2 text-[10.5px] tabular-nums pt-0.5';
+        legEl.innerHTML = `
+          <span class="font-bold text-white shrink-0">${enEscapeHtml(label)} Δ</span>
+          <span class="text-rose-300 font-bold shrink-0">−${enFmtPct(maxAbs, 1)}</span>
+          <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:${scale?.gradientCss || '#f8fafc'}"></div>
+          <span class="text-slate-400 shrink-0">0</span>
+          <span class="text-emerald-300 font-bold shrink-0">+${enFmtPct(maxAbs, 1)}</span>
+        `;
+      } else if ((isMv && (mvMode === 'party' || (mvMode === 'alliance' && mvFocusAllBlock))) || (!isMv && cbMode === 'candidate')) {
+        const label = isMv
+          ? (mvMode === 'party' ? bc.partyById[enState.mvMapPartyId]?.short : mvFocusAllBlock?.name)
+          : bc.cbCandById[enState.cbMapCandId]?.name;
+        const mnVal = Number.isFinite(scale?.minVal) ? scale.minVal : 0;
+        const mxVal = Number.isFinite(scale?.maxVal) ? scale.maxVal : 50;
+        legEl.className = 'flex items-center gap-2 text-[10.5px] tabular-nums pt-0.5';
+        legEl.innerHTML = `
+          <span class="font-bold text-white shrink-0">${enEscapeHtml(label || '')}</span>
+          <span class="text-slate-400 shrink-0">%${enFmtPct(mnVal, 1)}</span>
+          <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:${scale?.gradientCss || '#38bdf8'}"></div>
+          <span class="text-slate-200 font-bold shrink-0">%${enFmtPct(mxVal, 1)}</span>
+        `;
+      } else {
+        legEl.className = 'hidden flex items-center gap-2 text-[10.5px] tabular-nums pt-0.5';
+        legEl.innerHTML = '';
+      }
     }
   }
 }
 
+function enRenderMapRegionLegend(legEl, kind, bc, frame, embargoActive) {
+  if (!legEl || !frame?.regionResults) return;
+  const isMv = kind === 'mv';
+  legEl.className = 'space-y-1.5 text-[10.5px] tabular-nums pt-1';
+
+  if (legEl.getAttribute('data-reg-leg-init') !== kind) {
+    legEl.setAttribute('data-reg-leg-init', kind);
+    legEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-extrabold text-white">🧭 Bölgesel Bakış (7 Coğrafi Bölge)</span>
+          <button type="button" data-en-map-reg="all" class="hidden px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-[10px] font-bold transition"></button>
+        </div>
+        <span class="text-[10px] text-slate-400">İller ve bölge sonucu için haritadan veya alttan bölgeye tıklayın</span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5">
+        ${EN_GEO_REGIONS.map((r) => `
+          <button type="button" data-en-map-reg="${enEscapeHtml(r.id)}" class="text-left rounded-lg p-1.5 border transition bg-slate-900/80 hover:bg-slate-800/80 border-slate-800">
+            <div class="pointer-events-none flex items-center justify-between gap-1">
+              <span class="inline-flex items-center gap-1 text-[10px] font-extrabold text-white truncate">
+                <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${r.color}"></span>
+                <span class="truncate">${enEscapeHtml(r.short)}</span>
+              </span>
+              <span data-reg-leg-pct="1" class="text-[9.5px] font-extrabold text-slate-500">%0</span>
+            </div>
+            <div class="pointer-events-none w-full h-1 rounded-full bg-slate-800 overflow-hidden mt-1">
+              <div data-reg-leg-bar="1" style="width:0%;background:${r.color}" class="h-full transition-all duration-150"></div>
+            </div>
+            <div data-reg-leg-sub="1" class="pointer-events-none"></div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  const focusReg = enState.mapRegionFocus && enState.mapRegionFocus !== 'all' ? enState.mapRegionFocus : 'all';
+  const clearBtn = legEl.querySelector('button[data-en-map-reg="all"]');
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', focusReg === 'all');
+    if (focusReg !== 'all') clearBtn.textContent = `← Tüm Bölgeler (Odak: ${focusReg})`;
+  }
+
+  legEl.querySelectorAll('button[data-en-map-reg]:not([data-en-map-reg="all"])').forEach((btn) => {
+    const rid = btn.getAttribute('data-en-map-reg');
+    const rr = rid ? frame.regionResults[rid] : null;
+    if (!rr) {
+      btn.classList.add('hidden');
+      return;
+    }
+    btn.classList.remove('hidden');
+
+    const isSelected = focusReg === rid;
+    const targetClass = `text-left rounded-lg p-1.5 border transition ${
+      isSelected
+        ? 'bg-sky-950/60 border-sky-400 shadow-sm'
+        : 'bg-slate-900/80 hover:bg-slate-800/80 border-slate-800'
+    }`;
+    if (btn.className !== targetClass) btn.className = targetClass;
+
+    const pctEl = btn.querySelector('[data-reg-leg-pct]');
+    if (pctEl) {
+      const pctTxt = `%${enFmtPct(rr.openPct, 0)}`;
+      const pctClass = `text-[9.5px] font-extrabold ${rr.openPct >= 99.9 ? 'text-emerald-400' : rr.openPct > 0 ? 'text-sky-300' : 'text-slate-500'}`;
+      if (pctEl.textContent !== pctTxt) pctEl.textContent = pctTxt;
+      if (pctEl.className !== pctClass) pctEl.className = pctClass;
+    }
+
+    const barEl = btn.querySelector('[data-reg-leg-bar]');
+    if (barEl) {
+      const wStr = `${Math.min(100, rr.openPct).toFixed(1)}%`;
+      if (barEl.style.width !== wStr) barEl.style.width = wStr;
+    }
+
+    const leadObj = isMv ? (rr.mvRanked?.[0] || rr.leader) : (rr.cbRanked?.[0] || rr.leader);
+    const lName = leadObj ? (leadObj.short || leadObj.name) : '—';
+    const lCol = leadObj?.color || '#64748b';
+    const lVal = leadObj ? `%${enFmtPct(leadObj.val, 1)}` : '—';
+
+    let subLine = '';
+    if (embargoActive) {
+      subLine = `<div class="text-[9.5px] font-semibold text-amber-300/90 mt-1">🔒 Gizli</div>`;
+    } else if (rr.openedVotes <= 1e-9) {
+      subLine = `<div class="text-[9.5px] text-slate-500 mt-1">Bekleniyor</div>`;
+    } else {
+      const seatTxt = isMv && rr.mvLeaderSeats ? ` · ${enEscapeHtml(rr.mvLeaderSeats.short)} ${rr.mvLeaderSeats.seats}` : '';
+      subLine = `
+        <div class="flex items-center justify-between gap-1 mt-1 text-[10px]">
+          <span class="inline-flex items-center gap-1 font-extrabold text-white truncate"><span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${lCol}"></span>${enEscapeHtml(lName)}</span>
+          <span class="font-extrabold text-white shrink-0">${lVal}</span>
+        </div>
+        ${isMv ? `<div class="text-[9px] text-slate-400 truncate">${rr.totalSeats} MV${seatTxt}</div>` : ''}
+      `;
+    }
+    const subEl = btn.querySelector('[data-reg-leg-sub]');
+    if (subEl && subEl.__lastHtml !== subLine) {
+      subEl.__lastHtml = subLine;
+      subEl.innerHTML = subLine;
+    }
+  });
+}
+
 /* ---------- Harita Hover Tooltip (Açılan Sandık Verisi Dahil) ---------- */
+
+function enShowGeoRegionTooltip(event, kind, regionName) {
+  const tip = document.getElementById('mapTooltip');
+  const bc = enState.broadcast;
+  if (!tip || !bc || !regionName) return;
+  const dataU = enState.updateMode === 'continuous' ? enState.continuousPos : enState.dataPos;
+  const frame = evaluateBroadcastFrame(bc, enState.frameIdx, dataU);
+  const rr = frame?.regionResults?.[regionName];
+  if (!rr) return;
+  const isMv = kind === 'mv';
+  const embargoActive = enEvaluateEmbargoStatus(bc, frame).active;
+  const sub = isMv
+    ? `Açılan Sandık: %${enFmtPct(rr.openPct, 1)} · ${rr.provCount} İl · ${rr.totalSeats} MV`
+    : `Açılan Sandık: %${enFmtPct(rr.openPct, 1)} · ${rr.provCount} İl · ${enFmtInt(rr.openedVotes)} oy`;
+
+  let rowsHtml = '';
+  if (embargoActive) {
+    rowsHtml = '<div class="text-[11px] text-amber-300">Yayın yasağı kalkana kadar bu bölgenin oy dağılımı gizlidir.</div>';
+  } else if (rr.openedVotes <= 1e-9) {
+    rowsHtml = '<div class="text-[11px] text-slate-400">Bu bölgede henüz açılan sandık yok.</div>';
+  } else {
+    const ranked = isMv ? rr.mvRanked : rr.cbRanked;
+    rowsHtml = (ranked || []).slice(0, 5).map((it) => {
+      const nm = isMv ? it.short : it.name;
+      const mvS = isMv && it.seats > 0 ? ` <span class="text-amber-300">(${it.seats} MV)</span>` : '';
+      return `<div class="flex items-center justify-between gap-3 text-[11px] tabular-nums">
+        <span class="flex items-center gap-1.5 min-w-0"><span class="w-2 h-2 rounded-full shrink-0" style="background:${it.color}"></span><span class="truncate">${enEscapeHtml(nm)}${mvS}</span></span>
+        <span class="font-bold">%${enFmtPct(it.val, 2)}</span>
+      </div>`;
+    }).join('');
+  }
+
+  tip.innerHTML = `
+    <div class="font-extrabold text-white text-xs flex items-center gap-1.5">
+      <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${rr.color}"></span>
+      <span>${enEscapeHtml(rr.id)} Bölgesi</span>
+    </div>
+    <div class="text-[10.5px] ${embargoActive ? 'text-amber-300' : 'text-sky-300'} font-semibold mt-0.5 tabular-nums">${enEscapeHtml(sub)}</div>
+    <div class="mt-1.5 pt-1.5 border-t border-slate-700/80 space-y-1">${rowsHtml}</div>
+    <div class="mt-1.5 text-[10px] text-slate-400">İlleri ve bölge sonucunu görmek için tıklayın</div>
+  `;
+  tip.classList.remove('hidden');
+  if (typeof moveMapTooltip === 'function') moveMapTooltip(event);
+}
 
 function enShowTooltip(event, kind, level, provId, distId) {
   const tip = document.getElementById('mapTooltip');
@@ -3951,7 +4822,41 @@ function enShowTooltip(event, kind, level, provId, distId) {
     }
   }
 
+  let regionBannerHtml = '';
+  const isRegTooltip = isMv ? enState.mvMapMode === 'region' : enState.cbMapMode === 'region';
+  if (isRegTooltip && frame.regionResults) {
+    const provReg = (level === 'district' && distId && bc.distIndexById[distId] !== undefined)
+      ? bc.districts[bc.distIndexById[distId]]?.region
+      : (typeof PROVINCE_MAP !== 'undefined' ? PROVINCE_MAP[Number(provId)]?.region : null);
+    const rr = provReg ? frame.regionResults[provReg] : null;
+    if (rr) {
+      const regRanked = isMv ? rr.mvRanked : rr.cbRanked;
+      const regRows = embargoActive
+        ? '<div class="text-[10px] text-amber-300">🔒 Yayın yasağı aktif</div>'
+        : rr.openedVotes <= 1e-9
+          ? '<div class="text-[10px] text-slate-400">Bu bölgede henüz sandık açılmadı.</div>'
+          : (regRanked || []).slice(0, 3).map((it) => {
+              const nm = isMv ? it.short : it.name;
+              const mvS = isMv && it.seats > 0 ? ` <span class="text-amber-300">(${it.seats} MV)</span>` : '';
+              return `<div class="flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
+                <span class="inline-flex items-center gap-1 min-w-0 truncate"><span class="w-2 h-2 rounded-full shrink-0" style="background:${it.color}"></span><span class="truncate">${enEscapeHtml(nm)}${mvS}</span></span>
+                <span class="font-bold text-white shrink-0">%${enFmtPct(it.val, 1)}</span>
+              </div>`;
+            }).join('');
+      regionBannerHtml = `
+        <div class="mb-2 p-2 rounded-lg bg-slate-800/95 border border-sky-400/45 space-y-1">
+          <div class="flex items-center justify-between gap-2 text-[10.5px] font-extrabold text-sky-300 tabular-nums">
+            <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${rr.color}"></span><span>Bölgesel Bakış: ${enEscapeHtml(rr.id)}</span></span>
+            <span class="text-slate-300">%${enFmtPct(rr.openPct, 0)} Sandık</span>
+          </div>
+          <div class="space-y-0.5">${regRows}</div>
+        </div>
+      `;
+    }
+  }
+
   tip.innerHTML = `
+    ${regionBannerHtml}
     <div class="font-extrabold text-white text-xs">${enEscapeHtml(title)}</div>
     <div class="text-[10.5px] ${embargoActive ? 'text-amber-300' : 'text-sky-300'} font-semibold mt-0.5 tabular-nums">${enEscapeHtml(sub)}</div>
     <div class="mt-1.5 pt-1.5 border-t border-slate-700/80 space-y-1">
@@ -4172,6 +5077,25 @@ function ensureElectionNightShell() {
             </button>
           </div>
           <div id="enSetupBiasContent" class="space-y-3"></div>
+        </div>
+
+        <!-- Bölüm 5: 7 Coğrafi Bölge Sandık Dalgası & Oy Şoku Stüdyosu -->
+        <div id="enSetupRegionalPanel" class="en-subcard p-3.5 space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="space-y-0.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-extrabold text-slate-200 uppercase tracking-wide">5) 7 Coğrafi Bölge Dalgası &amp; Oy Şoku</span>
+                <span id="enSetupRegBadge" class="text-[10.5px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Nötr (Dengeli)</span>
+              </div>
+              <p class="text-[11px] text-slate-400 leading-snug">
+                Bölgesel sandık açılış hızı (<strong class="text-slate-200">Dalga −100..+100</strong>) ile seçim gecesi oy kaymasını (<strong class="text-slate-200">Şok −15..+15 %p</strong>) 7 coğrafi bölgede bağımsız ayarlayın.
+              </p>
+            </div>
+            <button id="enSetupRegResetBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition shrink-0 disabled:opacity-40 disabled:cursor-not-allowed">
+              ↺ Bölgeleri Sıfırla
+            </button>
+          </div>
+          <div id="enSetupRegionalContent" class="space-y-3"></div>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -4493,6 +5417,7 @@ function ensureElectionNightShell() {
                       <button type="button" data-en-mv-mode="party" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Tek Parti</button>
                       <button type="button" data-en-mv-mode="partyDelta" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Oy Değişimi</button>
                       <button type="button" data-en-mv-mode="alliance" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">İttifak</button>
+                      <button type="button" data-en-mv-mode="region" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Bölgesel Bakış</button>
                       <button type="button" data-en-mv-mode="ballot" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Açılan Sandık</button>
                     </div>
                     <select id="enMvPartySelect" class="hidden px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-white font-bold"></select>
@@ -4518,6 +5443,7 @@ function ensureElectionNightShell() {
                     <div class="inline-flex rounded-lg bg-slate-950 border border-slate-700 p-0.5">
                       <button type="button" data-en-cb-mode="winner" class="en-cb-mode-btn px-2 py-0.5 rounded font-bold transition">Kazanan Aday</button>
                       <button type="button" data-en-cb-mode="candidate" class="en-cb-mode-btn px-2 py-0.5 rounded font-bold transition">Tek Aday</button>
+                      <button type="button" data-en-cb-mode="region" class="en-cb-mode-btn px-2 py-0.5 rounded font-bold transition">Bölgesel Bakış</button>
                       <button type="button" data-en-cb-mode="ballot" class="en-cb-mode-btn px-2 py-0.5 rounded font-bold transition">Açılan Sandık</button>
                     </div>
                     <select id="enCbCandSelect" class="hidden px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-white font-bold"></select>
@@ -4550,18 +5476,35 @@ function ensureElectionNightShell() {
           </div>
           <div class="xl:col-span-8 en-card p-4 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-              <div class="text-xs font-extrabold text-white">81 İl Canlı Yayın Tablosu</div>
-              <div class="flex items-center gap-2 text-xs">
-                <input id="enTableSearchInput" type="text" placeholder="İl veya plaka ara..." class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs placeholder:text-slate-500 w-44" />
+              <div class="flex flex-wrap items-center gap-2">
+                <div id="enTableTitle" class="text-xs font-extrabold text-white">81 İl Canlı Yayın Tablosu</div>
+                <div class="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[10.5px]">
+                  <button type="button" data-en-table-level="province" class="en-table-level-btn px-2 py-0.5 rounded font-bold transition">81 İl</button>
+                  <button type="button" data-en-table-level="district" class="en-table-level-btn px-2 py-0.5 rounded font-bold transition">973 İlçe</button>
+                </div>
+                <span id="enTableCountBadge" class="text-[10.5px] font-bold text-slate-400 tabular-nums">—</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                <input id="enTableSearchInput" type="text" placeholder="İl, ilçe veya plaka ara..." class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs placeholder:text-slate-500 w-40 sm:w-44" />
+                <select id="enTableRegionSelect" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs" aria-label="Bölge filtresi">
+                  <option value="all">Tüm Bölgeler (7)</option>
+                  <option value="Marmara">Marmara</option>
+                  <option value="Ege">Ege</option>
+                  <option value="Akdeniz">Akdeniz</option>
+                  <option value="İç Anadolu">İç Anadolu</option>
+                  <option value="Karadeniz">Karadeniz</option>
+                  <option value="Doğu Anadolu">Doğu Anadolu</option>
+                  <option value="Güneydoğu Anadolu">Güneydoğu Anadolu</option>
+                </select>
                 <select id="enTableFilterSelect" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs">
-                  <option value="all">Tüm İller (81)</option>
+                  <option id="enTableFilterAllOpt" value="all">Tüm İller (81)</option>
                   <option value="open">Sandık Açılanlar</option>
                   <option value="done">%100 Açılanlar</option>
                   <option id="enTableFilterFlippedOpt" value="flipped">El Değiştirenler</option>
                 </select>
               </div>
             </div>
-            <div class="overflow-x-auto max-h-[320px] overflow-y-auto custom-scroll">
+            <div class="overflow-x-auto max-h-[340px] overflow-y-auto custom-scroll">
               <table class="w-full text-[11.5px] text-left border-collapse tabular-nums">
                 <thead id="enTableHead" class="text-[10px] uppercase text-slate-400 border-b border-slate-800 sticky top-0 bg-[#111827]"></thead>
                 <tbody id="enTableBody" class="divide-y divide-slate-800/70"></tbody>
@@ -4882,6 +5825,13 @@ function bindElectionNightEvents() {
     renderSetupSectionOnly();
   }, true);
 
+  document.getElementById('enSetupRegResetBtn')?.addEventListener('click', () => {
+    enState.regionalWaveByRegion = {};
+    enState.regionalShockByRegion = {};
+    renderSetupSectionOnly();
+  });
+  enBindRegionalControlsContainer('enSetupRegionalContent');
+
   document.getElementById('enStartBroadcastBtn')?.addEventListener('click', () => {
     const startRound = enState.mode !== 'parliament' && enState.setupCbRound === 2 ? 2 : 1;
     startNewElectionNightBroadcast({
@@ -4898,6 +5848,9 @@ function bindElectionNightEvents() {
       banMode: enState.banMode,
       banTimeMin: enState.banTimeMin,
       banPct: enState.banPct,
+      regionalWaveByRegion: enState.regionalWaveByRegion,
+      regionalShockByRegion: enState.regionalShockByRegion,
+      regionalShockPartyId: enState.regionalShockPartyId,
       activeRound: startRound,
     });
   });
@@ -5255,9 +6208,31 @@ function bindElectionNightEvents() {
 
   document.querySelectorAll('.en-mv-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      enState.mvMapMode = btn.getAttribute('data-en-mv-mode');
-      if (enState.mvMapMode === 'alliance') enState.boardTab = 'alliance';
-      else if (enState.mvMapMode === 'winner' || enState.mvMapMode === 'party' || enState.mvMapMode === 'partyDelta') enState.boardTab = 'party';
+      const nextMode = btn.getAttribute('data-en-mv-mode');
+      const prevMode = enState.mvMapMode;
+      enState.mvMapMode = nextMode;
+      if (nextMode === 'alliance') enState.boardTab = 'alliance';
+      else if (nextMode === 'winner' || nextMode === 'party' || nextMode === 'partyDelta') enState.boardTab = 'party';
+      if (nextMode === 'region' && prevMode !== 'region') {
+        enState.zoomedProvinceId = null;
+        enState.selectedRegionId = null;
+        enState.selectedDistrictId = null;
+        enState.mapRegionFocus = 'all';
+        enState.tableRegionFilter = 'all';
+        enState.regionSideView = false;
+        const rt = enMapRuntimes.mv;
+        if (rt.initialized && rt.svg && rt.zoomBehavior) rt.svg.transition().duration(260).call(rt.zoomBehavior.transform, d3.zoomIdentity);
+      } else if (nextMode !== 'region' && prevMode === 'region') {
+        if (enState.cbMapMode !== 'region') {
+          enState.mapRegionFocus = 'all';
+          enState.tableRegionFilter = 'all';
+          enState.regionSideView = false;
+        }
+        const rt = enMapRuntimes.mv;
+        if (!enState.zoomedProvinceId && rt.initialized && rt.svg && rt.zoomBehavior) {
+          rt.svg.transition().duration(260).call(rt.zoomBehavior.transform, d3.zoomIdentity);
+        }
+      }
       renderElectionNightFrame();
     });
   });
@@ -5272,7 +6247,29 @@ function bindElectionNightEvents() {
 
   document.querySelectorAll('.en-cb-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      enState.cbMapMode = btn.getAttribute('data-en-cb-mode');
+      const nextMode = btn.getAttribute('data-en-cb-mode');
+      const prevMode = enState.cbMapMode;
+      enState.cbMapMode = nextMode;
+      if (nextMode === 'region' && prevMode !== 'region') {
+        enState.zoomedProvinceId = null;
+        enState.selectedRegionId = null;
+        enState.selectedDistrictId = null;
+        enState.mapRegionFocus = 'all';
+        enState.tableRegionFilter = 'all';
+        enState.regionSideView = false;
+        const rt = enMapRuntimes.cb;
+        if (rt.initialized && rt.svg && rt.zoomBehavior) rt.svg.transition().duration(260).call(rt.zoomBehavior.transform, d3.zoomIdentity);
+      } else if (nextMode !== 'region' && prevMode === 'region') {
+        if (enState.mvMapMode !== 'region') {
+          enState.mapRegionFocus = 'all';
+          enState.tableRegionFilter = 'all';
+          enState.regionSideView = false;
+        }
+        const rt = enMapRuntimes.cb;
+        if (!enState.zoomedProvinceId && rt.initialized && rt.svg && rt.zoomBehavior) {
+          rt.svg.transition().duration(260).call(rt.zoomBehavior.transform, d3.zoomIdentity);
+        }
+      }
       renderElectionNightFrame();
     });
   });
@@ -5283,10 +6280,22 @@ function bindElectionNightEvents() {
 
   document.getElementById('enMvZoomInBtn')?.addEventListener('click', () => enZoomMapBy('mv', 1.4));
   document.getElementById('enMvZoomOutBtn')?.addEventListener('click', () => enZoomMapBy('mv', 1 / 1.4));
-  document.getElementById('enMvZoomResetBtn')?.addEventListener('click', () => enResetMapZoom(true));
+  document.getElementById('enMvZoomResetBtn')?.addEventListener('click', () => {
+    if (enState.mvMapMode === 'region' && enState.mapRegionFocus && enState.mapRegionFocus !== 'all') {
+      enResetGeoRegionFocus();
+    } else {
+      enResetMapZoom(true);
+    }
+  });
   document.getElementById('enCbZoomInBtn')?.addEventListener('click', () => enZoomMapBy('cb', 1.4));
   document.getElementById('enCbZoomOutBtn')?.addEventListener('click', () => enZoomMapBy('cb', 1 / 1.4));
-  document.getElementById('enCbZoomResetBtn')?.addEventListener('click', () => enResetMapZoom(true));
+  document.getElementById('enCbZoomResetBtn')?.addEventListener('click', () => {
+    if (enState.cbMapMode === 'region' && enState.mapRegionFocus && enState.mapRegionFocus !== 'all') {
+      enResetGeoRegionFocus();
+    } else {
+      enResetMapZoom(true);
+    }
+  });
 
   document.getElementById('enHighlightsList')?.addEventListener('click', (e) => {
     const row = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-en-mprov]') : null;
@@ -5294,7 +6303,38 @@ function bindElectionNightEvents() {
     const pid = Number(row.getAttribute('data-en-mprov'));
     if (pid) enSelectProvince(pid, true);
   });
+  const handleEnMapRegionClick = (e) => {
+    const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-en-map-reg]') : null;
+    if (!btn) return;
+    const rid = btn.getAttribute('data-en-map-reg') || 'all';
+    if (rid === 'all' || (enState.mapRegionFocus === rid && !enState.zoomedProvinceId)) {
+      enResetGeoRegionFocus();
+    } else {
+      enSelectGeoRegion(rid, true);
+    }
+  };
+  document.getElementById('enMvMapLegend')?.addEventListener('click', handleEnMapRegionClick);
+  document.getElementById('enCbMapLegend')?.addEventListener('click', handleEnMapRegionClick);
+  document.querySelectorAll('.en-table-level-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      enState.tableLevel = btn.getAttribute('data-en-table-level') === 'district' ? 'district' : 'province';
+      renderElectionNightFrame();
+    });
+  });
+  document.getElementById('enTableRegionSelect')?.addEventListener('change', (e) => {
+    enState.tableRegionFilter = e.target.value || 'all';
+    renderElectionNightFrame();
+  });
   document.getElementById('enTableBody')?.addEventListener('click', (e) => {
+    const dRow = e.target && typeof e.target.closest === 'function' ? e.target.closest('tr[data-en-tdist]') : null;
+    if (dRow) {
+      const did = dRow.getAttribute('data-en-tdist');
+      const pid = Number(dRow.getAttribute('data-en-tprov'));
+      if (pid && did) {
+        enSelectDistrict(pid, did);
+        return;
+      }
+    }
     const tr = e.target && typeof e.target.closest === 'function' ? e.target.closest('tr[data-en-tprov]') : null;
     if (!tr) return;
     const pid = Number(tr.getAttribute('data-en-tprov'));
@@ -5413,6 +6453,9 @@ function bindElectionNightEvents() {
       banMode: enState.banMode,
       banTimeMin: enState.banTimeMin,
       banPct: enState.banPct,
+      regionalWaveByRegion: enState.regionalWaveByRegion,
+      regionalShockByRegion: enState.regionalShockByRegion,
+      regionalShockPartyId: enState.regionalShockPartyId,
       activeRound: restartRound,
     });
   });
@@ -5661,6 +6704,7 @@ function renderSetupSectionOnly() {
   }
 
   renderSetupBiasPanel();
+  enRenderRegionalControls('enSetupRegionalContent');
 
   const summaryEl = document.getElementById('enSetupSummary');
   if (summaryEl) {
@@ -5704,6 +6748,22 @@ function renderSetupSectionOnly() {
     }
     if (earlyTags.length > 0) {
       lines.push(`<div>• İlçe İçi İlk Oy Yönü (Meclis Bazlı): <strong class="text-amber-300">${enEscapeHtml(earlyTags.join(', '))}</strong></div>`);
+    }
+
+    const waveTags = [];
+    const shockTags = [];
+    const shockPartyShort = activePartiesList.find((p) => p.id === enState.regionalShockPartyId)?.short || enState.regionalShockPartyId || 'CHP';
+    for (const r of EN_GEO_REGIONS) {
+      const wv = Math.round(Number(enState.regionalWaveByRegion[r.id]) || 0);
+      if (wv !== 0) waveTags.push(`${r.short} (${wv > 0 ? '+' : ''}${wv})`);
+      const sv = Math.round((Number(enState.regionalShockByRegion[r.id]) || 0) * 10) / 10;
+      if (Math.abs(sv) >= 0.05) shockTags.push(`${r.short} (${sv > 0 ? '+' : ''}${enFmtPct(sv, 1)}p)`);
+    }
+    if (waveTags.length > 0) {
+      lines.push(`<div>• Bölge Sandık Dalgası: <strong class="text-sky-300">${enEscapeHtml(waveTags.join(', '))}</strong></div>`);
+    }
+    if (shockTags.length > 0) {
+      lines.push(`<div>• Bölge Oy Şoku (${enEscapeHtml(shockPartyShort)}): <strong class="text-emerald-300">${enEscapeHtml(shockTags.join(', '))}</strong></div>`);
     }
     summaryEl.innerHTML = lines.join('');
   }
@@ -5855,6 +6915,291 @@ function renderSetupBiasPanel() {
       badgeEl.className = 'text-[10.5px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40';
     }
   }
+}
+
+function enGetRegionalActiveSummary() {
+  let waveCount = 0;
+  let shockCount = 0;
+  for (const r of EN_GEO_REGIONS) {
+    if (Math.abs(Number(enState.regionalWaveByRegion[r.id]) || 0) >= 0.5) waveCount++;
+    if (Math.abs(Number(enState.regionalShockByRegion[r.id]) || 0) >= 0.05) shockCount++;
+  }
+  return { waveCount, shockCount, total: waveCount + shockCount };
+}
+
+function enMatchesPreset(preset) {
+  for (const r of EN_GEO_REGIONS) {
+    const pw = Math.round(Number(preset.waves?.[r.id]) || 0);
+    const cw = Math.round(Number(enState.regionalWaveByRegion[r.id]) || 0);
+    if (pw !== cw) return false;
+    const ps = Math.round((Number(preset.shocks?.[r.id]) || 0) * 10) / 10;
+    const cs = Math.round((Number(enState.regionalShockByRegion[r.id]) || 0) * 10) / 10;
+    if (Math.abs(ps - cs) >= 0.05) return false;
+  }
+  return true;
+}
+
+function enSyncRegionalControlsVisual(containerEl) {
+  if (!containerEl) return;
+  const waveMap = enState.regionalWaveByRegion || {};
+  const shockMap = enState.regionalShockByRegion || {};
+
+  const activeParties = (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES).filter((p) => p.id !== 'diger');
+  let shockPid = enState.regionalShockPartyId;
+  if (activeParties.length > 0 && !activeParties.some((p) => p.id === enState.regionalShockPartyId)) {
+    enState.regionalShockPartyId = activeParties[0].id;
+    shockPid = enState.regionalShockPartyId;
+  }
+  const partySel = containerEl.querySelector('select[data-en-reg-party]');
+  if (partySel && shockPid && partySel.value !== shockPid) {
+    partySel.value = shockPid;
+  }
+  const partyShort = activeParties.find((p) => p.id === shockPid)?.short || shockPid || 'CHP';
+
+  containerEl.querySelectorAll('button[data-en-reg-preset]').forEach((btn) => {
+    const pid = btn.getAttribute('data-en-reg-preset');
+    const preset = EN_REGIONAL_PRESETS.find((x) => x.id === pid);
+    const active = preset ? enMatchesPreset(preset) : false;
+    btn.className = `px-2 py-1 rounded-lg text-[10.5px] font-bold border transition ${
+      active
+        ? 'bg-emerald-600/25 border-emerald-500 text-emerald-200'
+        : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+    }`;
+  });
+
+  let waveCount = 0;
+  let shockCount = 0;
+  containerEl.querySelectorAll('[data-en-reg-card]').forEach((cardEl) => {
+    const rid = cardEl.getAttribute('data-en-reg-card');
+    const wv = Math.max(-100, Math.min(100, Math.round(Number(waveMap[rid]) || 0)));
+    const sv = Math.max(-15, Math.min(15, Math.round((Number(shockMap[rid]) || 0) * 10) / 10));
+    const hasW = Math.abs(wv) >= 1;
+    const hasS = Math.abs(sv) >= 0.05;
+    if (hasW) waveCount++;
+    if (hasS) shockCount++;
+    const hasAny = hasW || hasS;
+
+    cardEl.className = `rounded-xl p-2.5 border transition space-y-2 ${
+      hasS && sv > 0
+        ? 'bg-emerald-950/25 border-emerald-500/45'
+        : hasS && sv < 0
+          ? 'bg-rose-950/25 border-rose-500/45'
+          : hasW
+            ? 'bg-sky-950/25 border-sky-500/45'
+            : 'bg-slate-900/75 border-slate-800'
+    }`;
+
+    const badgeBtn = cardEl.querySelector('[data-en-reg-badge]');
+    if (badgeBtn) {
+      if (!hasAny) {
+        badgeBtn.textContent = 'Nötr';
+        badgeBtn.className = 'px-1.5 py-0.5 rounded text-[9.5px] font-extrabold border bg-slate-800 text-slate-400 border-slate-700 cursor-default';
+      } else {
+        const bParts = [];
+        if (hasW) bParts.push(`${wv > 0 ? '+' : ''}${wv}D`);
+        if (hasS) bParts.push(`${sv > 0 ? '+' : ''}${enFmtPct(sv, 1)}p`);
+        badgeBtn.textContent = bParts.join(' · ');
+        badgeBtn.className = 'px-1.5 py-0.5 rounded text-[9.5px] font-extrabold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30 cursor-pointer';
+      }
+    }
+
+    const shockLbl = cardEl.querySelector('[data-en-reg-shock-party]');
+    if (shockLbl) shockLbl.textContent = `${partyShort} Şok`;
+
+    const wValEl = cardEl.querySelector('[data-en-reg-val="wave"]');
+    if (wValEl) {
+      wValEl.textContent = wv === 0 ? '0' : `${wv > 0 ? '+' : ''}${wv}`;
+      wValEl.className = `text-[10.5px] font-extrabold tabular-nums ${wv > 0 ? 'text-sky-300' : wv < 0 ? 'text-amber-300' : 'text-slate-400'}`;
+    }
+    const sValEl = cardEl.querySelector('[data-en-reg-val="shock"]');
+    if (sValEl) {
+      sValEl.textContent = Math.abs(sv) < 0.05 ? '0,0p' : `${sv > 0 ? '+' : ''}${enFmtPct(sv, 1)}p`;
+      sValEl.className = `text-[10.5px] font-extrabold tabular-nums ${sv > 0.05 ? 'text-emerald-300' : sv < -0.05 ? 'text-rose-300' : 'text-slate-400'}`;
+    }
+
+    const wRange = cardEl.querySelector('input[data-en-reg-range][data-en-reg-field="wave"]');
+    if (wRange && (typeof document === 'undefined' || document.activeElement !== wRange)) {
+      wRange.value = String(wv);
+    }
+    const sRange = cardEl.querySelector('input[data-en-reg-range][data-en-reg-field="shock"]');
+    if (sRange && (typeof document === 'undefined' || document.activeElement !== sRange)) {
+      sRange.value = String(sv);
+    }
+  });
+
+  const total = waveCount + shockCount;
+  const badgeEl = document.getElementById('enSetupRegBadge');
+  const resetBtn = document.getElementById('enSetupRegResetBtn');
+  if (resetBtn) resetBtn.disabled = total === 0;
+  if (badgeEl) {
+    if (total === 0) {
+      badgeEl.textContent = 'Nötr (Dengeli)';
+      badgeEl.className = 'text-[10.5px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700';
+    } else {
+      const bParts = [];
+      if (waveCount > 0) bParts.push(`${waveCount} Bölge Dalga`);
+      if (shockCount > 0) bParts.push(`${shockCount} Bölge Şok (${partyShort})`);
+      badgeEl.textContent = bParts.join(' · ');
+      badgeEl.className = 'text-[10.5px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+    }
+  }
+}
+
+function enRenderRegionalControls(containerId) {
+  const containerEl = document.getElementById(containerId);
+  if (!containerEl) return;
+
+  const parties = (typeof getActiveParties === 'function' ? getActiveParties() : PARTIES).filter((p) => p.id !== 'diger');
+  const regMeta = enGetGeoRegionMeta();
+  const sig = `reg2:edit:${parties.map((p) => p.id).join(',')}`;
+
+  if (containerEl.getAttribute('data-reg-sig') !== sig) {
+    containerEl.setAttribute('data-reg-sig', sig);
+    const partyOpts = parties.map((p) => `<option value="${enEscapeHtml(p.id)}">${enEscapeHtml(p.short)}</option>`).join('');
+    const presetBtns = EN_REGIONAL_PRESETS.map((pr) =>
+      `<button type="button" data-en-reg-preset="${enEscapeHtml(pr.id)}" title="${enEscapeHtml(pr.desc)}" class="px-2 py-1 rounded-lg text-[10.5px] font-bold border bg-slate-900 border-slate-700 text-slate-300 transition">${enEscapeHtml(pr.label)}</button>`
+    ).join('');
+
+    const cardsHtml = EN_GEO_REGIONS.map((r) => {
+      const m = regMeta[r.id] || { provCount: 0, distCount: 0, mvTotalSeats: 0 };
+      const rIdEsc = enEscapeHtml(r.id);
+      return `
+        <div data-en-reg-card="${rIdEsc}" class="rounded-xl p-2.5 border bg-slate-900/75 border-slate-800 transition space-y-2">
+          <div class="flex items-start justify-between gap-1 border-b border-slate-800/80 pb-1.5">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 text-[11.5px] font-extrabold text-white">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span>
+                <span class="truncate">${enEscapeHtml(r.short)}</span>
+              </div>
+              <div class="text-[9.5px] text-slate-400 tabular-nums">${m.provCount} il · ${m.distCount} ilçe · ${m.mvTotalSeats} MV</div>
+            </div>
+            <button type="button" data-en-reg-badge="1" data-en-reg-id="${rIdEsc}" data-en-reg-action="reset" title="Bu bölgeyi sıfırla" class="px-1.5 py-0.5 rounded text-[9.5px] font-extrabold border bg-slate-800 text-slate-400 border-slate-700 shrink-0">Nötr</button>
+          </div>
+
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[10px]">
+              <span class="text-slate-300 font-semibold" title="Bölgenin sandık açılış sırası ve hızı (-100..+100)">Sandık Dalgası</span>
+              <span data-en-reg-val="wave" class="text-[10.5px] font-extrabold text-slate-400 tabular-nums">0</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" data-en-reg-id="${rIdEsc}" data-en-reg-field="wave" data-en-reg-action="dec" class="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-extrabold text-slate-200 transition shrink-0">−</button>
+              <input type="range" data-en-reg-range="1" data-en-reg-field="wave" data-en-reg-id="${rIdEsc}" min="-100" max="100" step="5" value="0" class="w-full h-1.5 cursor-pointer bg-slate-800 rounded-lg accent-sky-400" aria-label="${rIdEsc} sandık dalgası" />
+              <button type="button" data-en-reg-id="${rIdEsc}" data-en-reg-field="wave" data-en-reg-action="inc" class="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-extrabold text-slate-200 transition shrink-0">+</button>
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[10px]">
+              <span data-en-reg-shock-party="1" class="text-slate-300 font-semibold" title="Hedef partinin bu bölgedeki oy değişimi (-15..+15 puan)">Oy Şoku</span>
+              <span data-en-reg-val="shock" class="text-[10.5px] font-extrabold text-slate-400 tabular-nums">0,0p</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" data-en-reg-id="${rIdEsc}" data-en-reg-field="shock" data-en-reg-action="dec" class="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-extrabold text-slate-200 transition shrink-0">−</button>
+              <input type="range" data-en-reg-range="1" data-en-reg-field="shock" data-en-reg-id="${rIdEsc}" min="-15" max="15" step="0.5" value="0" class="w-full h-1.5 cursor-pointer bg-slate-800 rounded-lg accent-emerald-400" aria-label="${rIdEsc} oy şoku" />
+              <button type="button" data-en-reg-id="${rIdEsc}" data-en-reg-field="shock" data-en-reg-action="inc" class="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-extrabold text-slate-200 transition shrink-0">+</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    containerEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[10px] font-bold text-slate-400">Hazır Senaryolar:</span>
+          ${presetBtns}
+        </div>
+        <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+          <span class="font-semibold text-slate-400">Şok Hedef Partisi:</span>
+          <select data-en-reg-party="1" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white font-bold text-[11px]">
+            ${partyOpts}
+          </select>
+        </label>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2">${cardsHtml}</div>
+    `;
+  }
+
+  enSyncRegionalControlsVisual(containerEl);
+}
+
+function enBindRegionalControlsContainer(containerId) {
+  const el = document.getElementById(containerId);
+  if (!el || el.__enRegBound) return;
+  el.__enRegBound = true;
+
+  const commitChange = () => {
+    const setupEl = document.getElementById('enSetupRegionalContent');
+    if (setupEl) enSyncRegionalControlsVisual(setupEl);
+    renderSetupSectionOnly();
+  };
+
+  el.addEventListener('click', (e) => {
+    const presetBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('button[data-en-reg-preset]') : null;
+    if (presetBtn) {
+      const pid = presetBtn.getAttribute('data-en-reg-preset');
+      const preset = EN_REGIONAL_PRESETS.find((x) => x.id === pid);
+      if (preset) {
+        enState.regionalWaveByRegion = { ...(preset.waves || {}) };
+        enState.regionalShockByRegion = { ...(preset.shocks || {}) };
+        commitChange();
+      }
+      return;
+    }
+
+    const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('button[data-en-reg-id]') : null;
+    if (!btn) return;
+    const rid = btn.getAttribute('data-en-reg-id');
+    const action = btn.getAttribute('data-en-reg-action');
+    const field = btn.getAttribute('data-en-reg-field');
+    if (!rid) return;
+
+    if (action === 'reset') {
+      delete enState.regionalWaveByRegion[rid];
+      delete enState.regionalShockByRegion[rid];
+      commitChange();
+      return;
+    }
+    if (field === 'wave') {
+      const cur = Number(enState.regionalWaveByRegion[rid]) || 0;
+      const next = Math.max(-100, Math.min(100, Math.round(cur + (action === 'inc' ? 10 : -10))));
+      if (next === 0) delete enState.regionalWaveByRegion[rid];
+      else enState.regionalWaveByRegion[rid] = next;
+      commitChange();
+    } else if (field === 'shock') {
+      const cur = Number(enState.regionalShockByRegion[rid]) || 0;
+      const next = Math.max(-15, Math.min(15, Math.round((cur + (action === 'inc' ? 1 : -1)) * 10) / 10));
+      if (Math.abs(next) < 0.05) delete enState.regionalShockByRegion[rid];
+      else enState.regionalShockByRegion[rid] = next;
+      commitChange();
+    }
+  });
+
+  el.addEventListener('input', (e) => {
+    const target = e.target;
+    if (!target || !target.matches || !target.matches('input[data-en-reg-range]')) return;
+    const rid = target.getAttribute('data-en-reg-id');
+    const field = target.getAttribute('data-en-reg-field');
+    if (!rid) return;
+    if (field === 'wave') {
+      const v = Math.max(-100, Math.min(100, Math.round(Number(target.value) || 0)));
+      if (v === 0) delete enState.regionalWaveByRegion[rid];
+      else enState.regionalWaveByRegion[rid] = v;
+      commitChange();
+    } else if (field === 'shock') {
+      const v = Math.max(-15, Math.min(15, Math.round((Number(target.value) || 0) * 10) / 10));
+      if (Math.abs(v) < 0.05) delete enState.regionalShockByRegion[rid];
+      else enState.regionalShockByRegion[rid] = v;
+      commitChange();
+    }
+  });
+
+  el.addEventListener('change', (e) => {
+    const target = e.target;
+    if (!target || !target.matches || !target.matches('select[data-en-reg-party]')) return;
+    enState.regionalShockPartyId = target.value || 'chp';
+    commitChange();
+  });
 }
 
 function renderElectionNightView() {
@@ -6148,6 +7493,8 @@ function renderElectionNightFrame() {
   const biasTags = [];
   if (bc.biasMeta?.activeCount > 0) biasTags.push(`İlçe Sırası (${bc.biasMeta.activeCount})`);
   if (bc.biasMeta?.earlyActiveCount > 0) biasTags.push(`İlk Oy Yönü (${bc.biasMeta.earlyActiveCount})`);
+  if (bc.regionalMeta?.activeWaveCount > 0) biasTags.push(`Bölge Dalgası (${bc.regionalMeta.activeWaveCount})`);
+  if (bc.regionalMeta?.activeShockCount > 0) biasTags.push(`Bölge Şoku (${bc.regionalMeta.activeShockCount})`);
   const biasSuffix = biasTags.length > 0 ? ` · ${biasTags.join(' & ')}` : '';
   document.getElementById('enBroadcastTitle').textContent = modeLabel;
   document.getElementById('enBroadcastSub').textContent = embargo.active
@@ -6302,7 +7649,18 @@ function renderElectionNightFrame() {
     const active = btn.getAttribute('data-en-map-level') === enState.mapLevel;
     btn.className = `en-map-level-btn px-2.5 py-1 rounded-md font-bold transition ${active ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'}`;
   });
-  document.getElementById('enExitZoomBtn')?.classList.toggle('hidden', !enState.zoomedProvinceId || enState.mapLevel === 'district');
+  const exitZoomBtn = document.getElementById('enExitZoomBtn');
+  if (exitZoomBtn) {
+    const anyRegMode = (bc.hasMv && enState.mvMapMode === 'region') || (bc.hasCb && enState.cbMapMode === 'region');
+    const focReg = anyRegMode && enState.mapRegionFocus && enState.mapRegionFocus !== 'all' ? enState.mapRegionFocus : null;
+    const showExit = Boolean((enState.zoomedProvinceId && enState.mapLevel !== 'district') || focReg);
+    exitZoomBtn.classList.toggle('hidden', !showExit);
+    if (enState.zoomedProvinceId && enState.mapLevel !== 'district') {
+      exitZoomBtn.textContent = focReg ? `← ${focReg} Bölgesine Dön` : '← İlçelerden Çık';
+    } else if (focReg) {
+      exitZoomBtn.textContent = '← Tüm Bölgelere Dön';
+    }
+  }
   document.getElementById('enShowDotsWrap')?.classList.toggle('hidden', !bc.hasMv || enState.mapLevel === 'district');
 
   if (bc.hasMv) {
@@ -6367,6 +7725,15 @@ function renderElectionNightFrame() {
     enState.tableFilter = 'all';
     const sel = document.getElementById('enTableFilterSelect');
     if (sel) sel.value = 'all';
+  }
+
+  document.querySelectorAll('.en-table-level-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-en-table-level') === enState.tableLevel;
+    btn.className = `en-table-level-btn px-2 py-0.5 rounded font-bold transition ${active ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'}`;
+  });
+  const tblRegionSel = document.getElementById('enTableRegionSelect');
+  if (tblRegionSel && tblRegionSel.value !== (enState.tableRegionFilter || 'all')) {
+    tblRegionSel.value = enState.tableRegionFilter || 'all';
   }
 
   renderEnTimeSeriesChart(bc, frame);
@@ -6878,6 +8245,13 @@ function renderEnTvChyron(bc, frame, embargo, proj, raceCall = null) {
         : `CB %50+1: ${c.cand.name} %${enFmtPct(c.projPct, 1)} · 1. Turda Bitiş %${Math.round(proj.cb.firstRoundFinishProb || 0)}`
     );
   }
+  if (frame.regionResults) {
+    const activeReg = EN_GEO_REGIONS.map((r) => frame.regionResults[r.id]).find((rr) => rr && rr.openedVotes > 1e-9 && (Math.abs(rr.waveVal) >= 1 || Math.abs(rr.shockVal) >= 0.05));
+    const leadReg = activeReg || EN_GEO_REGIONS.map((r) => frame.regionResults[r.id]).filter((rr) => rr && rr.openedVotes > 1e-9).sort((a, b) => b.openPct - a.openPct)[0];
+    if (leadReg?.leader) {
+      parts.push(`${leadReg.short}: %${enFmtPct(leadReg.openPct, 0)} sandık · ${leadReg.leader.short || leadReg.leader.name} %${enFmtPct(leadReg.leader.val, 1)}`);
+    }
+  }
 
   if (tagEl) {
     tagEl.textContent = enState.continuousPos >= 1 - 1e-6
@@ -6903,6 +8277,117 @@ function renderEnInspectorPanel(bc, frame) {
   const regObj = bc.hasMv && enState.selectedRegionId && regs ? regs.find((r) => r.id === enState.selectedRegionId) : null;
   const dIdx = enState.selectedDistrictId ? bc.distIndexById[enState.selectedDistrictId] : undefined;
   const distMeta = dIdx !== undefined && bc.districts[dIdx].provId === pid ? bc.districts[dIdx] : null;
+
+  // Bölgesel Bakış: Odaklanmış coğrafi bölge sonucu ve bölgedeki iller
+  const anyGeoRegMode = (bc.hasMv && enState.mvMapMode === 'region') || (bc.hasCb && enState.cbMapMode === 'region');
+  const focusGeoReg = anyGeoRegMode && enState.mapRegionFocus && enState.mapRegionFocus !== 'all' ? enState.mapRegionFocus : null;
+  if (focusGeoReg && enState.regionSideView && !enState.zoomedProvinceId && !distMeta && !regObj && frame.regionResults?.[focusGeoReg]) {
+    const rr = frame.regionResults[focusGeoReg];
+    const regProvs = PROVINCES
+      .filter((p) => (p.region || 'Marmara') === focusGeoReg)
+      .slice()
+      .sort((a, b) => (b.mv - a.mv) || (b.votes - a.votes));
+    const mvTbl = bc.hasMv && (rr.mvRanked || []).length > 0 ? `
+      <div class="space-y-1">
+        <div class="text-[10.5px] font-extrabold text-slate-300 uppercase tracking-wide">🏛️ Bölge TBMM Dağılımı</div>
+        <table class="w-full text-[11px] tabular-nums border-collapse">
+          <thead>
+            <tr class="text-[9.5px] text-slate-400 border-b border-slate-800 uppercase">
+              <th class="py-1 text-left">Parti</th>
+              <th class="py-1 text-right">Oy</th>
+              <th class="py-1 text-right">MV</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/70">
+            ${rr.mvRanked.slice(0, 10).map((r) => `
+              <tr>
+                <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.short)}</span></td>
+                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+                <td class="py-1 text-right font-black text-amber-300">${r.seats > 0 ? r.seats : '—'}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    ` : '';
+    const cbTbl = bc.hasCb && (rr.cbRanked || []).length > 0 ? `
+      <div class="space-y-1">
+        <div class="text-[10.5px] font-extrabold text-slate-300 uppercase tracking-wide">🗳️ Bölge Cumhurbaşkanlığı</div>
+        <table class="w-full text-[11px] tabular-nums border-collapse">
+          <thead>
+            <tr class="text-[9.5px] text-slate-400 border-b border-slate-800 uppercase">
+              <th class="py-1 text-left">Aday</th>
+              <th class="py-1 text-right">Oy Oranı</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/70">
+            ${rr.cbRanked.map((r) => `
+              <tr>
+                <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
+                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    ` : '';
+    const provBtnsHtml = regProvs.map((p) => {
+      const prMv = bc.hasMv ? frame.mv?.provinceResults?.[p.id] : null;
+      const prCb = !prMv && bc.hasCb ? frame.cb?.provinceResults?.[p.id] : null;
+      const pr = prMv || prCb;
+      let dotCol = '#475569';
+      if (!embargo.active && pr && pr.openedVotes > 1e-9 && pr.winnerId) {
+        dotCol = prMv ? (bc.partyById[pr.winnerId]?.color || '#64748b') : (bc.cbCandById[pr.winnerId]?.color || '#64748b');
+      }
+      return `<button type="button" data-en-insp-reg-prov="${p.id}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-sky-400 text-[10px] font-bold text-slate-200 transition">
+        <span class="w-2 h-2 rounded-full shrink-0" style="background:${dotCol}"></span>
+        <span>${enEscapeHtml(p.name)}</span>
+        ${bc.hasMv ? `<span class="text-slate-400 font-semibold">${p.mv}</span>` : ''}
+      </button>`;
+    }).join('');
+    const subTxt = embargo.active
+      ? `${rr.provCount} İl · Seçim Yasağı Aktif`
+      : `${rr.provCount} İl${bc.hasMv ? ` · ${rr.totalSeats} MV` : ''} · ${enFmtInt(rr.openedVotes)} açılan oy`;
+
+    panel.innerHTML = `
+      <div class="flex items-start justify-between gap-2 pb-2 border-b border-slate-800">
+        <div class="min-w-0">
+          <div class="text-sm font-extrabold text-white truncate flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${rr.color}"></span>
+            <span class="truncate">${enEscapeHtml(rr.id)} Bölgesi</span>
+          </div>
+          <div class="text-[11px] ${embargo.active ? 'text-amber-300' : 'text-slate-400'} tabular-nums">${enEscapeHtml(subTxt)}</div>
+        </div>
+        <button type="button" id="enInspectorBackAllRegBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← Tüm Bölgeler</button>
+      </div>
+      <div class="space-y-1 tabular-nums">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="text-slate-400 font-semibold">Açılan Sandık</span>
+          <span class="font-extrabold text-emerald-400">%${enFmtPct(rr.openPct, 1)}</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+          <div style="width:${Math.min(100, rr.openPct).toFixed(1)}%" class="h-full bg-emerald-500 transition-all duration-150"></div>
+        </div>
+      </div>
+      ${embargo.active
+        ? '<div class="rounded-lg bg-slate-900/80 border border-amber-500/30 p-3 text-xs text-amber-200 text-center">🔒 Seçim yayın yasağı kalkana kadar bu bölgenin oy ve sandalye verileri gizlenir.</div>'
+        : rr.openedVotes <= 1e-9
+          ? '<div class="text-xs text-slate-400 py-4 text-center">Bu bölgede henüz açılan sandık yok.</div>'
+          : `<div class="grid grid-cols-1 ${bc.hasMv && bc.hasCb ? 'md:grid-cols-2' : ''} gap-3">${mvTbl}${cbTbl}</div>`
+      }
+      <div class="pt-2 border-t border-slate-800 space-y-1.5">
+        <div class="text-[10px] font-bold uppercase tracking-wide text-slate-400">Bölgedeki İller (${regProvs.length}) — İlçeler için tıklayın</div>
+        <div class="flex flex-wrap gap-1">${provBtnsHtml}</div>
+      </div>
+    `;
+
+    panel.querySelector('#enInspectorBackAllRegBtn')?.addEventListener('click', enResetGeoRegionFocus);
+    panel.querySelectorAll('[data-en-insp-reg-prov]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pidBtn = Number(btn.getAttribute('data-en-insp-reg-prov'));
+        if (pidBtn) enSelectProvince(pidBtn, true);
+      });
+    });
+    return;
+  }
 
   let scopeTitle = `${prov.plate} ${prov.name}`;
   let scopeSub = bc.hasMv ? `${prov.mv} MV` : 'Cumhurbaşkanlığı';
@@ -7063,15 +8548,51 @@ function renderEnInspectorPanel(bc, frame) {
     </div>
   ` : '';
 
+  const regBadgeColor = EN_GEO_REGION_BY_ID[prov.region]?.color || '#94a3b8';
+  const regWaveVal = bc.regionalMeta?.effWaveByRegion?.[prov.region] || 0;
+  const regShockVal = bc.regionalMeta?.effShockByRegion?.[prov.region] || 0;
+  const shockPartyLbl = bc.partyById?.[bc.regionalMeta?.effShockPartyId]?.short || '';
+  const geoBadges = [`<span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-slate-800 border border-slate-700 text-slate-200 inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background:${regBadgeColor}"></span>${enEscapeHtml(prov.region || '—')}</span>`];
+  if (Math.abs(regWaveVal) >= 1) {
+    geoBadges.push(`<span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-sky-500/15 border border-sky-500/40 text-sky-300">Dalga ${regWaveVal > 0 ? '+' : ''}${regWaveVal}</span>`);
+  }
+  if (!embargo.active && Math.abs(regShockVal) >= 0.05) {
+    geoBadges.push(`<span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">${enEscapeHtml(shockPartyLbl)} ${regShockVal > 0 ? '+' : ''}${enFmtPct(regShockVal, 1)}p</span>`);
+  }
+
+  const provMetaObj = bc.provMetaById?.[pid];
+  const provDIndices = provMetaObj?.dIndices || [];
+  const curDistPos = distMeta ? provDIndices.indexOf(dIdx) : -1;
+  const distNavHtml = provDIndices.length > 0 ? `
+    <div class="flex items-center gap-1 pt-0.5">
+      <button type="button" id="enInspPrevDistBtn" title="Önceki İlçe" class="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10.5px] font-bold text-slate-200 shrink-0">‹</button>
+      <select id="enInspDistSelect" class="flex-1 min-w-0 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-bold text-white truncate" aria-label="İlçe gezintisi">
+        <option value="">İl Geneli (${provDIndices.length} İlçe)</option>
+        ${provDIndices.map((di) => {
+          const dItem = bc.districts[di];
+          const dOpenPct = ((frame.distOpenFrac?.[di] || 0) * 100);
+          return `<option value="${enEscapeHtml(dItem.id)}" ${dItem.id === distMeta?.id ? 'selected' : ''}>${enEscapeHtml(dItem.name)} (%${enFmtPct(dOpenPct, 0)})</option>`;
+        }).join('')}
+      </select>
+      <button type="button" id="enInspNextDistBtn" title="Sonraki İlçe" class="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10.5px] font-bold text-slate-200 shrink-0">›</button>
+    </div>
+  ` : '';
+
   panel.innerHTML = `
     <div class="flex items-start justify-between gap-2 pb-2 border-b border-slate-800">
       <div class="min-w-0">
         <div class="text-sm font-extrabold text-white truncate">${enEscapeHtml(scopeTitle)}</div>
         <div class="text-[11px] ${embargo.active ? 'text-amber-300' : 'text-slate-400'} tabular-nums">${enEscapeHtml(scopeSub)}</div>
+        <div class="flex flex-wrap gap-1 mt-1">${geoBadges.join('')}</div>
       </div>
-      ${distMeta ? '<button type="button" id="enInspectorBackProvBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← İl Geneli</button>' : ''}
+      ${distMeta
+        ? '<button type="button" id="enInspectorBackProvBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← İl Geneli</button>'
+        : focusGeoReg
+          ? `<button type="button" id="enInspectorBackGeoRegBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← ${enEscapeHtml(focusGeoReg)}</button>`
+          : ''}
     </div>
 
+    ${distNavHtml}
     ${scopeCallHtml}
 
     <div class="space-y-1 tabular-nums">
@@ -7096,6 +8617,28 @@ function renderEnInspectorPanel(bc, frame) {
   panel.querySelector('#enInspectorBackProvBtn')?.addEventListener('click', () => {
     enState.selectedDistrictId = null;
     renderElectionNightFrame();
+  });
+  panel.querySelector('#enInspectorBackGeoRegBtn')?.addEventListener('click', () => {
+    if (focusGeoReg) enSelectGeoRegion(focusGeoReg, true);
+  });
+  panel.querySelector('#enInspDistSelect')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (!val) {
+      enState.selectedDistrictId = null;
+      renderElectionNightFrame();
+    } else {
+      enSelectDistrict(pid, val);
+    }
+  });
+  panel.querySelector('#enInspPrevDistBtn')?.addEventListener('click', () => {
+    if (provDIndices.length === 0) return;
+    const prevIdx = curDistPos > 0 ? curDistPos - 1 : provDIndices.length - 1;
+    enSelectDistrict(pid, bc.districts[provDIndices[prevIdx]].id);
+  });
+  panel.querySelector('#enInspNextDistBtn')?.addEventListener('click', () => {
+    if (provDIndices.length === 0) return;
+    const nextIdx = curDistPos >= 0 && curDistPos + 1 < provDIndices.length ? curDistPos + 1 : 0;
+    enSelectDistrict(pid, bc.districts[provDIndices[nextIdx]].id);
   });
   panel.querySelectorAll('.en-reg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -7154,7 +8697,9 @@ function renderElectionNightTableOnly(frameInput = null, forceRender = false) {
   const nowMs = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   const isContinuousPlaying = enState.isPlaying && enState.updateMode === 'continuous';
   const curU = isContinuousPlaying ? enState.continuousPos : enState.dataPos;
-  const stateSig = `${bc.id}|${embargo.active ? 'ban' : 'open'}|${enState.selectedProvinceId || ''}|${enState.tableSearch}|${enState.tableFilter}`;
+  const isDistLevel = enState.tableLevel === 'district';
+  const regFilter = enState.tableRegionFilter || 'all';
+  const stateSig = `${bc.id}|${embargo.active ? 'ban' : 'open'}|${isDistLevel ? 'dist' : 'prov'}|${regFilter}|${enState.selectedProvinceId || ''}|${enState.selectedDistrictId || ''}|${enState.tableSearch}|${enState.tableFilter}`;
   if (!forceRender && isContinuousPlaying && bodyEl.__lastStateSig === stateSig && (nowMs - enTableLastRenderMs < 160) && curU < 1 - 1e-6) {
     return;
   }
@@ -7166,32 +8711,108 @@ function renderElectionNightTableOnly(frameInput = null, forceRender = false) {
   enTableLastRenderMs = nowMs;
   bodyEl.__lastStateSig = stateSig;
 
-  const headKey = isMv ? 'mv' : 'cb';
+  const titleEl = document.getElementById('enTableTitle');
+  if (titleEl) {
+    titleEl.textContent = isDistLevel ? '973 İlçe Canlı Yayın Tablosu' : '81 İl Canlı Yayın Tablosu';
+  }
+  const allOptEl = document.getElementById('enTableFilterAllOpt');
+  if (allOptEl) {
+    allOptEl.textContent = isDistLevel ? `Tüm İlçeler (${bc.districts.length})` : 'Tüm İller (81)';
+  }
+
+  const headKey = `${isMv ? 'mv' : 'cb'}_${isDistLevel ? 'dist' : 'prov'}`;
   if (headEl.__lastHeadSig !== headKey) {
     headEl.__lastHeadSig = headKey;
     headEl.innerHTML = `
       <tr>
-        <th class="py-1.5 px-2">İl</th>
+        <th class="py-1.5 px-2">${isDistLevel ? 'İlçe (İl)' : 'İl'}</th>
         <th class="py-1.5 px-2 text-right">Sandık</th>
         <th class="py-1.5 px-2">1. ${isMv ? 'Parti' : 'Aday'}</th>
         <th class="py-1.5 px-2 text-right">1. Oy</th>
         <th class="py-1.5 px-2">2. ${isMv ? 'Parti' : 'Aday'}</th>
         <th class="py-1.5 px-2 text-right">2. Oy</th>
-        ${isMv ? '<th class="py-1.5 px-2 text-right">MV</th>' : ''}
+        ${isMv ? `<th class="py-1.5 px-2 text-right">${isDistLevel ? 'Fark' : 'MV'}</th>` : ''}
       </tr>
     `;
   }
 
   const q = typeof normalizeTrName === 'function' ? normalizeTrName(enState.tableSearch) : enState.tableSearch.toLowerCase();
+  const countBadgeEl = document.getElementById('enTableCountBadge');
+
+  if (isDistLevel) {
+    const MAX_DIST_ROWS = 250;
+    const rows = [];
+    let matchCount = 0;
+    for (let i = 0; i < bc.districts.length; i++) {
+      const d = bc.districts[i];
+      if (regFilter !== 'all' && d.region !== regFilter) continue;
+      const r = data.distResults[i];
+      if (!r) continue;
+      const dOpenPct = (r.openFrac || 0) * 100;
+      if (enState.tableFilter === 'open' && r.openedVotes <= 1e-9) continue;
+      if (enState.tableFilter === 'done' && dOpenPct < 99.9) continue;
+      if (!embargo.active && enState.tableFilter === 'flipped' && (!isMv || !r.flipped)) continue;
+      if (q) {
+        const hay = typeof normalizeTrName === 'function' ? normalizeTrName(`${d.name} ${d.provName} ${d.region}`) : `${d.name} ${d.provName} ${d.region}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      matchCount++;
+      if (rows.length >= MAX_DIST_ROWS) continue;
+
+      const isSelDist = d.id === enState.selectedDistrictId;
+      if (embargo.active) {
+        rows.push(`
+          <tr data-en-tprov="${d.provId}" data-en-tdist="${enEscapeHtml(d.id)}" class="cursor-pointer hover:bg-slate-800/60 ${isSelDist ? 'bg-slate-800/80' : ''}">
+            <td class="py-1.5 px-2 whitespace-nowrap"><span class="font-bold text-white">${enEscapeHtml(d.name)}</span> <span class="text-[10px] text-slate-400">(${enEscapeHtml(d.provName)})</span></td>
+            <td class="py-1.5 px-2 text-right font-semibold ${dOpenPct >= 99.9 ? 'text-emerald-400' : dOpenPct > 0 ? 'text-sky-300' : 'text-slate-500'}">%${enFmtPct(dOpenPct, 1)}</td>
+            <td class="py-1.5 px-2 text-amber-300/90 font-semibold">🔒 Gizli</td>
+            <td class="py-1.5 px-2 text-right text-slate-400">—</td>
+            <td class="py-1.5 px-2 text-slate-400">—</td>
+            <td class="py-1.5 px-2 text-right text-slate-400">—</td>
+            ${isMv ? '<td class="py-1.5 px-2 text-right text-slate-400">—</td>' : ''}
+          </tr>
+        `);
+        continue;
+      }
+
+      const r0 = r.ranked?.[0];
+      const r1 = r.ranked?.[1];
+      const isOpened = r.openedVotes > 1e-9;
+      const w0Name = !isOpened ? '—' : isMv ? (bc.partyById[r0?.id]?.short || '—') : (r0?.cand?.name || '—');
+      const w0Col = !isOpened ? '#475569' : isMv ? (bc.partyById[r0?.id]?.color || '#94a3b8') : (r0?.cand?.color || '#94a3b8');
+      const w1Name = !isOpened ? '—' : isMv ? (bc.partyById[r1?.id]?.short || '—') : (r1?.cand?.name || '—');
+      const marginTxt = isOpened && r0 && r1 ? `+${enFmtPct(Math.max(0, (r0.val || 0) - (r1.val || 0)), 1)}p` : '—';
+
+      rows.push(`
+        <tr data-en-tprov="${d.provId}" data-en-tdist="${enEscapeHtml(d.id)}" class="cursor-pointer hover:bg-slate-800/60 ${isSelDist ? 'bg-slate-800/80' : ''}">
+          <td class="py-1.5 px-2 whitespace-nowrap"><span class="font-bold text-white">${enEscapeHtml(d.name)}</span> <span class="text-[10px] text-slate-400">(${enEscapeHtml(d.provName)})</span>${isMv && r.flipped ? ' <span class="text-[9.5px] text-rose-300" title="2023’e göre el değiştirdi">🔄</span>' : ''}</td>
+          <td class="py-1.5 px-2 text-right font-semibold ${dOpenPct >= 99.9 ? 'text-emerald-400' : dOpenPct > 0 ? 'text-sky-300' : 'text-slate-500'}">%${enFmtPct(dOpenPct, 1)}</td>
+          <td class="py-1.5 px-2 font-bold text-white"><span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:${w0Col}"></span>${enEscapeHtml(w0Name)}</span></td>
+          <td class="py-1.5 px-2 text-right font-extrabold text-white">${isOpened ? `%${enFmtPct(r0?.val || 0, 2)}` : '—'}</td>
+          <td class="py-1.5 px-2 text-slate-300">${enEscapeHtml(w1Name)}</td>
+          <td class="py-1.5 px-2 text-right text-slate-300">${isOpened ? `%${enFmtPct(r1?.val || 0, 2)}` : '—'}</td>
+          ${isMv ? `<td class="py-1.5 px-2 text-right text-[10.5px] text-sky-300 font-bold">${marginTxt}</td>` : ''}
+        </tr>
+      `);
+    }
+    if (matchCount > MAX_DIST_ROWS) {
+      rows.push(`<tr><td colspan="7" class="py-2 px-2 text-center text-[10.5px] text-slate-400 bg-slate-900/60">İlk ${MAX_DIST_ROWS} / ${matchCount} ilçe gösteriliyor — daraltmak için bölge veya arama filtresini kullanın.</td></tr>`);
+    }
+    if (countBadgeEl) countBadgeEl.textContent = `${matchCount} ilçe`;
+    bodyEl.innerHTML = rows.join('') || '<tr><td colspan="7" class="py-4 text-center text-slate-400">Eşleşen ilçe bulunamadı.</td></tr>';
+    return;
+  }
+
   const rows = [];
   for (const prov of PROVINCES) {
+    if (regFilter !== 'all' && prov.region !== regFilter) continue;
     const r = data.provinceResults[prov.id];
     if (!r) continue;
     if (enState.tableFilter === 'open' && r.openedVotes <= 1e-9) continue;
     if (enState.tableFilter === 'done' && r.openPct < 99.9) continue;
     if (!embargo.active && enState.tableFilter === 'flipped' && (!isMv || !r.flipped)) continue;
     if (q) {
-      const hay = typeof normalizeTrName === 'function' ? normalizeTrName(`${prov.plate} ${prov.name}`) : `${prov.plate} ${prov.name}`.toLowerCase();
+      const hay = typeof normalizeTrName === 'function' ? normalizeTrName(`${prov.plate} ${prov.name} ${prov.region || ''}`) : `${prov.plate} ${prov.name} ${prov.region || ''}`.toLowerCase();
       if (!hay.includes(q)) continue;
     }
     if (embargo.active) {
@@ -7233,6 +8854,7 @@ function renderElectionNightTableOnly(frameInput = null, forceRender = false) {
     `);
   }
 
+  if (countBadgeEl) countBadgeEl.textContent = `${rows.length} il`;
   bodyEl.innerHTML = rows.join('') || '<tr><td colspan="7" class="py-4 text-center text-slate-400">Eşleşen il bulunamadı.</td></tr>';
 }
 
