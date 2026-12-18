@@ -283,6 +283,35 @@
       </div>
     </section>
 
+    <!-- ETKİLEŞİMLİ KOALİSYON KURUCU (O AN SİMÜLE EDİLEN TBMM SONUCU) -->
+    <section id="simCoalitionBuilderSection" class="ui-card p-4 space-y-3" aria-label="TBMM Koalisyon Kurucu">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <h2 class="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span>
+            <span>Koalisyon Kurucu (301 / 360 / 400)</span>
+          </h2>
+          <span id="simCoalitionSummaryPill" class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200/90 text-[11px] font-extrabold tabular-nums">—</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <button id="simCoalitionLeaderBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold border border-slate-200/90 transition">
+            1. Parti
+          </button>
+          <button id="simCoalitionClearBtn" type="button" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 font-bold border border-slate-200/90 transition">
+            Temizle
+          </button>
+          <button id="simCoalitionToggleBtn" type="button" aria-expanded="true" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-bold border border-slate-200/90 transition">
+            ▲ Daralt
+          </button>
+        </div>
+      </div>
+
+      <div id="simCoalitionBody" class="space-y-3 pt-2.5 border-t border-slate-100">
+        <!-- JS ile doldurulur -->
+      </div>
+    </section>
+
     <!-- ÜST ÖZET KARTLARI: CUMHURBAŞKANLIĞI SEÇİMİ (%50 + 1) + KPI KARTLARI -->
     <section id="presidentialTopSection" class="grid grid-cols-1 xl:grid-cols-12 gap-4">
       <!-- CB Oy Dağılım Kartı -->
@@ -960,6 +989,9 @@
                   </button>
                   <button type="button" data-map-mode="party" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
                     Tek Parti
+                  </button>
+                  <button type="button" data-map-mode="partyDelta" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
+                    Oy Değişimi
                   </button>
                   <button type="button" data-map-mode="alliance" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
                     İttifak

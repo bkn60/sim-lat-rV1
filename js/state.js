@@ -85,8 +85,8 @@ const state = {
   mcIpfEnabled: true,       // Monte Carlo olasılık analizi IPF (RAS) ulusal dengeleme
   simSeed: 20230514,      // Deterministik PRNG tohumu
   drawCount: 0,
-  mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'alliance'
-  mapPartyId: 'akp',      // Tek parti ana haritada seçili parti
+  mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'turnout'
+  mapPartyId: 'akp',      // Tek parti / oy değişimi ana haritada seçili parti
   mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
   seatDotSize: 'md',      // 'off' | 'sm' | 'md' | 'lg'
   showLabels: false,
@@ -98,6 +98,8 @@ const state = {
   sim: null,
   simHasRun: false, // Simüle Et'e en az bir kez basıldı mı
   simDirty: true,   // Ayarlar son hesaplamadan sonra değişti mi
+  simCoalitionPartyIds: null, // Simülasyon içi koalisyon kurucuda seçili partiler (null -> lider parti)
+  simCoalitionOpen: true,     // Koalisyon kurucu kartı açık/kapalı
 };
 
 

@@ -165,6 +165,106 @@ function computeDistrictMapPartyStats(distSim, partyId) {
   };
 }
 
+function buildPartyDeltaColorScale(minVal, maxVal) {
+  const maxAbs = Math.max(0.25, Math.abs(Number(minVal) || 0), Math.abs(Number(maxVal) || 0));
+  const negInterp = d3.interpolateRgbBasis(['#991b1b', '#ef4444', '#fca5a5', '#f8fafc']);
+  const posInterp = d3.interpolateRgbBasis(['#f8fafc', '#6ee7b7', '#10b981', '#047857']);
+  const gradientCss = 'linear-gradient(90deg, #991b1b 0%, #ef4444 25%, #f8fafc 50%, #10b981 75%, #047857 100%)';
+
+  const colorFor = (deltaVal) => {
+    const d = Number(deltaVal) || 0;
+    if (Math.abs(d) < 0.01) return '#f8fafc';
+    if (d < 0) {
+      const t = Math.min(1, Math.abs(d) / maxAbs);
+      return negInterp(1 - t);
+    }
+    const t = Math.min(1, d / maxAbs);
+    return posInterp(t);
+  };
+
+  return { colorFor, gradientCss, minVal, maxVal, maxAbs };
+}
+
+function computeMainMapPartyDeltaStats(sim, partyId, isDistrictLevel) {
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+  let minLabel = '—';
+  let maxLabel = '—';
+  let gainCount = 0;
+  let lossCount = 0;
+  let totalCount = 0;
+
+  if (isDistrictLevel) {
+    const demos = sim.districtDemos || {};
+    for (const pk of Object.keys(demos)) {
+      const dSim = demos[pk];
+      const provShort = dSim.provName || '';
+      for (const dist of dSim.districts || []) {
+        const res = dSim.districtResults[dist.id];
+        if (!res) continue;
+        totalCount += 1;
+        const baseVal = res.effBase?.[partyId] ?? dist.base?.[partyId] ?? 0;
+        const diff = (res.simVotes[partyId] || 0) - baseVal;
+        if (diff > 0.01) gainCount += 1;
+        else if (diff < -0.01) lossCount += 1;
+        if (diff < minVal) {
+          minVal = diff;
+          minLabel = `${dist.name} (${provShort})`;
+        }
+        if (diff > maxVal) {
+          maxVal = diff;
+          maxLabel = `${dist.name} (${provShort})`;
+        }
+      }
+    }
+  } else {
+    for (const prov of PROVINCES) {
+      const res = sim.provinceResults[prov.id];
+      if (!res) continue;
+      totalCount += 1;
+      const baseVal = res.effBase?.[partyId] ?? prov.base?.[partyId] ?? 0;
+      const diff = (res.simVotes[partyId] || 0) - baseVal;
+      if (diff > 0.01) gainCount += 1;
+      else if (diff < -0.01) lossCount += 1;
+      if (diff < minVal) {
+        minVal = diff;
+        minLabel = prov.name;
+      }
+      if (diff > maxVal) {
+        maxVal = diff;
+        maxLabel = prov.name;
+      }
+    }
+  }
+
+  if (!Number.isFinite(minVal)) minVal = 0;
+  if (!Number.isFinite(maxVal)) maxVal = 0;
+
+  let natBase = 0;
+  if (typeof computeEffectiveNationalBase === 'function') {
+    natBase = computeEffectiveNationalBase()[partyId] || 0;
+  } else {
+    natBase = NATIONAL_2023_BASE?.[partyId] || 0;
+  }
+  const natSim = sim.weightedNational?.[partyId] || 0;
+
+  return {
+    partyId,
+    party: PARTY_MAP[partyId] || PARTIES[0],
+    minVal,
+    maxVal,
+    minLabel,
+    maxLabel,
+    gainCount,
+    lossCount,
+    totalCount,
+    nationalPct: natSim,
+    nationalBasePct: natBase,
+    nationalDiff: natSim - natBase,
+    totalSeats: sim.seatsTotal?.[partyId] || 0,
+  };
+}
+
 /*************************************************************************
  * 7C. İTTİFAK BAZLI HARİTA (BLOK KAZANANI & TEK İTTİFAK CHOROPLETH)
  *************************************************************************/
@@ -964,12 +1064,17 @@ function updateMapVisualsBase() {
   }
 
   const isPartyMode = state.mapMode === 'party';
+  const isPartyDeltaMode = state.mapMode === 'partyDelta';
   const isAllianceMode = state.mapMode === 'alliance';
   const activeList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
   const activePartyId = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
   const partyStats = isPartyMode ? computeMainMapPartyStats(sim, activePartyId, isDistrictLevel) : null;
   const partyScale = isPartyMode
     ? buildPartyColorScale(partyStats.party.color, partyStats.minVal, partyStats.maxVal)
+    : null;
+  const deltaStats = isPartyDeltaMode ? computeMainMapPartyDeltaStats(sim, activePartyId, isDistrictLevel) : null;
+  const deltaScale = isPartyDeltaMode
+    ? buildPartyDeltaColorScale(deltaStats.minVal, deltaStats.maxVal)
     : null;
 
   const allianceStats = isAllianceMode
@@ -1004,6 +1109,10 @@ function updateMapVisualsBase() {
         if (isPartyMode) {
           return partyScale.colorFor(res.simVotes[activePartyId] || 0);
         }
+        if (isPartyDeltaMode) {
+          const baseVal = res.effBase?.[activePartyId] ?? res.district?.base?.[activePartyId] ?? 0;
+          return deltaScale.colorFor((res.simVotes[activePartyId] || 0) - baseVal);
+        }
         if (isAllianceMode && allianceStats) {
           if (allianceStats.focusBlock) {
             const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (res.simVotes[m] || 0), 0);
@@ -1024,7 +1133,7 @@ function updateMapVisualsBase() {
         const distSim = sim.districtDemos?.[pid];
         const res = distSim?.districtResults?.[did];
         if (!res) return 0.5;
-        if (isPartyMode) {
+        if (isPartyMode || isPartyDeltaMode) {
           return 0.96;
         }
         if (isAllianceMode && allianceStats) {
@@ -1070,6 +1179,9 @@ function updateMapVisualsBase() {
     if (badge) {
       if (isPartyMode) {
         badge.textContent = `973 İlçe · ${partyStats.party.short} Oy Dağılımı (%${partyStats.minVal.toFixed(1)} – %${partyStats.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`;
+      } else if (isPartyDeltaMode) {
+        const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
+        badge.textContent = `973 İlçe · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan) · Yakınlaştırma: Fare Tekerleği`;
       } else if (isAllianceMode && allianceStats) {
         badge.textContent = allianceStats.focusBlock
           ? `973 İlçe · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceStats.minVal.toFixed(1)} – %${allianceStats.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`
@@ -1094,6 +1206,10 @@ function updateMapVisualsBase() {
         if (isPartyMode) {
           return partyScale.colorFor(res.simVotes[activePartyId] || 0);
         }
+        if (isPartyDeltaMode) {
+          const baseVal = res.effBase?.[activePartyId] ?? res.province?.base?.[activePartyId] ?? 0;
+          return deltaScale.colorFor((res.simVotes[activePartyId] || 0) - baseVal);
+        }
         if (isAllianceMode && allianceStats) {
           if (allianceStats.focusBlock) {
             const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (res.simVotes[m] || 0), 0);
@@ -1114,7 +1230,7 @@ function updateMapVisualsBase() {
         if (zoomedPid && pid !== zoomedPid) return 0.32;
         const res = sim.provinceResults[pid];
         if (!res) return 0.5;
-        if (isPartyMode) {
+        if (isPartyMode || isPartyDeltaMode) {
           return 0.96;
         }
         if (isAllianceMode && allianceStats) {
@@ -1162,6 +1278,10 @@ function updateMapVisualsBase() {
           if (isPartyMode) {
             return partyScale.colorFor(dRes.simVotes[activePartyId] || 0);
           }
+          if (isPartyDeltaMode) {
+            const baseVal = dRes.effBase?.[activePartyId] ?? dRes.district?.base?.[activePartyId] ?? 0;
+            return deltaScale.colorFor((dRes.simVotes[activePartyId] || 0) - baseVal);
+          }
           if (isAllianceMode && allianceStats) {
             if (allianceStats.focusBlock) {
               const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (dRes.simVotes[m] || 0), 0);
@@ -1179,7 +1299,7 @@ function updateMapVisualsBase() {
         (did) => {
           const dRes = distSim.districtResults[did];
           if (!dRes) return 0.5;
-          if (isPartyMode) return 0.96;
+          if (isPartyMode || isPartyDeltaMode) return 0.96;
           if (isAllianceMode && allianceStats) {
             if (allianceStats.focusBlock) return 0.96;
             const ev = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.effBase || dRes.district.base, null, allianceStats.ctx.blocks);
@@ -1236,7 +1356,7 @@ function updateMapVisualsBase() {
             for (let k = 0; k < s3; k++) seatsList.push({ color: blk.color, isMB: true });
           }
         } else {
-          const sortedParties = isPartyMode
+          const sortedParties = (isPartyMode || isPartyDeltaMode)
             ? PARTIES.filter((p) => p.id === activePartyId)
             : PARTIES.slice().sort((a, b) => (res.seats[b.id] || 0) - (res.seats[a.id] || 0));
           for (const p of sortedParties) {
@@ -1273,7 +1393,7 @@ function updateMapVisualsBase() {
         .attr('r', (d) => d.r)
         .attr('fill', (d) => d.color)
         .attr('stroke', (d) => (d.isMB ? '#0f172a' : '#ffffff'))
-        .attr('stroke-width', (d) => (d.isMB ? 1.65 : isPartyMode || (isAllianceMode && allianceStats?.focusBlock) ? 1.3 : 0.95));
+        .attr('stroke-width', (d) => (d.isMB ? 1.65 : isPartyMode || isPartyDeltaMode || (isAllianceMode && allianceStats?.focusBlock) ? 1.3 : 0.95));
     } else {
       mapRuntime.dotsG.style('display', 'none');
     }
@@ -1287,6 +1407,9 @@ function updateMapVisualsBase() {
         badge.textContent = `${zp.plate} ${zp.name} (${dCnt} İlçe · ${srcTxt}) · Başka ile tıklayarak geçiş yapın`;
       } else if (isPartyMode) {
         badge.textContent = `81 İl · ${partyStats.party.short} Oy Dağılımı (%${partyStats.minVal.toFixed(1)} – %${partyStats.maxVal.toFixed(1)})`;
+      } else if (isPartyDeltaMode) {
+        const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
+        badge.textContent = `81 İl · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan)`;
       } else if (isAllianceMode && allianceStats) {
         badge.textContent = allianceStats.focusBlock
           ? `81 İl · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceStats.minVal.toFixed(1)} – %${allianceStats.maxVal.toFixed(1)})`
@@ -1690,7 +1813,8 @@ function showMapTooltip(event, provId) {
     : 'Tıklayarak hesaplama kanıtını açın';
 
   let partyFocusHtml = '';
-  if (state.mapMode === 'party' && PARTY_MAP[state.mapPartyId]) {
+  if ((state.mapMode === 'party' || state.mapMode === 'partyDelta') && PARTY_MAP[state.mapPartyId]) {
+    const isDelta = state.mapMode === 'partyDelta';
     const fp = PARTY_MAP[state.mapPartyId];
     const rankIdx = res.ranked.findIndex((r) => r.id === fp.id);
     const rItem = rankIdx >= 0 ? res.ranked[rankIdx] : { val: 0, base: 0, diff: 0 };
@@ -1710,8 +1834,13 @@ function showMapTooltip(event, provId) {
           <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-slate-200">${rankIdx + 1}. Parti · ${seatTxt}</span>
         </div>
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-base font-black text-white">%${rItem.val.toFixed(2)}</span>
-          <span class="text-[11px] font-semibold ${fDiffClr}">2023: %${rItem.base.toFixed(2)} (${fSign}${rItem.diff.toFixed(2)})</span>
+          ${
+            isDelta
+              ? `<span class="text-base font-black ${fDiffClr}">${fSign}${rItem.diff.toFixed(2)} puan</span>
+                 <span class="text-[11px] font-semibold text-slate-200">%${rItem.base.toFixed(2)} → %${rItem.val.toFixed(2)}</span>`
+              : `<span class="text-base font-black text-white">%${rItem.val.toFixed(2)}</span>
+                 <span class="text-[11px] font-semibold ${fDiffClr}">2023: %${rItem.base.toFixed(2)} (${fSign}${rItem.diff.toFixed(2)})</span>`
+          }
         </div>
       </div>
     `;
@@ -1941,7 +2070,8 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
   const activeMode = state.mapMode;
   const activePid = state.mapPartyId;
   let partyFocusHtml = '';
-  if (activeMode === 'party' && PARTY_MAP[activePid]) {
+  if ((activeMode === 'party' || activeMode === 'partyDelta') && PARTY_MAP[activePid]) {
+    const isDelta = activeMode === 'partyDelta';
     const fp = PARTY_MAP[activePid];
     const rankIdx = res.ranked.findIndex((r) => r.id === fp.id);
     const rItem = rankIdx >= 0 ? res.ranked[rankIdx] : { val: 0, base: 0, diff: 0 };
@@ -1958,8 +2088,13 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
           <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-slate-200">${rankIdx + 1}. Parti</span>
         </div>
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-base font-black text-white">%${rItem.val.toFixed(2)}</span>
-          <span class="text-[11px] font-semibold ${fDiffClr}">Baz: %${rItem.base.toFixed(2)} (${fSign}${rItem.diff.toFixed(2)})</span>
+          ${
+            isDelta
+              ? `<span class="text-base font-black ${fDiffClr}">${fSign}${rItem.diff.toFixed(2)} puan</span>
+                 <span class="text-[11px] font-semibold text-slate-200">%${rItem.base.toFixed(2)} → %${rItem.val.toFixed(2)}</span>`
+              : `<span class="text-base font-black text-white">%${rItem.val.toFixed(2)}</span>
+                 <span class="text-[11px] font-semibold ${fDiffClr}">Baz: %${rItem.base.toFixed(2)} (${fSign}${rItem.diff.toFixed(2)})</span>`
+          }
         </div>
       </div>
     `;

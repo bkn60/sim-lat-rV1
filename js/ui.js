@@ -3323,11 +3323,13 @@ function renderMainMapPartyLegend() {
   if (!sim || !legendEl) return;
 
   const isPartyMode = state.mapMode === 'party';
+  const isDeltaMode = state.mapMode === 'partyDelta';
+  const isPartyOrDelta = isPartyMode || isDeltaMode;
   const activeList = getActiveParties();
   const activePid = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
   const party = getPartyMeta(activePid);
 
-  if (wrapEl) wrapEl.classList.toggle('hidden', !isPartyMode);
+  if (wrapEl) wrapEl.classList.toggle('hidden', !isPartyOrDelta);
   if (dotEl && party) dotEl.style.background = party.color;
   if (selEl) {
     const listKey = activeList.map((p) => `${p.id}:${p.short}`).join('|');
@@ -3340,15 +3342,12 @@ function renderMainMapPartyLegend() {
     if (selEl.value !== activePid) selEl.value = activePid;
   }
 
-  if (!isPartyMode) {
+  if (!isPartyOrDelta) {
     legendEl.classList.add('hidden');
     return;
   }
 
   const isDistLevel = state.mapLevel === 'district';
-  const stats = computeMainMapPartyStats(sim, activePid, isDistLevel);
-  const scale = buildPartyColorScale(party.color, stats.minVal, stats.maxVal);
-  const midVal = (stats.minVal + stats.maxVal) / 2;
   const unitName = isDistLevel ? 'ilçe' : 'il';
 
   const quickPillsHtml = activeList.map((p) => {
@@ -3370,6 +3369,65 @@ function renderMainMapPartyLegend() {
   }).join('');
 
   legendEl.classList.remove('hidden');
+
+  if (isDeltaMode) {
+    const stats = computeMainMapPartyDeltaStats(sim, activePid, isDistLevel);
+    const scale = buildPartyDeltaColorScale(stats.minVal, stats.maxVal);
+    const fmtSigned = (v) => {
+      const n = Number(v || 0);
+      if (Math.abs(n) < 0.005) return '0.00';
+      return `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(2)}`;
+    };
+    const natDiffCls =
+      stats.nationalDiff > 0.005 ? 'text-emerald-700' : stats.nationalDiff < -0.005 ? 'text-rose-700' : 'text-slate-600';
+
+    legendEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200 font-extrabold text-slate-900">
+            <span class="w-2.5 h-2.5 rounded-full" style="background:${party.color}"></span>
+            <span>${escapeHtml(party.short)} Oy Değişimi</span>
+            <span class="${natDiffCls} font-extrabold">· Ulusal ${fmtSigned(stats.nationalDiff)} puan</span>
+            <span class="text-slate-500 font-semibold">(%${stats.nationalBasePct.toFixed(1)} → %${stats.nationalPct.toFixed(1)})</span>
+          </span>
+          <span class="text-slate-600">
+            Artan: <strong class="text-emerald-700">${stats.gainCount}</strong> · Düşen: <strong class="text-rose-700">${stats.lossCount}</strong> / ${stats.totalCount} ${unitName}
+          </span>
+          <span class="text-slate-300">|</span>
+          <span class="text-slate-600">
+            En çok artış: <strong class="text-emerald-700">${fmtSigned(stats.maxVal)}</strong> (${escapeHtml(stats.maxLabel)})
+          </span>
+          <span class="text-slate-600">
+            · En çok düşüş: <strong class="text-rose-700">${fmtSigned(stats.minVal)}</strong> (${escapeHtml(stats.minLabel)})
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2 min-w-[210px] sm:min-w-[260px]">
+          <span class="text-[10px] font-bold text-rose-700">−${scale.maxAbs.toFixed(1)}</span>
+          <div class="flex-1">
+            <div class="party-scale-bar w-full" style="background:${scale.gradientCss}"></div>
+            <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
+              <span>Düşüş</span>
+              <span>0 puan</span>
+              <span>Artış</span>
+            </div>
+          </div>
+          <span class="text-[10px] font-bold text-emerald-700">+${scale.maxAbs.toFixed(1)}</span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-200/70">
+        <span class="text-[10px] font-bold text-slate-500 mr-1">Parti Değiştir:</span>
+        ${quickPillsHtml}
+      </div>
+    `;
+    return;
+  }
+
+  const stats = computeMainMapPartyStats(sim, activePid, isDistLevel);
+  const scale = buildPartyColorScale(party.color, stats.minVal, stats.maxVal);
+  const midVal = (stats.minVal + stats.maxVal) / 2;
+
   legendEl.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-2">
@@ -4647,6 +4705,7 @@ function renderSummaryCards() {
     }
   }
   const isMapPartyMode = state.mapMode === 'party';
+  const isMapPartyDeltaMode = state.mapMode === 'partyDelta';
   const isMapAllianceMode = state.mapMode === 'alliance';
   const activeMapParty = PARTY_MAP[state.mapPartyId] || PARTIES[0];
   const focusedAllianceObj =
@@ -4690,7 +4749,9 @@ function renderSummaryCards() {
     if (mapTitleEl) {
       if (zoomedProvObj) {
         const dCnt = sim.districtDemos?.[zoomedPid]?.districts?.length || 0;
-        if (isMapPartyMode) {
+        if (isMapPartyDeltaMode) {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${activeMapParty.short} Oy Değişimi`;
+        } else if (isMapPartyMode) {
           mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${activeMapParty.short} Oy Dağılımı`;
         } else if (isMapAllianceMode) {
           mapTitleEl.textContent = focusedAllianceObj
@@ -4699,6 +4760,10 @@ function renderSummaryCards() {
         } else {
           mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe)`;
         }
+      } else if (isMapPartyDeltaMode) {
+        mapTitleEl.textContent = isDistLevel
+          ? `973 İlçe · ${activeMapParty.short} Oy Değişimi (2023 Bazına Göre)`
+          : `81 İl · ${activeMapParty.short} Oy Değişimi (2023 Bazına Göre)`;
       } else if (isMapPartyMode) {
         mapTitleEl.textContent = isDistLevel
           ? `973 İlçe · ${activeMapParty.short} Oy Dağılımı`
@@ -4720,6 +4785,10 @@ function renderSummaryCards() {
     if (mapSubEl) {
       if (zoomedProvObj) {
         mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçeye tıklayarak detay tablosunda seçebilir, başka ile tıklayarak geçiş yapabilirsiniz.`;
+      } else if (isMapPartyDeltaMode) {
+        mapSubEl.textContent = isDistLevel
+          ? `${activeMapParty.name} partisinin 973 ilçedeki oy değişimi (kırmızı: düşüş, yeşil: artış).`
+          : `${activeMapParty.name} partisinin 81 ildeki oy değişimi (kırmızı: düşüş, yeşil: artış).`;
       } else if (isMapPartyMode) {
         mapSubEl.textContent = isDistLevel
           ? `${activeMapParty.name} partisinin 973 ilçedeki oy yoğunluğu (açıktan koyuya). Bir ilçeye tıklayarak il detayını açabilirsiniz.`
@@ -4978,6 +5047,7 @@ function renderSummaryCards() {
 
   renderNationalVotesCard();
   renderMilliBakiyeInspector();
+  if (typeof renderSimCoalitionBuilder === 'function') renderSimCoalitionBuilder();
 }
 
 function renderNationalVotesCard() {
@@ -5054,7 +5124,10 @@ function renderNationalVotesCard() {
             ? `<span class="text-[9.5px] font-bold text-slate-600">${seats} MV</span>`
             : `<span class="text-[9.5px] text-slate-400">0 MV</span>`;
 
-      const isFocusedOnMap = state.electionView === 'parliament' && state.mapMode === 'party' && state.mapPartyId === p.id;
+      const isFocusedOnMap =
+        state.electionView === 'parliament' &&
+        (state.mapMode === 'party' || state.mapMode === 'partyDelta') &&
+        state.mapPartyId === p.id;
       return `
         <div
           data-national-party-card="${p.id}"
@@ -5569,7 +5642,7 @@ function renderMapSideResultsPanel() {
         const p = getPartyMeta(item.id);
         const sign = item.diff > 0.005 ? '+' : '';
         const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
-        const isFoc = state.mapMode === 'party' && state.mapPartyId === item.id;
+        const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
         return `
           <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
             <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
@@ -5640,7 +5713,7 @@ function renderMapSideResultsPanel() {
               ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
               : `<span class="font-black text-slate-950">${mv}</span>`
             : '<span class="text-slate-300">0</span>';
-        const isFoc = state.mapMode === 'party' && state.mapPartyId === item.id;
+        const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
         return `
           <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
             <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
@@ -5733,7 +5806,7 @@ function renderMapSideResultsPanel() {
             ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
             : `<span class="font-black text-slate-950">${mv}</span>`
           : '<span class="text-slate-300">0</span>';
-      const isFoc = state.mapMode === 'party' && state.mapPartyId === item.id;
+      const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
       return `
         <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
           <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
@@ -7059,3 +7132,329 @@ function renderDistrictDemoPanel() {
     });
   });
 }
+
+/*************************************************************************
+ * SİMÜLASYON İÇİ ETKİLEŞİMLİ KOALİSYON KURUCU (301 / 360 / 400)
+ *************************************************************************/
+function solveSimMinimalCoalitions(seatItems) {
+  const active = (seatItems || [])
+    .filter((it) => it.seats > 0 && it.id !== 'diger')
+    .slice(0, 16);
+  const N = active.length;
+  const min301 = [];
+  const min360 = [];
+  if (N === 0) return { min301, min360 };
+
+  const totalMasks = 1 << N;
+  const hits301 = [];
+  const hits360 = [];
+
+  for (let mask = 1; mask < totalMasks; mask++) {
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < N; i++) {
+      if (mask & (1 << i)) {
+        sum += active[i].seats;
+        count++;
+      }
+    }
+    if (sum >= 301) hits301.push({ mask, sum, count });
+    if (sum >= 360) hits360.push({ mask, sum, count });
+  }
+
+  const extractMinimal = (hits, limit) => {
+    hits.sort((a, b) => a.count - b.count || a.sum - b.sum);
+    const minimal = [];
+    for (const h of hits) {
+      let hasSmallerSubset = false;
+      for (const m of minimal) {
+        if ((h.mask & m.mask) === m.mask) {
+          hasSmallerSubset = true;
+          break;
+        }
+      }
+      if (!hasSmallerSubset) {
+        const members = [];
+        let pctSum = 0;
+        for (let i = 0; i < N; i++) {
+          if (h.mask & (1 << i)) {
+            members.push(active[i]);
+            pctSum += active[i].pct || 0;
+          }
+        }
+        minimal.push({ mask: h.mask, sum: h.sum, pctSum, count: h.count, members });
+        if (minimal.length >= limit * 4) break;
+      }
+    }
+    minimal.sort((a, b) => a.count - b.count || a.sum - b.sum);
+    return minimal.slice(0, limit);
+  };
+
+  return {
+    min301: extractMinimal(hits301, 4),
+    min360: extractMinimal(hits360, 3),
+  };
+}
+
+function renderSimCoalitionBuilder() {
+  const pillEl = document.getElementById('simCoalitionSummaryPill');
+  const bodyEl = document.getElementById('simCoalitionBody');
+  const toggleBtn = document.getElementById('simCoalitionToggleBtn');
+  if (!bodyEl) return;
+
+  const isOpen = state.simCoalitionOpen !== false;
+  bodyEl.classList.toggle('hidden', !isOpen);
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    toggleBtn.textContent = isOpen ? '▲ Daralt' : '▼ Aç';
+  }
+
+  const sim = state.sim;
+  const baseSeats = state.baseSeats || {};
+  if (!state.simHasRun || !sim) {
+    if (pillEl) {
+      pillEl.textContent = 'Simüle Et bekleniyor';
+      pillEl.className = 'px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200/90 text-[11px] font-bold tabular-nums';
+    }
+    bodyEl.innerHTML = `
+      <div class="px-3 py-3 rounded-[10px] bg-slate-50 border border-slate-200/90 text-xs text-slate-600">
+        Simülasyonu çalıştırdığınızda (<strong>▶ Simüle Et</strong>) burada meclisteki partilerden etkileşimli olarak 301 / 360 / 400 koalisyon senaryolarını kurabilirsiniz.
+      </div>
+    `;
+    return;
+  }
+
+  const natVotes = sim.seatWeightedNational || sim.weightedNational || {};
+  const seatsTotal = sim.seatsTotal || {};
+  const coalitionItems = PARTIES
+    .map((p) => {
+      const seats = seatsTotal[p.id] || 0;
+      const pct = natVotes[p.id] || 0;
+      const bSeats = baseSeats[p.id] || 0;
+      return {
+        id: p.id,
+        name: p.short,
+        fullName: p.name,
+        color: p.color,
+        seats,
+        pct,
+        baseSeats: bSeats,
+        seatDelta: seats - bSeats,
+      };
+    })
+    .filter((it) => it.seats > 0 || it.pct >= 0.5)
+    .sort((a, b) => b.seats - a.seats || b.pct - a.pct);
+
+  const byId = Object.fromEntries(coalitionItems.map((it) => [it.id, it]));
+  if (!Array.isArray(state.simCoalitionPartyIds)) {
+    const firstWithSeat = coalitionItems.find((it) => it.seats > 0) || coalitionItems[0];
+    state.simCoalitionPartyIds = firstWithSeat ? [firstWithSeat.id] : [];
+  } else {
+    state.simCoalitionPartyIds = state.simCoalitionPartyIds.filter((id) => Boolean(byId[id]));
+  }
+
+  const selSet = new Set(state.simCoalitionPartyIds);
+  const selected = coalitionItems.filter((it) => selSet.has(it.id));
+
+  let sumSeats = 0;
+  let sumBaseSeats = 0;
+  let sumPct = 0;
+  for (const it of selected) {
+    sumSeats += it.seats;
+    sumBaseSeats += it.baseSeats;
+    sumPct += it.pct;
+  }
+  const seatDelta = sumSeats - sumBaseSeats;
+
+  // 81 İl bazlı koalisyon birinciliği ve sandalye çoğunluğu
+  let provLeadCount = 0;
+  let provSeatMajCount = 0;
+  for (const prov of PROVINCES) {
+    const pr = sim.provinceResults?.[prov.id];
+    if (!pr || selSet.size === 0) continue;
+    let coalVote = 0;
+    let coalSeats = 0;
+    let bestOtherVote = 0;
+    for (const p of PARTIES) {
+      const v = pr.simVotes?.[p.id] || 0;
+      if (selSet.has(p.id)) {
+        coalVote += v;
+        coalSeats += pr.seats?.[p.id] || 0;
+      } else if (v > bestOtherVote) {
+        bestOtherVote = v;
+      }
+    }
+    if (coalVote > bestOtherVote) provLeadCount++;
+    if (coalSeats > prov.mv / 2) provSeatMajCount++;
+  }
+
+  const selectedNames = selected.map((it) => it.name).join(' + ');
+  if (pillEl) {
+    if (selected.length === 0) {
+      pillEl.textContent = 'Parti seçin';
+      pillEl.className = 'px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200/90 text-[11px] font-bold tabular-nums';
+    } else if (sumSeats >= 360) {
+      pillEl.textContent = `${selectedNames} · ${sumSeats} MV (360+ +${sumSeats - 360})`;
+      pillEl.className = 'px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-extrabold tabular-nums';
+    } else if (sumSeats >= 301) {
+      pillEl.textContent = `${selectedNames} · ${sumSeats} MV (301+ +${sumSeats - 301})`;
+      pillEl.className = 'px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-300 text-[11px] font-extrabold tabular-nums';
+    } else {
+      pillEl.textContent = `${selectedNames} · ${sumSeats} MV (301'e ${301 - sumSeats} eksik)`;
+      pillEl.className = 'px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-extrabold tabular-nums';
+    }
+  }
+
+  if (!isOpen) return;
+
+  const badgeSpec = [
+    { target: 301, label: '301 Salt Çoğunluk' },
+    { target: 360, label: '360 Referandum' },
+    { target: 400, label: '400 Anayasa' },
+  ];
+  const badgesHtml = badgeSpec
+    .map((t) => {
+      const ok = sumSeats >= t.target;
+      const diff = sumSeats - t.target;
+      const cls = ok
+        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+        : 'bg-slate-50 text-slate-600 border-slate-200';
+      const sub = ok ? `+${diff} fazla ✓` : `${Math.abs(diff)} eksik`;
+      return `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-bold ${cls}">
+          <span>${t.label}</span>
+          <span class="font-extrabold">${sub}</span>
+        </span>
+      `;
+    })
+    .join('');
+
+  const segs = selected
+    .filter((it) => it.seats > 0)
+    .map((it) => {
+      const w = (it.seats / 600) * 100;
+      return `<div style="width:${w.toFixed(3)}%;background:${it.color}" class="h-full flex items-center justify-center text-[10px] font-black text-white border-r border-white/25 overflow-hidden" title="${escapeHtml(it.name)}: ${it.seats} MV">${w >= 5.5 ? `${escapeHtml(it.name)} ${it.seats}` : ''}</div>`;
+    })
+    .join('');
+
+  const chipsHtml = coalitionItems
+    .map((it) => {
+      const on = selSet.has(it.id);
+      const zeroSeat = it.seats <= 0;
+      const dStr = it.seatDelta === 0 ? '0' : `${it.seatDelta > 0 ? '+' : '−'}${Math.abs(it.seatDelta)}`;
+      const dCls = it.seatDelta > 0 ? 'text-emerald-600' : it.seatDelta < 0 ? 'text-rose-600' : 'text-slate-400';
+      return `
+        <button
+          type="button"
+          data-sim-coal-party="${it.id}"
+          aria-pressed="${on ? 'true' : 'false'}"
+          class="text-left px-2.5 py-2 rounded-xl border transition flex flex-col gap-0.5 ${
+            on
+              ? 'bg-slate-900 text-white border-slate-900 shadow-xs ring-2 ring-indigo-400/50'
+              : zeroSeat
+                ? 'bg-slate-50/70 text-slate-400 border-slate-200/80 hover:bg-white hover:text-slate-700'
+                : 'bg-white text-slate-900 border-slate-200/90 hover:border-indigo-400 hover:bg-indigo-50/30'
+          }"
+        >
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="inline-flex items-center gap-1.5 font-extrabold text-xs min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${it.color}"></span>
+              <span class="truncate">${escapeHtml(it.name)}</span>
+            </span>
+            <span class="text-[10px] font-bold ${on ? 'text-indigo-200' : 'text-slate-400'}">${on ? '✓' : '+'}</span>
+          </div>
+          <div class="flex items-baseline justify-between gap-1">
+            <span class="text-sm font-black tabular-nums">${it.seats} MV</span>
+            <span class="text-[10px] font-bold ${on ? 'text-slate-300' : dCls}">${dStr}</span>
+          </div>
+          <div class="text-[10px] ${on ? 'text-slate-300' : 'text-slate-500'}">%${it.pct.toFixed(1)} oy</div>
+        </button>
+      `;
+    })
+    .join('');
+
+  const { min301, min360 } = solveSimMinimalCoalitions(coalitionItems);
+  const renderPresetList = (list, emptyText) => {
+    if (!list.length) return `<div class="text-[11px] text-slate-400 py-1">${emptyText}</div>`;
+    return list
+      .map((sol) => {
+        const ids = sol.members.map((m) => m.id).join(',');
+        const badges = sol.members
+          .map(
+            (m) => `
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10.5px] font-bold text-slate-800">
+                <span class="w-2 h-2 rounded-full" style="background:${m.color}"></span>
+                <span>${escapeHtml(m.name)} (${m.seats})</span>
+              </span>
+            `
+          )
+          .join('');
+        return `
+          <button type="button" data-sim-coal-preset="${ids}" class="w-full text-left p-2 rounded-lg bg-slate-50 hover:bg-indigo-50/70 border border-slate-200/90 hover:border-indigo-300 transition flex items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1 min-w-0">${badges}</div>
+            <div class="text-right shrink-0 tabular-nums">
+              <div class="font-black text-slate-900 text-xs">${sol.sum} MV</div>
+              <div class="text-[10px] text-slate-500">%${sol.pctSum.toFixed(1)}</div>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+  };
+
+  const seatDeltaText = seatDelta === 0 ? '2023 ile aynı' : `2023 bazına göre ${seatDelta > 0 ? '+' : '−'}${Math.abs(seatDelta)} MV`;
+  const seatDeltaCls = seatDelta > 0 ? 'text-emerald-700' : seatDelta < 0 ? 'text-rose-700' : 'text-slate-500';
+
+  bodyEl.innerHTML = `
+    <div class="ui-subcard p-3.5 space-y-2.5 tabular-nums">
+      <div class="flex flex-wrap items-end justify-between gap-2">
+        <div class="flex flex-wrap items-baseline gap-2.5">
+          <span class="text-xl sm:text-2xl font-black text-slate-900 leading-none">${sumSeats} / 600 MV</span>
+          <span class="text-xs font-bold text-slate-600">%${sumPct.toFixed(1)} Ulusal Oy</span>
+          <span class="text-xs font-extrabold ${seatDeltaCls}">${seatDeltaText}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">${badgesHtml}</div>
+      </div>
+
+      <div class="relative pt-4 pb-0.5">
+        <div class="w-full h-6 rounded-lg bg-slate-200/80 border border-slate-300/80 overflow-hidden flex">${segs}</div>
+        <div class="absolute top-0 bottom-0 w-0.5 bg-slate-900 pointer-events-none" style="left:50.167%">
+          <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-slate-800 bg-white/95 px-1 rounded border border-slate-300">301</span>
+        </div>
+        <div class="absolute top-0 bottom-0 w-0.5 bg-indigo-600 pointer-events-none" style="left:60%">
+          <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-indigo-700 bg-white/95 px-1 rounded border border-indigo-200">360</span>
+        </div>
+        <div class="absolute top-0 bottom-0 w-0.5 bg-emerald-600 pointer-events-none" style="left:66.667%">
+          <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-emerald-700 bg-white/95 px-1 rounded border border-emerald-200">400</span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-200/70">
+        <span>Seçili Blok: <strong class="text-slate-900">${selected.length > 0 ? escapeHtml(selectedNames) : 'Seçim yapılmadı'}</strong></span>
+        <span>81 İlde Blok Çoğunluğu: <strong class="text-slate-900">${provLeadCount}</strong> ilde 1. sıra · <strong class="text-slate-900">${provSeatMajCount}</strong> ilde MV çoğunluğu</span>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2 tabular-nums">
+      ${chipsHtml}
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      <div class="ui-inner-card p-3 space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold text-slate-900">✓ En Az Partili 301+ Kombinasyonları</span>
+          <span class="text-[10px] text-slate-500">Tıklayınca uygular</span>
+        </div>
+        <div class="space-y-1.5">${renderPresetList(min301, 'Meclisteki mevcut partilerle 301+ kombinasyonu oluşmadı.')}</div>
+      </div>
+      <div class="ui-inner-card p-3 space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold text-slate-900">⚖️ En Az Partili 360+ Kombinasyonları</span>
+          <span class="text-[10px] text-slate-500">Tıklayınca uygular</span>
+        </div>
+        <div class="space-y-1.5">${renderPresetList(min360, 'Meclisteki mevcut partilerle 360+ kombinasyonu oluşmadı.')}</div>
+      </div>
+    </div>
+  `;
+}
+

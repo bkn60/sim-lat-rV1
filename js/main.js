@@ -155,7 +155,7 @@ function resolveSimOrLiveParty(partyId) {
 function setMainMapParty(partyId) {
   if (!resolveSimOrLiveParty(partyId)) return;
   state.mapPartyId = partyId;
-  state.mapMode = 'party';
+  if (state.mapMode !== 'partyDelta') state.mapMode = 'party';
   renderSummaryCards();
   updateMapVisuals();
   renderProvinceDetail();
@@ -166,7 +166,7 @@ function focusPartyOnMaps(partyId) {
   if (!partyMeta) return;
   const alreadyFocused =
     state.electionView === 'parliament' &&
-    state.mapMode === 'party' &&
+    (state.mapMode === 'party' || state.mapMode === 'partyDelta') &&
     state.mapPartyId === partyId;
 
   state.electionView = 'parliament';
@@ -182,7 +182,7 @@ function focusPartyOnMaps(partyId) {
     return;
   }
 
-  state.mapMode = 'party';
+  state.mapMode = state.mapMode === 'partyDelta' ? 'partyDelta' : 'party';
   state.mapPartyId = partyId;
   state.districtMapMode = 'party';
   state.districtMapPartyId = partyId;
@@ -191,7 +191,11 @@ function focusPartyOnMaps(partyId) {
   renderDistrictDemoPanel();
   renderProvinceDetail();
   renderTableBody();
-  showToast(`MV haritasında ${partyMeta.short} oy dağılımı gösteriliyor.`);
+  showToast(
+    state.mapMode === 'partyDelta'
+      ? `MV haritasında ${partyMeta.short} oy değişimi gösteriliyor.`
+      : `MV haritasında ${partyMeta.short} oy dağılımı gösteriliyor.`
+  );
 }
 
 function syncColorsInCurrentSim() {
@@ -1753,6 +1757,9 @@ function updateSimStatusUI() {
   document.querySelectorAll('[data-run-sim]').forEach((btn) => {
     btn.classList.toggle('sim-run-attention', pending || stale);
   });
+  if (pending && typeof renderSimCoalitionBuilder === 'function') {
+    renderSimCoalitionBuilder();
+  }
 }
 
 /**
@@ -1760,7 +1767,12 @@ function updateSimStatusUI() {
  */
 function setAppView(viewName) {
   const prevMode = state.appView || 'simulation';
-  const mode = viewName === 'modelSettings' || viewName === 'monteCarlo' || viewName === 'electionNight' ? viewName : 'simulation';
+  const mode =
+    viewName === 'modelSettings' ||
+    viewName === 'monteCarlo' ||
+    viewName === 'electionNight'
+      ? viewName
+      : 'simulation';
   if (prevMode === 'electionNight' && mode !== 'electionNight' && typeof onLeaveElectionNightView === 'function') {
     onLeaveElectionNightView();
   }
@@ -2346,6 +2358,43 @@ function bindAllEvents() {
     });
   }
 
+  // Simülasyon içi koalisyon kurucu etkileşimleri
+  const coalRefresh = () => {
+    if (typeof renderSimCoalitionBuilder === 'function') renderSimCoalitionBuilder();
+  };
+  document.getElementById('simCoalitionToggleBtn')?.addEventListener('click', () => {
+    state.simCoalitionOpen = state.simCoalitionOpen === false;
+    coalRefresh();
+  });
+  document.getElementById('simCoalitionLeaderBtn')?.addEventListener('click', () => {
+    state.simCoalitionPartyIds = null;
+    coalRefresh();
+  });
+  document.getElementById('simCoalitionClearBtn')?.addEventListener('click', () => {
+    state.simCoalitionPartyIds = [];
+    coalRefresh();
+  });
+  document.getElementById('simCoalitionBody')?.addEventListener('click', (e) => {
+    const presetBtn = e.target.closest('[data-sim-coal-preset]');
+    if (presetBtn) {
+      const raw = presetBtn.getAttribute('data-sim-coal-preset') || '';
+      state.simCoalitionPartyIds = raw.split(',').filter(Boolean);
+      coalRefresh();
+      return;
+    }
+    const partyBtn = e.target.closest('[data-sim-coal-party]');
+    if (partyBtn) {
+      const pid = partyBtn.getAttribute('data-sim-coal-party');
+      if (!pid) return;
+      const cur = Array.isArray(state.simCoalitionPartyIds) ? state.simCoalitionPartyIds.slice() : [];
+      const idx = cur.indexOf(pid);
+      if (idx >= 0) cur.splice(idx, 1);
+      else cur.push(pid);
+      state.simCoalitionPartyIds = cur;
+      coalRefresh();
+    }
+  });
+
   // Parti renklerini sıfırlama
   const resetColorsBtn = document.getElementById('resetPartyColorsBtn');
   if (resetColorsBtn) {
@@ -2610,6 +2659,13 @@ function bindAllEvents() {
   for (const name of resultFns) {
     const orig = window[name];
     if (typeof orig === 'function') window[name] = function (...args) { return withSimState(orig, args); };
+  }
+  const origCoal = window.renderSimCoalitionBuilder;
+  if (typeof origCoal === 'function') {
+    window.renderSimCoalitionBuilder = function (...args) {
+      if (!state.simHasRun) return origCoal.apply(null, args);
+      return withSimState(origCoal, args);
+    };
   }
   // İlk Simüle Et'ten önce harita veri göstermeden, nötr renkte çizilir
   const origMap = window.updateMapVisuals;

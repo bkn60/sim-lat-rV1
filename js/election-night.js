@@ -69,6 +69,8 @@ const enState = {
   broadcast: null,
   timerId: null,
   shellBuilt: false,
+  tvMode: false,
+  tvShowExtras: false,
 };
 
 let enTsReactRoot = null;
@@ -77,7 +79,10 @@ let enTsLastRenderMs = 0;
 let enTsLastChartSig = null;
 let enTsLastLineSig = null;
 let enTableLastRenderMs = 0;
+let enProjLastRenderMs = 0;
 let enWasEmbargoActive = false;
+let enGlobalTvListenersBound = false;
+let enNativeFullscreenActive = false;
 
 const enMapRuntimes = {
   mv: { svgId: 'enMvMapSvg', zoomBehavior: null, rootG: null, provincesG: null, focusedDistrictsG: null, focusedDistrictLabelsG: null, nationalDistrictsG: null, nationalBordersG: null, dotsG: null, labelsG: null, centroids: {}, focusedProvId: null, focusedLabelsProvId: null, lastRaisedProvId: null, lastDotsSig: null, labelsBuilt: false, nationalBuilt: false, initialized: false },
@@ -1389,13 +1394,777 @@ function buildElectionNightBroadcast(options = {}) {
     banManualLifted: false,
     banLiftedNoticeDismissed: false,
     _banPctRatioCache: {},
+    _projCache: {},
+    _projLastU: -1,
+    _projLastRes: null,
     tsBallotCache: {},
     milestones: [],
   };
 
+  // Canlı projeksiyon için ilçe 2023 baz vektörlerini (hedef oylardan tamamen bağımsız) ön-hesapla
+  const Dcnt = districts.length;
+  const mvSimK = simPartyIds.length;
+  const mvBaseArrays = new Array(Dcnt);
+  const presBaseTransfers = cbIsRunoff
+    ? (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.presetRunoff?.transfers : null)
+    : (typeof state !== 'undefined' && state.presidential?.transfers ? state.presidential.transfers : (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.preset2023?.transfers : null));
+  const cbBaseArrays = cbActive ? new Array(Dcnt) : null;
+  const cbCandK = cbCandIds.length;
+
+  for (let i = 0; i < Dcnt; i++) {
+    const d = districts[i];
+    const mvB = new Float64Array(mvSimK);
+    let mSum = 0;
+    for (let k = 0; k < mvSimK; k++) {
+      const pid = simPartyIds[k];
+      let v = Math.max(0, Number(d.mvEffBase?.[pid]) || 0);
+      // Ortak liste veya bölgesel birleşme ortaklarının baz oylarını ana partiye ekle
+      for (const p of parties) {
+        if (njlPartnerMap[p.id] === pid) {
+          v += Math.max(0, Number(d.mvEffBase?.[p.id]) || 0);
+        }
+      }
+      mvB[k] = v;
+      mSum += v;
+    }
+    if (mSum > 1e-9) {
+      const inv = 100 / mSum;
+      for (let k = 0; k < mvSimK; k++) mvB[k] *= inv;
+    } else if (mvSimK > 0) {
+      mvB.fill(100 / mvSimK);
+    }
+    mvBaseArrays[i] = mvB;
+
+    if (cbActive && cbBaseArrays) {
+      const cbB = new Float64Array(cbCandK);
+      let cSum = 0;
+      for (const p of parties) {
+        const pv = Math.max(0, Number(d.mvEffBase?.[p.id]) || 0);
+        if (pv <= 0) continue;
+        const trRow = presBaseTransfers?.[p.id];
+        let assigned = false;
+        if (trRow) {
+          let rowSum = 0;
+          for (let k = 0; k < cbCandK; k++) rowSum += Math.max(0, Number(trRow[cbCandIds[k]]) || 0);
+          if (rowSum > 1e-6) {
+            assigned = true;
+            for (let k = 0; k < cbCandK; k++) {
+              cbB[k] += pv * (Math.max(0, Number(trRow[cbCandIds[k]]) || 0) / rowSum);
+            }
+          }
+        }
+        if (!assigned) {
+          let directIdx = -1;
+          for (let k = 0; k < cbCandK; k++) {
+            if (cbCandidates[k]?.directPartyId === p.id) { directIdx = k; break; }
+          }
+          if (directIdx >= 0) cbB[directIdx] += pv;
+          else if (cbCandK > 0) {
+            const share = pv / cbCandK;
+            for (let k = 0; k < cbCandK; k++) cbB[k] += share;
+          }
+        }
+      }
+      for (let k = 0; k < cbCandK; k++) cSum += cbB[k];
+      if (cSum > 1e-9) {
+        const inv = 100 / cSum;
+        for (let k = 0; k < cbCandK; k++) cbB[k] *= inv;
+      } else if (cbCandK > 0) {
+        cbB.fill(100 / cbCandK);
+      }
+      cbBaseArrays[i] = cbB;
+    }
+  }
+  broadcast.mvBaseArrays = mvBaseArrays;
+  broadcast.cbBaseArrays = cbBaseArrays;
+
   // Başlangıç ve kaba dönüm noktalarını tara (canlı akış haber bandı için gerçek olaylar)
   broadcast.milestones = computeBroadcastMilestones(broadcast);
   return broadcast;
+}
+
+/* ---------- Canlı Projeksiyon & Daralan Güven Aralığı Motoru ---------- */
+
+function enInvNormCdf(p) {
+  const x = Math.max(1e-5, Math.min(1 - 1e-5, p));
+  if (x < 0.5) return -enInvNormCdf(1 - x);
+  const t = Math.sqrt(-2 * Math.log(1 - x));
+  const c0 = 2.515517;
+  const c1 = 0.802853;
+  const c2 = 0.010328;
+  const d1 = 1.432788;
+  const d2 = 0.189269;
+  const d3 = 0.001308;
+  return t - (c0 + c1 * t + c2 * t * t) / (1 + d1 * t + d2 * t * t + d3 * t * t * t);
+}
+
+const EN_PROJ_SWEEP_COUNT = 25;
+const EN_PROJ_SWEEP_Z = (() => {
+  // 25 deterministik, sıfır merkezli simetrik z-vektörü (titreşimsiz güven bandı)
+  const cols = 16;
+  const half = (EN_PROJ_SWEEP_COUNT - 1) / 2; // 12 pozitif + 12 negatif + merkez 0
+  const primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53];
+  const mat = new Array(EN_PROJ_SWEEP_COUNT);
+  mat[0] = new Float64Array(cols);
+  for (let s = 1; s <= half; s++) {
+    const pos = new Float64Array(cols);
+    const neg = new Float64Array(cols);
+    for (let c = 0; c < cols; c++) {
+      // Halton / van der Corput tabanlı tabakalı normal örnekler
+      let n = s + c * 7;
+      const base = primes[c % primes.length];
+      let f = 1;
+      let r = 0;
+      while (n > 0) {
+        f /= base;
+        r += f * (n % base);
+        n = Math.floor(n / base);
+      }
+      const q = 0.5 + (r - 0.5) * 0.92;
+      const z = enInvNormCdf(q);
+      pos[c] = z;
+      neg[c] = -z;
+    }
+    mat[s * 2 - 1] = pos;
+    mat[s * 2] = neg;
+  }
+  return mat;
+})();
+
+function enQuantileSorted(arr, q) {
+  if (!arr || arr.length === 0) return 0;
+  const pos = Math.max(0, Math.min(1, q)) * (arr.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(arr.length - 1, lo + 1);
+  const frac = pos - lo;
+  return arr[lo] * (1 - frac) + arr[hi] * frac;
+}
+
+function computeEnLiveProjection(bc, frame) {
+  if (!bc || !frame) return null;
+  const uTime = Math.max(0, Math.min(1, Number(frame.uTime) || 0));
+  const isDiscrete = Math.abs(frame.frameIdx - Math.round(frame.frameIdx)) < 1e-6;
+  const fKey = isDiscrete ? Math.round(frame.frameIdx) : -1;
+  if (fKey >= 0 && bc._projCache?.[fKey]) {
+    return bc._projCache[fKey];
+  }
+  const nowMs = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  if (
+    enState.isPlaying &&
+    enState.updateMode === 'continuous' &&
+    bc._projLastRes &&
+    uTime < 1 - 1e-6 &&
+    Math.abs(uTime - bc._projLastU) < 0.012 &&
+    nowMs - enProjLastRenderMs < 150
+  ) {
+    return bc._projLastRes;
+  }
+
+  const S = EN_PROJ_SWEEP_COUNT;
+  const districts = bc.districts;
+  const distOpenFrac = frame.distOpenFrac;
+  const mvBaseArrays = bc.mvBaseArrays;
+  const cbBaseArrays = bc.cbBaseArrays;
+  const openPct = Number(frame.overallOpenPct || 0);
+  const isFinal = openPct >= 99.92 || uTime >= 1 - 1e-6;
+
+  // ---- 1) TBMM Projeksiyonu ----
+  let mvProj = null;
+  if (bc.hasMv && frame.mv && mvBaseArrays) {
+    const mv = frame.mv;
+    const units = bc.units;
+    const U = units.length;
+    const simIds = bc.simPartyIds;
+    const K = simIds.length;
+    const actIds = bc.activePartyIds;
+    const parties = bc.parties;
+    const njlPartnerMap = bc.njlPartnerMap || {};
+
+    // Ulusal açılmış baz ve gözlenen oy farkı (erken açılış önyargısını düzeltme için)
+    const natObsBase = new Float64Array(K);
+    let natOpenWeight = 0;
+    const unitOpenFrac = new Float64Array(U);
+    const unitMeanShares = new Array(U);
+    const unitObsShares = new Array(U);
+    const unitObsBase = new Array(U);
+    const unitRemBase = new Array(U);
+
+    for (let ui = 0; ui < U; ui++) {
+      const u = units[ui];
+      const uRes = mv.unitResults[u.id];
+      const uTotal = Math.max(1, u.totalVotes);
+      let wOpen = 0;
+      let wRem = 0;
+      const oB = new Float64Array(K);
+      const rB = new Float64Array(K);
+      const obs = new Float64Array(K);
+      const dIdxs = u.distIndices;
+
+      for (let j = 0; j < dIdxs.length; j++) {
+        const dIdx = dIdxs[j];
+        const o = Math.max(0, Math.min(1, distOpenFrac[dIdx] || 0));
+        const dv = districts[dIdx].votes;
+        const ov = dv * o;
+        const rv = dv * (1 - o);
+        const bArr = mvBaseArrays[dIdx];
+        if (ov > 1e-9) {
+          wOpen += ov;
+          for (let k = 0; k < K; k++) {
+            const add = bArr[k] * ov;
+            oB[k] += add;
+            natObsBase[k] += add;
+          }
+        }
+        if (rv > 1e-9) {
+          wRem += rv;
+          for (let k = 0; k < K; k++) rB[k] += bArr[k] * rv;
+        }
+      }
+      natOpenWeight += wOpen;
+      const ofrac = Math.max(0, Math.min(1, wOpen / uTotal));
+      unitOpenFrac[ui] = ofrac;
+
+      if (wOpen > 1e-9) {
+        const invO = 1 / wOpen;
+        for (let k = 0; k < K; k++) {
+          oB[k] *= invO;
+          obs[k] = Number(uRes?.simVotes?.[simIds[k]]) || 0;
+        }
+      }
+      if (wRem > 1e-9) {
+        const invR = 1 / wRem;
+        for (let k = 0; k < K; k++) rB[k] *= invR;
+      }
+      unitObsShares[ui] = obs;
+      unitObsBase[ui] = oB;
+      unitRemBase[ui] = rB;
+    }
+
+    const natOpenFrac = Math.max(0, Math.min(1, openPct / 100));
+    const natTrust = natOpenFrac / (natOpenFrac + 0.035);
+    const natDelta = new Float64Array(K);
+    if (natOpenWeight > 1e-9) {
+      const invN = 1 / natOpenWeight;
+      for (let k = 0; k < K; k++) {
+        const obsN = Number(mv.natVotes?.[simIds[k]]) || 0;
+        const baseN = natObsBase[k] * invN;
+        natDelta[k] = (obsN - baseN) * natTrust;
+      }
+    }
+
+    // Birim bazlı ortalama final tahmini
+    for (let ui = 0; ui < U; ui++) {
+      const ofrac = unitOpenFrac[ui];
+      const obs = unitObsShares[ui];
+      const oB = unitObsBase[ui];
+      const rB = unitRemBase[ui];
+      const mean = new Float64Array(K);
+      if (ofrac >= 0.9992 || isFinal) {
+        for (let k = 0; k < K; k++) mean[k] = obs[k];
+      } else {
+        const wUnit = ofrac / (ofrac + 0.10);
+        let remSum = 0;
+        const remEst = new Float64Array(K);
+        for (let k = 0; k < K; k++) {
+          const unitD = ofrac > 1e-6 ? (obs[k] - oB[k]) : natDelta[k];
+          const delta = wUnit * unitD + (1 - wUnit) * natDelta[k];
+          const v = Math.max(0.02, rB[k] + delta);
+          remEst[k] = v;
+          remSum += v;
+        }
+        const remNorm = remSum > 1e-9 ? 100 / remSum : 0;
+        let totSum = 0;
+        for (let k = 0; k < K; k++) {
+          const v = ofrac * obs[k] + (1 - ofrac) * (remEst[k] * remNorm);
+          mean[k] = v;
+          totSum += v;
+        }
+        if (totSum > 1e-9) {
+          const invT = 100 / totSum;
+          for (let k = 0; k < K; k++) mean[k] *= invT;
+        }
+      }
+      unitMeanShares[ui] = mean;
+    }
+
+    const remGlobal = Math.max(0, 1 - natOpenFrac);
+    // Açılan sandık arttıkça daralan güven aralığı çarpanı
+    const spreadGlobal = isFinal ? 0 : Math.sqrt(remGlobal) * (0.42 + 0.58 * remGlobal);
+
+    // Kümülatif süpürme çıktıları
+    const sweepPctByPid = {};
+    const sweepSeatsByPid = {};
+    for (const p of parties) {
+      if (njlPartnerMap[p.id]) continue;
+      sweepPctByPid[p.id] = new Float64Array(S);
+      sweepSeatsByPid[p.id] = new Float64Array(S);
+    }
+    // Ortak liste ortakları için de koltuk dizisi
+    for (const p of parties) {
+      if (njlPartnerMap[p.id]) {
+        sweepSeatsByPid[p.id] = new Float64Array(S);
+      }
+    }
+
+    const natPlanList = Object.values(bc.nationalJointPlans || {});
+    const totalMvVotesAll = Math.max(1, bc.totalMvVotesAll);
+
+    if (isFinal) {
+      for (const p of parties) {
+        if (!njlPartnerMap[p.id]) {
+          sweepPctByPid[p.id].fill(Number(mv.natVotes?.[p.id]) || 0);
+        }
+        if (sweepSeatsByPid[p.id]) {
+          sweepSeatsByPid[p.id].fill(Number(mv.seatsTotal?.[p.id]) || 0);
+        }
+      }
+    } else {
+      const unitVoteWeights = new Float64Array(U);
+      for (let ui = 0; ui < U; ui++) unitVoteWeights[ui] = units[ui].totalVotes / totalMvVotesAll;
+
+      for (let s = 0; s < S; s++) {
+        const zVec = EN_PROJ_SWEEP_Z[s];
+        const natSharesS = {};
+        for (const pid of actIds) natSharesS[pid] = 0;
+        const unitSharesList = new Array(U);
+
+        for (let ui = 0; ui < U; ui++) {
+          const u = units[ui];
+          const mean = unitMeanShares[ui];
+          const ofrac = unitOpenFrac[ui];
+          const remU = Math.max(0, 1 - ofrac);
+          const spreadU = Math.sqrt(remU) * (0.42 + 0.58 * remU);
+          const uObj = {};
+          let uSum = 0;
+          for (let k = 0; k < K; k++) {
+            const pid = simIds[k];
+            const baseV = mean[k];
+            // Ulusal salınım + il bazlı korelasyonlu sapma (oy payının kareköküyle ölçekli)
+            const natZ = zVec[k % 12];
+            const regZ = zVec[(k + (u.provId % 7) + 3) % 16];
+            const scalePp = (1.15 + 0.42 * Math.sqrt(Math.max(1, baseV))) * (0.65 * spreadGlobal + 0.35 * spreadU);
+            const shocked = Math.max(0.01, baseV + scalePp * (0.72 * natZ + 0.38 * regZ));
+            uObj[pid] = shocked;
+            uSum += shocked;
+          }
+          const invU = uSum > 1e-9 ? 100 / uSum : 0;
+          const uw = unitVoteWeights[ui];
+          for (let k = 0; k < K; k++) {
+            const pid = simIds[k];
+            const normV = uObj[pid] * invU;
+            uObj[pid] = normV;
+            natSharesS[pid] += normV * uw;
+          }
+          unitSharesList[ui] = { id: u.id, mv: u.mv, simVotes: uObj };
+        }
+
+        for (let k = 0; k < K; k++) {
+          const pid = simIds[k];
+          if (sweepPctByPid[pid]) sweepPctByPid[pid][s] = natSharesS[pid];
+        }
+
+        // Vekil dağılımı (baraj + ittifak + ortak liste dahil)
+        const eCtx = typeof buildElectionEntities === 'function'
+          ? buildElectionEntities(natSharesS, bc.thresholdEnabled, bc.alliances, bc.allianceMode, bc.thresholdPct, parties)
+          : { eligibleIds: [], entities: [] };
+        const aPool = (eCtx.eligibleIds || []).filter((pid) => !njlPartnerMap[pid]);
+        const ents = (eCtx.entities || [])
+          .map((e) => {
+            if (e.type === 'alliance') {
+              const mems = e.members.filter((m) => !njlPartnerMap[m]);
+              if (mems.length === 0) return null;
+              if (mems.length === 1) {
+                const spid = mems[0];
+                const pm = bc.partyById[spid];
+                return { id: spid, type: 'party', name: pm?.name || e.name, short: pm?.short || spid, color: pm?.color || e.color, members: [spid] };
+              }
+              return { ...e, members: mems };
+            }
+            return njlPartnerMap[e.id] ? null : e;
+          })
+          .filter(Boolean);
+
+        if (aPool.length > 0) {
+          let mbRes = null;
+          if (bc.seatSystem === 'milliBakiye' && typeof computeMilliBakiye === 'function') {
+            mbRes = computeMilliBakiye(unitSharesList, (uu) => uu.simVotes, aPool, ents);
+          }
+          for (let ui = 0; ui < U; ui++) {
+            const uu = unitSharesList[ui];
+            let uSeats = null;
+            if (mbRes && mbRes.byProvince?.[uu.id]) {
+              uSeats = { ...(mbRes.byProvince[uu.id].seats || {}) };
+            } else if (typeof computeDHondtWithAlliances === 'function') {
+              uSeats = computeDHondtWithAlliances(uu.simVotes, uu.mv, aPool, ents)?.seats || {};
+            }
+            if (!uSeats) continue;
+
+            // Ortak liste slot paylaştırması
+            const activeLists = [];
+            const rj = bc.regionalJointMap?.[uu.id];
+            if (rj) activeLists.push(rj);
+            for (let pi = 0; pi < natPlanList.length; pi++) {
+              const plan = natPlanList[pi];
+              if (rj && rj.mainPartyId === plan.mainPartyId) continue;
+              const up = plan.byUnit?.[uu.id];
+              if (up) activeLists.push({ mainPartyId: plan.mainPartyId, slots: up.slots });
+            }
+            for (const jl of activeLists) {
+              const mPid = jl.mainPartyId;
+              const won = uSeats[mPid] || 0;
+              if (won > 0 && Array.isArray(jl.slots)) {
+                uSeats[mPid] = 0;
+                for (let sl = 0; sl < won && sl < jl.slots.length; sl++) {
+                  const spid = jl.slots[sl].partyId;
+                  uSeats[spid] = (uSeats[spid] || 0) + 1;
+                }
+              }
+            }
+            for (const pid of actIds) {
+              if (sweepSeatsByPid[pid]) {
+                sweepSeatsByPid[pid][s] += uSeats[pid] || 0;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Parti & ittifak istatistiklerini özetle
+    const summarizeArr = (arr) => {
+      const sorted = Float64Array.from(arr).sort((a, b) => a - b);
+      const med = arr[0]; // Merkez simetrik nokta tahmini
+      return {
+        point: med,
+        p10: enQuantileSorted(sorted, 0.1),
+        p90: enQuantileSorted(sorted, 0.9),
+      };
+    };
+
+    const partyItems = parties
+      .filter((p) => !njlPartnerMap[p.id])
+      .map((p) => {
+        const pctArr = sweepPctByPid[p.id];
+        const seatArr = sweepSeatsByPid[p.id];
+        const pctStats = summarizeArr(pctArr);
+        const seatStats = summarizeArr(seatArr);
+        let majHits = 0;
+        let qualHits = 0;
+        let passHits = 0;
+        for (let s = 0; s < S; s++) {
+          if (seatArr[s] >= 301) majHits++;
+          if (seatArr[s] >= 360) qualHits++;
+          if (!bc.thresholdEnabled || pctArr[s] >= bc.thresholdPct || mv.thresholdIgnored) passHits++;
+        }
+        return {
+          id: p.id,
+          name: p.short,
+          fullName: p.name,
+          color: p.color,
+          isAlliance: false,
+          projPct: pctStats.point,
+          pctLow: pctStats.p10,
+          pctHigh: pctStats.p90,
+          projSeats: Math.round(seatStats.point),
+          seatsLow: Math.round(seatStats.p10),
+          seatsHigh: Math.round(seatStats.p90),
+          majorityProb: (majHits / S) * 100,
+          qualifiedProb: (qualHits / S) * 100,
+          passProb: p.id === 'diger' ? 0 : (passHits / S) * 100,
+        };
+      })
+      .sort((a, b) => b.projSeats - a.projSeats || b.projPct - a.projPct);
+
+    // İttifak bazlı özet (her süpürmede üyelerin toplamı üzerinden gerçek ortak dağılım)
+    const allianceItems = [];
+    const coveredAll = new Set();
+    for (const all of bc.alliances || []) {
+      const mems = (all.members || []).filter((pid) => pid !== 'diger' && bc.partyById[pid] && !coveredAll.has(pid));
+      if (mems.length === 0) continue;
+      mems.forEach((pid) => coveredAll.add(pid));
+      const allPct = new Float64Array(S);
+      const allSeats = new Float64Array(S);
+      let majHits = 0;
+      let qualHits = 0;
+      let passHits = 0;
+      for (let s = 0; s < S; s++) {
+        let pSum = 0;
+        let sSum = 0;
+        for (const pid of mems) {
+          if (sweepPctByPid[pid]) pSum += sweepPctByPid[pid][s];
+          if (sweepSeatsByPid[pid]) sSum += sweepSeatsByPid[pid][s];
+        }
+        allPct[s] = pSum;
+        allSeats[s] = sSum;
+        if (sSum >= 301) majHits++;
+        if (sSum >= 360) qualHits++;
+        if (!bc.thresholdEnabled || pSum >= bc.thresholdPct || mv.thresholdIgnored) passHits++;
+      }
+      const pStats = summarizeArr(allPct);
+      const sStats = summarizeArr(allSeats);
+      allianceItems.push({
+        id: all.id,
+        name: all.name,
+        fullName: all.name,
+        color: all.color,
+        isAlliance: true,
+        projPct: pStats.point,
+        pctLow: pStats.p10,
+        pctHigh: pStats.p90,
+        projSeats: Math.round(sStats.point),
+        seatsLow: Math.round(sStats.p10),
+        seatsHigh: Math.round(sStats.p90),
+        majorityProb: (majHits / S) * 100,
+        qualifiedProb: (qualHits / S) * 100,
+        passProb: (passHits / S) * 100,
+      });
+    }
+    for (const pi of partyItems) {
+      if (coveredAll.has(pi.id)) continue;
+      allianceItems.push({ ...pi, id: `solo_${pi.id}` });
+    }
+    allianceItems.sort((a, b) => b.projSeats - a.projSeats || b.projPct - a.projPct);
+
+    const topTwo = partyItems.slice(0, 2);
+    const avgHalfWidth = topTwo.length > 0
+      ? topTwo.reduce((acc, it) => acc + Math.max(0, (it.pctHigh - it.pctLow) * 0.5), 0) / topTwo.length
+      : 0;
+    const avgSeatHalf = topTwo.length > 0
+      ? topTwo.reduce((acc, it) => acc + Math.max(0, (it.seatsHigh - it.seatsLow) * 0.5), 0) / topTwo.length
+      : 0;
+
+    mvProj = {
+      isFinal,
+      openPct,
+      partyItems,
+      allianceItems,
+      uncertaintyHalfPct: avgHalfWidth,
+      uncertaintyHalfSeats: Math.round(avgSeatHalf),
+      leaderMajorityProb: partyItems[0]?.majorityProb || 0,
+      allianceLeaderMajorityProb: allianceItems[0]?.majorityProb || 0,
+    };
+  }
+
+  // ---- 2) Cumhurbaşkanlığı Projeksiyonu ----
+  let cbProj = null;
+  if (bc.hasCb && frame.cb && cbBaseArrays) {
+    const cb = frame.cb;
+    const candIds = bc.cbCandIds;
+    const K = candIds.length;
+    const provs = PROVINCES;
+    const P = provs.length;
+    const totalCbAll = Math.max(1, bc.totalCbVotesAll);
+    const provMean = new Array(P);
+    const provWeights = new Float64Array(P);
+    const provOpenFrac = new Float64Array(P);
+    const natObsBase = new Float64Array(K);
+    let natOpenW = 0;
+
+    const pObsArr = new Array(P);
+    const pObsBaseArr = new Array(P);
+    const pRemBaseArr = new Array(P);
+
+    for (let pi = 0; pi < P; pi++) {
+      const prov = provs[pi];
+      const meta = bc.provMetaById[prov.id];
+      const pRes = cb.provinceResults[prov.id];
+      const pTot = Math.max(1, meta.totalCbVotes);
+      provWeights[pi] = pTot / totalCbAll;
+
+      let wO = 0;
+      let wR = 0;
+      const oB = new Float64Array(K);
+      const rB = new Float64Array(K);
+      const obs = new Float64Array(K);
+
+      for (let j = 0; j < meta.dIndices.length; j++) {
+        const dIdx = meta.dIndices[j];
+        const o = Math.max(0, Math.min(1, distOpenFrac[dIdx] || 0));
+        const dv = bc.cbVotesByDist[districts[dIdx].id] || districts[dIdx].votes;
+        const ov = dv * o;
+        const rv = dv * (1 - o);
+        const bArr = cbBaseArrays[dIdx];
+        if (ov > 1e-9) {
+          wO += ov;
+          for (let k = 0; k < K; k++) {
+            const add = bArr[k] * ov;
+            oB[k] += add;
+            natObsBase[k] += add;
+          }
+        }
+        if (rv > 1e-9) {
+          wR += rv;
+          for (let k = 0; k < K; k++) rB[k] += bArr[k] * rv;
+        }
+      }
+      natOpenW += wO;
+      const ofrac = Math.max(0, Math.min(1, wO / pTot));
+      provOpenFrac[pi] = ofrac;
+      if (wO > 1e-9) {
+        const invO = 1 / wO;
+        for (let k = 0; k < K; k++) {
+          oB[k] *= invO;
+          obs[k] = Number(pRes?.simVotes?.[candIds[k]]) || 0;
+        }
+      }
+      if (wR > 1e-9) {
+        const invR = 1 / wR;
+        for (let k = 0; k < K; k++) rB[k] *= invR;
+      }
+      pObsArr[pi] = obs;
+      pObsBaseArr[pi] = oB;
+      pRemBaseArr[pi] = rB;
+    }
+
+    const cbOpenFrac = Math.max(0, Math.min(1, Number(cb.nationalOpenPct || 0) / 100));
+    const cbTrust = cbOpenFrac / (cbOpenFrac + 0.035);
+    const natDelta = new Float64Array(K);
+    if (natOpenW > 1e-9) {
+      const invN = 1 / natOpenW;
+      for (let k = 0; k < K; k++) {
+        natDelta[k] = ((Number(cb.natVotes?.[candIds[k]]) || 0) - natObsBase[k] * invN) * cbTrust;
+      }
+    }
+
+    for (let pi = 0; pi < P; pi++) {
+      const ofrac = provOpenFrac[pi];
+      const obs = pObsArr[pi];
+      const oB = pObsBaseArr[pi];
+      const rB = pRemBaseArr[pi];
+      const mean = new Float64Array(K);
+      if (ofrac >= 0.9992 || isFinal) {
+        for (let k = 0; k < K; k++) mean[k] = obs[k];
+      } else {
+        const wProv = ofrac / (ofrac + 0.10);
+        const remEst = new Float64Array(K);
+        let rSum = 0;
+        for (let k = 0; k < K; k++) {
+          const pD = ofrac > 1e-6 ? (obs[k] - oB[k]) : natDelta[k];
+          const delta = wProv * pD + (1 - wProv) * natDelta[k];
+          const v = Math.max(0.05, rB[k] + delta);
+          remEst[k] = v;
+          rSum += v;
+        }
+        const remNorm = rSum > 1e-9 ? 100 / rSum : 0;
+        let tSum = 0;
+        for (let k = 0; k < K; k++) {
+          const v = ofrac * obs[k] + (1 - ofrac) * (remEst[k] * remNorm);
+          mean[k] = v;
+          tSum += v;
+        }
+        if (tSum > 1e-9) {
+          const invT = 100 / tSum;
+          for (let k = 0; k < K; k++) mean[k] *= invT;
+        }
+      }
+      provMean[pi] = mean;
+    }
+
+    const remGlobal = Math.max(0, 1 - cbOpenFrac);
+    const spreadGlobal = isFinal ? 0 : Math.sqrt(remGlobal) * (0.42 + 0.58 * remGlobal);
+
+    const sweepPctByCid = {};
+    for (const cid of candIds) sweepPctByCid[cid] = new Float64Array(S);
+    const win50Hits = new Int32Array(K);
+    const leadHits = new Int32Array(K);
+    let any50Hits = 0;
+
+    if (isFinal) {
+      let bestK = 0;
+      let bestV = -1;
+      for (let k = 0; k < K; k++) {
+        const val = Number(cb.natVotes?.[candIds[k]]) || 0;
+        sweepPctByCid[candIds[k]].fill(val);
+        if (val > bestV) { bestV = val; bestK = k; }
+      }
+      leadHits[bestK] = S;
+      if (bestV > 50.0) {
+        win50Hits[bestK] = S;
+        any50Hits = S;
+      }
+    } else {
+      for (let s = 0; s < S; s++) {
+        const zVec = EN_PROJ_SWEEP_Z[s];
+        const natS = new Float64Array(K);
+        for (let pi = 0; pi < P; pi++) {
+          const mean = provMean[pi];
+          const remP = Math.max(0, 1 - provOpenFrac[pi]);
+          const spreadP = Math.sqrt(remP) * (0.42 + 0.58 * remP);
+          const pw = provWeights[pi];
+          const row = new Float64Array(K);
+          let rSum = 0;
+          for (let k = 0; k < K; k++) {
+            const baseV = mean[k];
+            const natZ = zVec[k % 12];
+            const regZ = zVec[(k + (pi % 7) + 4) % 16];
+            const scalePp = (1.1 + 0.36 * Math.sqrt(Math.max(1, baseV))) * (0.65 * spreadGlobal + 0.35 * spreadP);
+            const shocked = Math.max(0.02, baseV + scalePp * (0.76 * natZ + 0.32 * regZ));
+            row[k] = shocked;
+            rSum += shocked;
+          }
+          const invR = rSum > 1e-9 ? 100 / rSum : 0;
+          for (let k = 0; k < K; k++) {
+            natS[k] += row[k] * invR * pw;
+          }
+        }
+        let bestK = 0;
+        let bestV = -1;
+        for (let k = 0; k < K; k++) {
+          sweepPctByCid[candIds[k]][s] = natS[k];
+          if (natS[k] > bestV) { bestV = natS[k]; bestK = k; }
+        }
+        leadHits[bestK]++;
+        if (bestV > 50.0) {
+          win50Hits[bestK]++;
+          any50Hits++;
+        }
+      }
+    }
+
+    const items = candIds
+      .map((cid, k) => {
+        const arr = sweepPctByCid[cid];
+        const sorted = Float64Array.from(arr).sort((a, b) => a - b);
+        const point = arr[0];
+        const p10 = enQuantileSorted(sorted, 0.1);
+        const p90 = enQuantileSorted(sorted, 0.9);
+        return {
+          id: cid,
+          cand: bc.cbCandById[cid],
+          projPct: point,
+          pctLow: p10,
+          pctHigh: p90,
+          leadProb: (leadHits[k] / S) * 100,
+          win50Plus1Prob: (win50Hits[k] / S) * 100,
+        };
+      })
+      .sort((a, b) => b.projPct - a.projPct);
+
+    const avgHalf = items.length > 0
+      ? items.slice(0, 2).reduce((acc, it) => acc + Math.max(0, (it.pctHigh - it.pctLow) * 0.5), 0) / Math.min(2, items.length)
+      : 0;
+    const firstRoundFinishProb = (any50Hits / S) * 100;
+
+    cbProj = {
+      isFinal,
+      cbIsRunoff: Boolean(bc.cbIsRunoff),
+      openPct: Number(cb.nationalOpenPct || 0),
+      items,
+      uncertaintyHalfPct: avgHalf,
+      firstRoundFinishProb,
+      runoffProb: Math.max(0, 100 - firstRoundFinishProb),
+    };
+  }
+
+  const out = { mv: mvProj, cb: cbProj, openPct, uTime };
+  bc._projLastU = uTime;
+  bc._projLastRes = out;
+  enProjLastRenderMs = nowMs;
+  if (fKey >= 0) {
+    if (!bc._projCache) bc._projCache = {};
+    bc._projCache[fKey] = out;
+  }
+  return out;
 }
 
 /* ---------- Kare (Frame) Hesaplama Motoru ---------- */
@@ -2349,7 +3118,60 @@ function onEnterElectionNightView() {
   renderElectionNightView();
 }
 
+function enSetTvMode(enable) {
+  const next = Boolean(enable);
+  enState.tvMode = next;
+  if (typeof document !== 'undefined') {
+    document.body?.classList.toggle('en-tv-mode', next);
+    if (next) {
+      const studioEl = document.getElementById('enStudioContainer');
+      if (studioEl && typeof studioEl.requestFullscreen === 'function' && !document.fullscreenElement) {
+        try {
+          const p = studioEl.requestFullscreen();
+          if (p && typeof p.then === 'function') {
+            p.then(() => { enNativeFullscreenActive = true; }).catch(() => { enNativeFullscreenActive = false; });
+          } else {
+            enNativeFullscreenActive = Boolean(document.fullscreenElement);
+          }
+        } catch (_) {
+          enNativeFullscreenActive = false;
+        }
+      }
+    } else {
+      enNativeFullscreenActive = false;
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        try {
+          const p = document.exitFullscreen();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (_) {}
+      }
+    }
+  }
+  const btn = document.getElementById('enTvModeBtn');
+  if (btn) {
+    btn.textContent = next ? '✕ TV Modundan Çık' : '📺 Tam Ekran TV';
+    btn.className = `px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition whitespace-nowrap shrink-0 ${
+      next
+        ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500 shadow-sm'
+        : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-sky-500/40'
+    }`;
+  }
+  const exitBtn = document.getElementById('enTvExitBarBtn');
+  if (exitBtn) exitBtn.classList.toggle('hidden', !next);
+  if (enState.configured && enState.broadcast) {
+    enTsLastRenderMs = 0;
+    renderElectionNightFrame();
+  }
+}
+
+function enToggleTvMode() {
+  enSetTvMode(!enState.tvMode);
+}
+
 function onLeaveElectionNightView() {
+  if (enState.tvMode) {
+    enSetTvMode(false);
+  }
   if (enState.isPlaying) {
     pauseElectionNight();
   }
@@ -2362,6 +3184,20 @@ function enGetChoroplethScale(hexColor, minVal, maxVal) {
     return buildPartyColorScale(hexColor, minVal, maxVal);
   }
   return { colorFor: () => hexColor || '#64748b', gradientCss: hexColor || '#64748b' };
+}
+
+function enGetDeltaChoroplethScale(minVal, maxVal) {
+  if (typeof buildPartyDeltaColorScale === 'function') {
+    return buildPartyDeltaColorScale(minVal, maxVal);
+  }
+  const maxAbs = Math.max(0.25, Math.abs(Number(minVal) || 0), Math.abs(Number(maxVal) || 0));
+  return {
+    colorFor: (d) => (Math.abs(d) < 0.01 ? '#f8fafc' : d > 0 ? '#10b981' : '#ef4444'),
+    gradientCss: 'linear-gradient(90deg, #991b1b 0%, #ef4444 25%, #f8fafc 50%, #10b981 75%, #047857 100%)',
+    minVal,
+    maxVal,
+    maxAbs,
+  };
 }
 
 function enGetBallotColor(openPct) {
@@ -2657,6 +3493,30 @@ function enPaintMap(kind, frame) {
       if (!Number.isFinite(mn)) mn = 0;
       if (!Number.isFinite(mx)) mx = 50;
       scale = enGetChoroplethScale(bc.partyById[pid]?.color || '#38bdf8', mn, mx);
+    } else if (mvMode === 'partyDelta') {
+      const pid = bc.partyById[enState.mvMapPartyId] ? enState.mvMapPartyId : bc.simPartyIds[0];
+      enState.mvMapPartyId = pid;
+      let mn = Infinity, mx = -Infinity;
+      if (isDistrictLevel) {
+        for (let i = 0; i < bc.districts.length; i++) {
+          const r = data.distResults[i];
+          if (!r || r.openFrac <= 1e-9) continue;
+          const d = (r.simVotes[pid] || 0) - (r.effBase?.[pid] || 0);
+          if (d < mn) mn = d;
+          if (d > mx) mx = d;
+        }
+      } else {
+        for (const p of PROVINCES) {
+          const r = data.provinceResults[p.id];
+          if (!r || r.openedVotes <= 1e-9) continue;
+          const d = (r.simVotes[pid] || 0) - (r.effBase?.[pid] || 0);
+          if (d < mn) mn = d;
+          if (d > mx) mx = d;
+        }
+      }
+      if (!Number.isFinite(mn)) mn = -5;
+      if (!Number.isFinite(mx)) mx = 5;
+      scale = enGetDeltaChoroplethScale(mn, mx);
     } else if (mvMode === 'alliance') {
       const blocks = [];
       const cov = new Set();
@@ -2702,10 +3562,14 @@ function enPaintMap(kind, frame) {
   const embargoActive = enEvaluateEmbargoStatus(bc, frame).active;
 
   const colorMvRegion = (r, isOpened) => {
-    if (embargoActive) return '#1e293b';
     if (!isOpened) return '#1e293b';
     if (mvMode === 'ballot') return enGetBallotColor(r.openPct !== undefined ? r.openPct : r.openFrac * 100);
+    if (embargoActive) return '#1e293b';
     if (mvMode === 'party') return scale.colorFor(r.simVotes[enState.mvMapPartyId] || 0);
+    if (mvMode === 'partyDelta') {
+      const pid = enState.mvMapPartyId;
+      return scale.colorFor((r.simVotes[pid] || 0) - (r.effBase?.[pid] || 0));
+    }
     if (mvMode === 'alliance' && mvAllianceCtx) {
       if (mvFocusAllBlock) {
         const v = mvFocusAllBlock.members.reduce((a, m) => a + (r.simVotes[m] || 0), 0);
@@ -2723,9 +3587,9 @@ function enPaintMap(kind, frame) {
   };
 
   const colorCbRegion = (r, isOpened) => {
-    if (embargoActive) return '#1e293b';
     if (!isOpened) return '#1e293b';
     if (cbMode === 'ballot') return enGetBallotColor(r.openPct !== undefined ? r.openPct : r.openFrac * 100);
+    if (embargoActive) return '#1e293b';
     if (cbMode === 'candidate') return scale.colorFor(r.simVotes[enState.cbMapCandId] || 0);
     return bc.cbCandById[r.winnerId]?.color || '#64748b';
   };
@@ -2962,16 +3826,27 @@ function enPaintMap(kind, frame) {
   const legEl = document.getElementById(isMv ? 'enMvMapLegend' : 'enCbMapLegend');
   if (legEl) {
     const activeMode = isMv ? mvMode : cbMode;
-    if (embargoActive) {
-      legEl.classList.add('hidden');
-      legEl.innerHTML = '';
-    } else if (activeMode === 'ballot') {
+    if (activeMode === 'ballot') {
       legEl.classList.remove('hidden');
       legEl.innerHTML = `
         <span class="font-bold text-emerald-300 shrink-0">Açılan Sandık</span>
         <span class="text-slate-400 shrink-0">%0</span>
         <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:linear-gradient(90deg,#1e293b 0%,#334155 20%,#0284c7 55%,#10b981 80%,#22c55e 100%)"></div>
         <span class="text-slate-200 font-bold shrink-0">%100</span>
+      `;
+    } else if (embargoActive) {
+      legEl.classList.add('hidden');
+      legEl.innerHTML = '';
+    } else if (isMv && mvMode === 'partyDelta') {
+      const label = bc.partyById[enState.mvMapPartyId]?.short || '';
+      const maxAbs = Number.isFinite(scale?.maxAbs) ? scale.maxAbs : 5;
+      legEl.classList.remove('hidden');
+      legEl.innerHTML = `
+        <span class="font-bold text-white shrink-0">${enEscapeHtml(label)} Δ</span>
+        <span class="text-rose-300 font-bold shrink-0">−${enFmtPct(maxAbs, 1)}</span>
+        <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:${scale?.gradientCss || '#f8fafc'}"></div>
+        <span class="text-slate-400 shrink-0">0</span>
+        <span class="text-emerald-300 font-bold shrink-0">+${enFmtPct(maxAbs, 1)}</span>
       `;
     } else if ((isMv && (mvMode === 'party' || (mvMode === 'alliance' && mvFocusAllBlock))) || (!isMv && cbMode === 'candidate')) {
       const label = isMv
@@ -3019,20 +3894,25 @@ function enShowTooltip(event, kind, level, provId, distId) {
     const dMeta = bc.districts[dIdx];
     const r = data.distResults[dIdx];
     title = `${dMeta.name} (${dMeta.provName})`;
+    openPct = (r?.openFrac || 0) * 100;
+    openVotes = r?.openedVotes || 0;
     if (embargoActive) {
-      sub = '🔒 Seçim Yayın Yasağı Aktif';
-      rowsHtml = '<div class="text-[11px] text-amber-300">Yayın yasağı kalkana kadar bu ilçenin sonuçları gizlidir.</div>';
+      sub = `Açılan Sandık: %${enFmtPct(openPct, 1)} · 🔒 Yayın Yasağı`;
+      rowsHtml = '<div class="text-[11px] text-amber-300">Yayın yasağı kalkana kadar bu ilçenin oy dağılımı gizlidir.</div>';
     } else {
-      openPct = (r?.openFrac || 0) * 100;
-      openVotes = r?.openedVotes || 0;
       sub = `Açılan Sandık: %${enFmtPct(openPct, 1)} · ${enFmtInt(openVotes)} oy`;
       if (openPct > 0.001 && r?.ranked) {
+        const showDelta = isMv && enState.mvMapMode === 'partyDelta';
         rowsHtml = r.ranked.slice(0, 4).map((it) => {
           const name = isMv ? (bc.partyById[it.id]?.short || it.id) : (it.cand?.name || it.id);
           const col = isMv ? (bc.partyById[it.id]?.color || '#94a3b8') : (it.cand?.color || '#94a3b8');
+          const dVal = it.diff ?? ((r.simVotes?.[it.id] || 0) - (r.effBase?.[it.id] || 0));
+          const dSign = dVal > 0.005 ? '+' : '';
+          const dCls = dVal > 0.005 ? 'text-emerald-300' : dVal < -0.005 ? 'text-rose-300' : 'text-slate-400';
+          const deltaBadge = showDelta ? ` <span class="text-[10px] ${dCls}">(${dSign}${enFmtPct(dVal, 2)})</span>` : '';
           return `<div class="flex items-center justify-between gap-3 text-[11px] tabular-nums">
             <span class="flex items-center gap-1.5 min-w-0"><span class="w-2 h-2 rounded-full shrink-0" style="background:${col}"></span><span class="truncate">${enEscapeHtml(name)}</span></span>
-            <span class="font-bold">%${enFmtPct(it.val, 2)}</span>
+            <span class="font-bold">%${enFmtPct(it.val, 2)}${deltaBadge}</span>
           </div>`;
         }).join('');
       }
@@ -3041,23 +3921,30 @@ function enShowTooltip(event, kind, level, provId, distId) {
     const r = data.provinceResults[Number(provId)];
     if (!r) return;
     title = `${r.province.plate} ${r.province.name}`;
+    openPct = r.openPct || 0;
+    openVotes = r.openedVotes || 0;
     if (embargoActive) {
-      sub = '🔒 Seçim Yayın Yasağı Aktif';
-      rowsHtml = '<div class="text-[11px] text-amber-300">Yayın yasağı kalkana kadar bu ilin sonuçları gizlidir.</div>';
+      sub = isMv
+        ? `Açılan Sandık: %${enFmtPct(openPct, 1)} · ${r.province.mv} MV · 🔒 Yayın Yasağı`
+        : `Açılan Sandık: %${enFmtPct(openPct, 1)} · 🔒 Yayın Yasağı`;
+      rowsHtml = '<div class="text-[11px] text-amber-300">Yayın yasağı kalkana kadar bu ilin oy dağılımı gizlidir.</div>';
     } else {
-      openPct = r.openPct || 0;
-      openVotes = r.openedVotes || 0;
       sub = isMv
         ? `Açılan Sandık: %${enFmtPct(openPct, 1)} · ${r.province.mv} MV`
         : `Açılan Sandık: %${enFmtPct(openPct, 1)} · ${enFmtInt(openVotes)} oy`;
       if (openPct > 0.001 && r.ranked) {
+        const showDelta = isMv && enState.mvMapMode === 'partyDelta';
         rowsHtml = r.ranked.slice(0, 4).map((it) => {
           const name = isMv ? (bc.partyById[it.id]?.short || it.id) : (it.cand?.name || it.id);
           const col = isMv ? (bc.partyById[it.id]?.color || '#94a3b8') : (it.cand?.color || '#94a3b8');
           const mvTag = isMv && it.seats > 0 ? ` <span class="text-amber-300">(${it.seats} MV)</span>` : '';
+          const dVal = it.diff ?? ((r.simVotes?.[it.id] || 0) - (r.effBase?.[it.id] || 0));
+          const dSign = dVal > 0.005 ? '+' : '';
+          const dCls = dVal > 0.005 ? 'text-emerald-300' : dVal < -0.005 ? 'text-rose-300' : 'text-slate-400';
+          const deltaBadge = showDelta ? ` <span class="text-[10px] ${dCls}">(${dSign}${enFmtPct(dVal, 2)})</span>` : '';
           return `<div class="flex items-center justify-between gap-3 text-[11px] tabular-nums">
             <span class="flex items-center gap-1.5 min-w-0"><span class="w-2 h-2 rounded-full shrink-0" style="background:${col}"></span><span class="truncate">${enEscapeHtml(name)}${mvTag}</span></span>
-            <span class="font-bold">%${enFmtPct(it.val, 2)}</span>
+            <span class="font-bold">%${enFmtPct(it.val, 2)}${deltaBadge}</span>
           </div>`;
         }).join('');
       }
@@ -3085,7 +3972,7 @@ function ensureElectionNightShell() {
   host.innerHTML = `
     <div id="enStudioContainer" class="en-studio rounded-[16px] p-3.5 sm:p-5 space-y-4 text-slate-100">
       <!-- Değişiklik Uyarısı (Durdurulmuş yayında simülasyon değişirse görünür) -->
-      <div id="enChangePrompt" class="hidden en-card p-4 border-amber-500/50 bg-amber-950/35 flex flex-wrap items-center justify-between gap-3">
+      <div id="enChangePrompt" class="hidden en-tv-hide en-card p-4 border-amber-500/50 bg-amber-950/35 flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-0.5">
           <div class="text-sm font-extrabold text-amber-300">Simülasyon sekmesinde değişiklik yapıldı</div>
           <p class="text-xs text-slate-300">Yeni sonuçlarla baştan seçim gecesi yayını oluşturabilir veya kaldığınız mevcut yayına devam edebilirsiniz.</p>
@@ -3348,24 +4235,27 @@ function ensureElectionNightShell() {
                   <span class="text-[10px] font-bold text-slate-400">×</span>
                 </label>
               </div>
-              <div class="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[11px]" title="Veri Güncelleme Modu">
+              <div class="en-tv-hide inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[11px]" title="Veri Güncelleme Modu">
                 <button type="button" data-en-upd="stepped" class="en-live-upd-btn px-2 py-1 rounded-md font-bold transition">Parçalı</button>
                 <button type="button" data-en-upd="continuous" class="en-live-upd-btn px-2 py-1 rounded-md font-bold transition">Sürekli</button>
               </div>
-              <div id="enLiveStepCtrl" class="inline-flex items-center gap-1 rounded-lg bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[11px]" title="Parçalı güncelleme aralığı">
+              <div id="enLiveStepCtrl" class="en-tv-hide inline-flex items-center gap-1 rounded-lg bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[11px]" title="Parçalı güncelleme aralığı">
                 <button type="button" data-en-live-step-unit="time" class="en-live-step-unit-btn px-1.5 py-0.5 rounded font-bold transition">sn</button>
                 <button type="button" data-en-live-step-unit="percent" class="en-live-step-unit-btn px-1.5 py-0.5 rounded font-bold transition">%</button>
                 <input id="enLiveStepValInput" type="number" min="0.5" max="600" step="0.5" value="1" class="w-12 bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-right text-white font-bold tabular-nums focus:outline-none text-[11px]" aria-label="Parçalı güncelleme aralığı" />
                 <span id="enLiveStepUnitSuffix" class="text-[10px] text-slate-400 pr-0.5">sn</span>
               </div>
-              <button id="enOpenSetupBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition whitespace-nowrap shrink-0">
+              <button id="enTvModeBtn" type="button" title="Dikkat dağıtmayan tam ekran TV yayınına geç (F / ESC)" class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-500/40 transition whitespace-nowrap shrink-0">
+                📺 Tam Ekran TV
+              </button>
+              <button id="enOpenSetupBtn" type="button" class="en-tv-hide px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition whitespace-nowrap shrink-0">
                 ⚙ Kurulum
               </button>
             </div>
           </div>
 
           <!-- Zaman Çizelgesi & İleri/Geri Sarma Çubuğu -->
-          <div class="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-800/80 text-xs tabular-nums">
+          <div class="en-tv-hide flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-800/80 text-xs tabular-nums">
             <button id="enRewindStartBtn" type="button" title="Başa Sar" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold">⏮</button>
             <button id="enStepBackBtn" type="button" title="Geri Sar" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold">⏪</button>
             <div id="enTimelineScrubWrap" tabindex="0" role="slider" aria-label="Yayın zaman çizelgesi" aria-valuemin="0" aria-valuemax="160" aria-valuenow="0" class="relative flex-1 min-w-[200px] h-7 flex items-center select-none touch-none cursor-pointer group focus:outline-none">
@@ -3474,6 +4364,52 @@ function ensureElectionNightShell() {
           </button>
         </div>
 
+        <!-- Canlı Final Projeksiyon & 301 Çoğunluk / %50+1 Takibi -->
+        <div id="enProjectionCard" class="en-card p-3.5 sm:p-4 space-y-3 border-sky-500/30">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+              <h3 id="enProjTitle" class="text-sm font-extrabold text-white">🎯 Canlı Final Projeksiyon &amp; 301 / %50+1 Takibi</h3>
+              <span id="enProjConfBadge" class="px-2 py-0.5 rounded text-[10.5px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35 tabular-nums">—</span>
+              <span id="enProjRaceCallBadge" class="hidden px-2 py-0.5 rounded text-[10.5px] font-extrabold border tabular-nums">—</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="enProjMethodNote" class="text-[10.5px] text-slate-400 tabular-nums">Sandık açıldıkça daralan %80 güven aralığı</span>
+            </div>
+          </div>
+
+          <div id="enProjEmbargoBox" class="hidden rounded-xl bg-slate-900/80 border border-amber-500/30 p-3 text-center text-xs text-amber-200">
+            🔒 Seçim yayın yasağı aktif olduğu için canlı final koltuk ve %50+1 projeksiyonları yasak kalktığında açılacaktır.
+          </div>
+
+          <div id="enProjContentWrap" class="grid grid-cols-1 xl:grid-cols-12 gap-3.5 tabular-nums">
+            <div id="enProjMvCol" class="xl:col-span-7 en-subcard p-3 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-white">🏛️ TBMM 301 Çoğunluk &amp; Koltuk Projeksiyonu</span>
+                <span id="enProjMvHeadStat" class="text-[11px] font-bold text-amber-300">—</span>
+              </div>
+              <div id="enProjMvRows" class="space-y-2"></div>
+            </div>
+
+            <div id="enProjCbCol" class="xl:col-span-5 en-subcard p-3 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span id="enProjCbTitle" class="text-xs font-extrabold text-white">🗳️ Cumhurbaşkanlığı %50+1 Takibi</span>
+                <span id="enProjCbHeadStat" class="text-[11px] font-bold text-sky-300">—</span>
+              </div>
+              <div id="enProjCbSplitWrap" class="space-y-1">
+                <div class="flex items-center justify-between text-[10.5px] font-bold">
+                  <span id="enProjCbFirstRoundLbl" class="text-emerald-300">1. Turda %50+1: %0</span>
+                  <span id="enProjCbRunoffLbl" class="text-violet-300">2. Tura Kalma: %100</span>
+                </div>
+                <div class="w-full h-2.5 rounded-full overflow-hidden flex bg-slate-900 border border-slate-800">
+                  <div id="enProjCbFirstBar" class="h-full bg-emerald-500 transition-all duration-200" style="width:0%"></div>
+                  <div id="enProjCbRunoffBar" class="h-full bg-violet-500 transition-all duration-200" style="width:100%"></div>
+                </div>
+              </div>
+              <div id="enProjCbRows" class="space-y-2"></div>
+            </div>
+          </div>
+        </div>
+
         <!-- Alt Bant Skor Tabloları (TBMM ve/veya CB) -->
         <div id="enScoreboardRow" class="grid grid-cols-1 xl:grid-cols-12 gap-4">
           <!-- TBMM Skor Kartı -->
@@ -3555,6 +4491,7 @@ function ensureElectionNightShell() {
                       <button type="button" data-en-mv-mode="winner" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Kazanan</button>
                       <button type="button" data-en-mv-mode="flipped" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Değişenler</button>
                       <button type="button" data-en-mv-mode="party" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Tek Parti</button>
+                      <button type="button" data-en-mv-mode="partyDelta" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Oy Değişimi</button>
                       <button type="button" data-en-mv-mode="alliance" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">İttifak</button>
                       <button type="button" data-en-mv-mode="ballot" class="en-mv-mode-btn px-2 py-0.5 rounded font-bold transition">Açılan Sandık</button>
                     </div>
@@ -3606,7 +4543,7 @@ function ensureElectionNightShell() {
         </div>
 
         <!-- Öne Çıkan Gelişmeler (Ticker) + 81 İl Canlı Tablo -->
-        <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div id="enHighlightsTableRow" class="en-tv-hide grid grid-cols-1 xl:grid-cols-12 gap-4">
           <div class="xl:col-span-4 en-card p-4 space-y-2.5">
             <div class="text-xs font-extrabold text-white border-b border-slate-800 pb-2">Öne Çıkan Gelişmeler</div>
             <div id="enHighlightsList" class="space-y-1.5 max-h-[320px] overflow-y-auto custom-scroll text-xs"></div>
@@ -3634,7 +4571,7 @@ function ensureElectionNightShell() {
         </div>
 
         <!-- En Alt Bölüm: Canlı Recharts Zaman / Açılan Sandık Oy Değişimi Grafiği -->
-        <div id="enTimeSeriesCard" class="en-card p-4 space-y-3">
+        <div id="enTimeSeriesCard" class="en-tv-hide en-card p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
@@ -3678,6 +4615,24 @@ function ensureElectionNightShell() {
           <div id="enTsSeriesChipsWrap" class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Grafik parti ve aday çizgisi filtreleri"></div>
 
           <div id="enRechartsHost" class="w-full h-[280px] min-h-[280px]"></div>
+        </div>
+      </div>
+
+      <!-- TV Yayını Alt Haber Bandı (Chyron) -->
+      <div id="enTvChyronBar" class="hidden fixed bottom-0 inset-x-0 z-50 bg-slate-950/95 backdrop-blur-md border-t border-rose-500/40 px-3 sm:px-5 py-2 items-center justify-between gap-3 shadow-2xl tabular-nums">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-600 text-white text-[10.5px] font-black tracking-wider uppercase shrink-0">
+            <span class="w-1.5 h-1.5 rounded-full bg-white en-chyron-dot"></span>
+            <span id="enTvChyronTag">SON DAKİKA</span>
+          </span>
+          <div id="enTvChyronText" class="text-xs sm:text-sm font-bold text-slate-100 truncate">—</div>
+        </div>
+        <div class="flex items-center gap-3 shrink-0 text-xs">
+          <span id="enTvChyronOpenPct" class="font-extrabold text-emerald-400">%0,0 Sandık</span>
+          <span id="enTvChyronClock" class="font-mono font-extrabold text-sky-300 border-l border-slate-700 pl-3">17:00</span>
+          <button id="enTvExitBarBtn" type="button" class="hidden px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 transition">
+            ✕ Çık (ESC)
+          </button>
         </div>
       </div>
     </div>
@@ -4067,7 +5022,7 @@ function bindElectionNightEvents() {
         const durTxt = enFormatDuration(uEff * bc.durationSec);
         const hoverEmbargo = enEvaluateEmbargoStatus(bc, { overallOpenPct: openP }, uEff);
         tipEl.textContent = hoverEmbargo.active
-          ? `${clk} · 🔒 Seçim Yasağı · ${durTxt}`
+          ? `${clk} · %${enFmtPct(openP, 1)} Sandık · 🔒 Seçim Yasağı · ${durTxt}`
           : `${clk} · %${enFmtPct(openP, 1)} Sandık · ${durTxt}`;
         const clampedLeftPct = Math.max(8, Math.min(92, frac * 100));
         tipEl.style.left = `${clampedLeftPct.toFixed(2)}%`;
@@ -4302,7 +5257,7 @@ function bindElectionNightEvents() {
     btn.addEventListener('click', () => {
       enState.mvMapMode = btn.getAttribute('data-en-mv-mode');
       if (enState.mvMapMode === 'alliance') enState.boardTab = 'alliance';
-      else if (enState.mvMapMode === 'winner' || enState.mvMapMode === 'party') enState.boardTab = 'party';
+      else if (enState.mvMapMode === 'winner' || enState.mvMapMode === 'party' || enState.mvMapMode === 'partyDelta') enState.boardTab = 'party';
       renderElectionNightFrame();
     });
   });
@@ -4465,6 +5420,36 @@ function bindElectionNightEvents() {
     enState.dismissedChangeSig = enGetSourceSignature();
     document.getElementById('enChangePrompt')?.classList.add('hidden');
   });
+
+  document.getElementById('enTvModeBtn')?.addEventListener('click', enToggleTvMode);
+  document.getElementById('enTvExitBarBtn')?.addEventListener('click', () => enSetTvMode(false));
+
+  if (!enGlobalTvListenersBound && typeof document !== 'undefined') {
+    enGlobalTvListenersBound = true;
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && enNativeFullscreenActive && enState.tvMode) {
+        enNativeFullscreenActive = false;
+        enSetTvMode(false);
+      } else if (!document.fullscreenElement) {
+        enNativeFullscreenActive = false;
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && enState.tvMode) {
+        e.preventDefault();
+        enSetTvMode(false);
+        return;
+      }
+      if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = e.target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        const viewEl = document.getElementById('electionNightView');
+        if (!viewEl || viewEl.classList.contains('hidden') || enState.showSetupModal || !enState.configured) return;
+        e.preventDefault();
+        enToggleTvMode();
+      }
+    });
+  }
 }
 
 /* ---------- Görünüm Çizicileri ---------- */
@@ -4939,11 +5924,11 @@ function enRenderEmbargoCountdownCard(bc, embargo) {
     if (bTitle) bTitle.textContent = 'Seçim Yayın Yasağı Aktif — Sonuçlar Gizleniyor';
     if (bDesc) {
       if (embargo.mode === 'time') {
-        bDesc.textContent = `Saat ${embargo.timeStr} olana kadar oy oranları, sandık yüzdeleri, harita ve grafikler gizli kalır.`;
+        bDesc.textContent = `Saat ${embargo.timeStr} olana kadar oy oranları, sandalye dağılımı ve sonuç haritaları gizli kalır (açılan sandık oranı izlenebilir).`;
       } else if (embargo.mode === 'pct') {
-        bDesc.textContent = `Ülke genelinde oyların %${pctLabel}'i girilene kadar sonuçlar gizli kalır.`;
+        bDesc.textContent = `Ülke genelinde oyların %${pctLabel}'i girilene kadar oy oranları ve sonuçlar gizli kalır (açılan sandık oranı izlenebilir).`;
       } else {
-        bDesc.textContent = `Saat ${embargo.timeStr} olana veya oyların %${pctLabel}'i girilene kadar sonuçlar gizli kalır — hangisi önce gerçekleşirse yasak kalkar.`;
+        bDesc.textContent = `Saat ${embargo.timeStr} olana veya oyların %${pctLabel}'i girilene kadar oy oranları ve sonuçlar gizli kalır — hangisi önce gerçekleşirse yasak kalkar.`;
       }
     }
     if (stateChip) {
@@ -5099,6 +6084,21 @@ function renderElectionNightClockAndTimeline(bc, skipEmbargoCard = false) {
     if (liveEmbargo.active) {
       enRenderEmbargoCountdownCard(bc, liveEmbargo);
     }
+    if (enState.tvMode) {
+      const chClock = document.getElementById('enTvChyronClock');
+      if (chClock) chClock.textContent = enFormatClock(uClock);
+      if (liveEmbargo.active && liveEmbargo.mode !== 'pct') {
+        const chTag = document.getElementById('enTvChyronTag');
+        const chTxt = document.getElementById('enTvChyronText');
+        if (chTag) chTag.textContent = 'YAYIN YASAĞI';
+        if (chTxt) {
+          chTxt.textContent = `Seçim yasağı sürüyor · Saat ${liveEmbargo.timeStr} hedefine kalan: ${enFormatClockCountdownHMS(liveEmbargo.remainingBroadcastMin)}`;
+        }
+      }
+    }
+  } else if (!skipEmbargoCard && enState.tvMode) {
+    const chClock = document.getElementById('enTvChyronClock');
+    if (chClock) chClock.textContent = enFormatClock(uClock);
   }
 }
 
@@ -5151,13 +6151,13 @@ function renderElectionNightFrame() {
   const biasSuffix = biasTags.length > 0 ? ` · ${biasTags.join(' & ')}` : '';
   document.getElementById('enBroadcastTitle').textContent = modeLabel;
   document.getElementById('enBroadcastSub').textContent = embargo.active
-    ? '🔒 Seçim Yayın Yasağı Aktif · Sonuçlar henüz açıklanmıyor'
+    ? `🔒 Seçim Yayın Yasağı Aktif · ${frame.openDistrictsCount}/973 İlçe · ${frame.openProvincesCount}/81 İl Sandık Girişi`
     : `${bc.hasMv ? `${sysLabel} · ` : ''}${frame.openDistrictsCount}/973 İlçe · ${frame.openProvincesCount}/81 İl Veri Girişi${biasSuffix}`;
 
   const natOpenEl = document.getElementById('enNationalOpenPct');
   if (natOpenEl) {
-    natOpenEl.textContent = embargo.active ? 'Gizli' : `%${enFmtPct(frame.overallOpenPct, 1)}`;
-    natOpenEl.className = `text-xl sm:text-2xl font-black leading-none ${embargo.active ? 'text-amber-400' : 'text-emerald-400'}`;
+    natOpenEl.textContent = `%${enFmtPct(frame.overallOpenPct, 1)}`;
+    natOpenEl.className = 'text-xl sm:text-2xl font-black leading-none text-emerald-400';
   }
   const mvWrap = document.getElementById('enCountedMvWrap');
   if (mvWrap) mvWrap.classList.toggle('hidden', !bc.hasMv);
@@ -5243,6 +6243,10 @@ function renderElectionNightFrame() {
     }
   }
 
+  const proj = embargo.active ? null : computeEnLiveProjection(bc, frame);
+  const raceCall = embargo.active ? null : computeEnRaceCall(bc, frame, proj);
+  renderEnProjectionCard(bc, frame, embargo, proj, raceCall);
+
   // Skor kartları yerleşimi (Tekli vs Eşzamanlı — seçilmeyen seçim türü kesinlikle gizlenir)
   const mvScoreCard = document.getElementById('enMvScoreCard');
   const cbScoreCard = document.getElementById('enCbScoreCard');
@@ -5264,7 +6268,7 @@ function renderElectionNightFrame() {
   }
 
   if (bc.hasCb && frame.cb) {
-    renderEnCbScoreboard(bc, frame.cb, embargo);
+    renderEnCbScoreboard(bc, frame.cb, embargo, raceCall);
   } else {
     const vb = document.getElementById('enCbVoteBar');
     const cg = document.getElementById('enCbScoreGrid');
@@ -5308,8 +6312,9 @@ function renderElectionNightFrame() {
     });
     const pSel = document.getElementById('enMvPartySelect');
     if (pSel) {
-      pSel.classList.toggle('hidden', enState.mvMapMode !== 'party');
-      if (enState.mvMapMode === 'party') {
+      const showPartySel = enState.mvMapMode === 'party' || enState.mvMapMode === 'partyDelta';
+      pSel.classList.toggle('hidden', !showPartySel);
+      if (showPartySel) {
         const pSig = `${bc.id}:${bc.simParties.length}`;
         if (pSel.__optsSig !== pSig) {
           pSel.__optsSig = pSig;
@@ -5368,6 +6373,7 @@ function renderElectionNightFrame() {
   renderEnInspectorPanel(bc, frame);
   renderEnHighlights(bc, frame);
   renderElectionNightTableOnly(frame);
+  renderEnTvChyron(bc, frame, embargo, proj, raceCall);
 }
 
 function renderEnMvScoreboard(bc, mv, embargo = null) {
@@ -5428,7 +6434,7 @@ function renderEnMvScoreboard(bc, mv, embargo = null) {
   }
 }
 
-function renderEnCbScoreboard(bc, cb, embargo = null) {
+function renderEnCbScoreboard(bc, cb, embargo = null, raceCall = null) {
   document.getElementById('enCbScoreTitle').textContent = bc.cbIsRunoff ? 'Cumhurbaşkanlığı 2. Tur Canlı Sonuçlar' : 'Cumhurbaşkanlığı 1. Tur Canlı Sonuçlar';
   const isEmbargo = Boolean(embargo?.active);
   const statusEl = document.getElementById('enCbScoreStatus');
@@ -5447,9 +6453,19 @@ function renderEnCbScoreboard(bc, cb, embargo = null) {
 
   const top = cb.leader;
   if (statusEl) {
-    if (!top || cb.nationalOpenPct <= 1e-6) statusEl.textContent = 'Sandık bekleniyor';
-    else if (top.val > 50) statusEl.textContent = `${top.cand.name} %50+1 üstünde (%${enFmtPct(top.val, 2)})`;
-    else statusEl.textContent = `2. Tur sınırında · %${enFmtPct(cb.nationalOpenPct, 1)} sandık`;
+    if (!top || cb.nationalOpenPct <= 1e-6) {
+      statusEl.textContent = 'Sandık bekleniyor';
+      statusEl.className = 'text-[11px] font-bold text-slate-400 tabular-nums';
+    } else if (raceCall?.cb?.called) {
+      statusEl.textContent = raceCall.cb.headline;
+      statusEl.className = `text-[11px] font-extrabold tabular-nums ${raceCall.cb.status === 'runoff_called' ? 'text-violet-300' : 'text-emerald-300'}`;
+    } else if (top.val > 50) {
+      statusEl.textContent = `${top.cand.name} %50+1 üstünde (%${enFmtPct(top.val, 2)})`;
+      statusEl.className = 'text-[11px] font-bold text-amber-300 tabular-nums';
+    } else {
+      statusEl.textContent = `2. Tur sınırında · %${enFmtPct(cb.nationalOpenPct, 1)} sandık`;
+      statusEl.className = 'text-[11px] font-bold text-amber-300 tabular-nums';
+    }
   }
 
   if (barEl) {
@@ -5473,6 +6489,407 @@ function renderEnCbScoreboard(bc, cb, embargo = null) {
         </div>
       </div>
     `).join('');
+  }
+}
+
+function computeEnRaceCall(bc, frame, proj) {
+  if (!bc || !frame || !proj) return { primary: null, mv: null, cb: null };
+  const openPct = Number(frame.overallOpenPct || 0);
+  let mvCall = null;
+  let cbCall = null;
+
+  if (bc.hasMv && proj.mv) {
+    const mvP = proj.mv;
+    const useAll = enState.boardTab === 'alliance';
+    const items = (useAll ? mvP.allianceItems : mvP.partyItems) || [];
+    const leader = items[0];
+    if (leader && openPct > 1e-5) {
+      if (leader.seatsLow >= 360 || (mvP.isFinal && leader.projSeats >= 360)) {
+        mvCall = {
+          called: true,
+          status: 'majority_360',
+          badge: `✓ ${leader.name} 360 ANAYASA ÇOĞUNLUĞU`,
+          headline: `✓ ${leader.name} 360+ Anayasa Çoğunluğunu Sağladı (${leader.projSeats} MV)`,
+          cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50',
+        };
+      } else if (leader.seatsLow >= 301 || (mvP.isFinal && leader.projSeats >= 301) || (openPct >= 35 && leader.majorityProb >= 97)) {
+        mvCall = {
+          called: true,
+          status: 'majority_301',
+          badge: `✓ ${leader.name} 301 ÇOĞUNLUK İLANI`,
+          headline: `✓ ${leader.name} TBMM 301 Çoğunluğunu Garantiledi (${leader.projSeats} MV)`,
+          cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/45',
+        };
+      } else if ((mvP.isFinal && leader.projSeats < 301) || (openPct >= 55 && leader.seatsHigh < 301 && leader.majorityProb <= 2)) {
+        mvCall = {
+          called: true,
+          status: 'coalition_needed',
+          badge: '🏛️ KOALİSYON GEREKLİ (<301)',
+          headline: `🏛️ Tek başına 301 çıkmıyor — Koalisyon masası kuruluyor (Lider: ${leader.name} ${leader.projSeats} MV)`,
+          cls: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/45',
+        };
+      } else {
+        mvCall = {
+          called: false,
+          status: 'racing',
+          badge: `⏳ ${leader.name} ÖNDE (${leader.projSeats} MV)`,
+          headline: `${leader.name} önde · 301+ İhtimali: %${Math.round(leader.majorityProb || 0)}`,
+          cls: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+        };
+      }
+    }
+  }
+
+  if (bc.hasCb && proj.cb) {
+    const cbP = proj.cb;
+    const top1 = cbP.items?.[0];
+    if (top1 && openPct > 1e-5) {
+      if (cbP.cbIsRunoff) {
+        if (cbP.isFinal || (openPct >= 35 && top1.leadProb >= 98 && top1.pctLow > 50.0)) {
+          cbCall = {
+            called: true,
+            status: 'runoff_winner',
+            badge: `✓ ${top1.cand.name} SEÇİLDİ`,
+            headline: `✓ ${top1.cand.name} 2. Turu Kazandı (%${enFmtPct(top1.projPct, 2)})`,
+            cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50',
+          };
+        } else {
+          cbCall = {
+            called: false,
+            status: 'racing',
+            badge: `⏳ ${top1.cand.name} ÖNDE (%${enFmtPct(top1.projPct, 1)})`,
+            headline: `${top1.cand.name} 2. Turda önde (Kazanma: %${Math.round(top1.leadProb || 0)})`,
+            cls: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+          };
+        }
+      } else if ((cbP.isFinal && cbP.firstRoundFinishProb >= 50) || (openPct >= 35 && top1.win50Plus1Prob >= 98 && top1.pctLow > 50.0)) {
+        cbCall = {
+          called: true,
+          status: 'first_round_winner',
+          badge: `✓ ${top1.cand.name} 1. TURDA KAZANDI`,
+          headline: `✓ ${top1.cand.name} %50+1'i Aşarak 1. Turda Kazandı (%${enFmtPct(top1.projPct, 2)})`,
+          cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50',
+        };
+      } else if ((cbP.isFinal && cbP.firstRoundFinishProb < 50) || (openPct >= 45 && cbP.runoffProb >= 98 && top1.pctHigh < 50.0)) {
+        cbCall = {
+          called: true,
+          status: 'runoff_called',
+          badge: '✓ 2. TUR KESİNLEŞTİ',
+          headline: `✓ %50+1 Aşılamıyor — Seçim 2. Tura Kaldı`,
+          cls: 'bg-violet-500/25 text-violet-200 border-violet-400/50',
+        };
+      } else {
+        cbCall = {
+          called: false,
+          status: 'racing',
+          badge: `⏳ 1. TUR %${Math.round(cbP.firstRoundFinishProb || 0)} · 2. TUR %${Math.round(cbP.runoffProb || 0)}`,
+          headline: `${top1.cand.name} %${enFmtPct(top1.projPct, 2)} · 1. Turda Bitiş: %${Math.round(cbP.firstRoundFinishProb || 0)}`,
+          cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+        };
+      }
+    }
+  }
+
+  const primary = (cbCall && cbCall.called) ? cbCall : (mvCall && mvCall.called) ? mvCall : (cbCall || mvCall);
+  return { primary, mv: mvCall, cb: cbCall };
+}
+
+function renderEnProjectionCard(bc, frame, embargo, proj, raceCall = null) {
+  const card = document.getElementById('enProjectionCard');
+  if (!card || !bc || !frame) return;
+
+  const titleEl = document.getElementById('enProjTitle');
+  const badgeEl = document.getElementById('enProjConfBadge');
+  const callBadgeEl = document.getElementById('enProjRaceCallBadge');
+  const noteEl = document.getElementById('enProjMethodNote');
+  const embargoBox = document.getElementById('enProjEmbargoBox');
+  const contentWrap = document.getElementById('enProjContentWrap');
+  const mvCol = document.getElementById('enProjMvCol');
+  const cbCol = document.getElementById('enProjCbCol');
+
+  if (titleEl) {
+    titleEl.textContent = bc.hasMv && bc.hasCb
+      ? '🎯 Canlı Final Projeksiyon & 301 / %50+1 Takibi'
+      : bc.hasMv
+        ? '🎯 Canlı TBMM Final Koltuk Projeksiyonu & 301 Takibi'
+        : bc.cbIsRunoff
+          ? '🎯 Canlı CB 2. Tur Final Projeksiyonu'
+          : '🎯 Canlı CB Final & %50+1 Takibi';
+  }
+
+  const isEmbargo = Boolean(embargo?.active);
+  if (embargoBox) embargoBox.classList.toggle('hidden', !isEmbargo);
+  if (contentWrap) contentWrap.classList.toggle('hidden', isEmbargo);
+
+  if (isEmbargo || !proj) {
+    if (badgeEl) {
+      badgeEl.textContent = '🔒 Seçim Yayın Yasağı Aktif';
+      badgeEl.className = 'px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 tabular-nums';
+    }
+    if (callBadgeEl) callBadgeEl.classList.add('hidden');
+    if (noteEl) noteEl.textContent = 'Yasak kalktığında güven aralığı açılır';
+    return;
+  }
+
+  if (callBadgeEl) {
+    const pCall = raceCall?.primary;
+    if (pCall) {
+      callBadgeEl.classList.remove('hidden');
+      callBadgeEl.textContent = pCall.badge;
+      callBadgeEl.className = `px-2 py-0.5 rounded text-[10.5px] font-extrabold border tabular-nums ${pCall.cls}`;
+    } else {
+      callBadgeEl.classList.add('hidden');
+    }
+  }
+
+  const hasMvProj = Boolean(bc.hasMv && proj.mv);
+  const hasCbProj = Boolean(bc.hasCb && proj.cb);
+  const isFinal = Boolean((proj.mv && proj.mv.isFinal) || (proj.cb && proj.cb.isFinal));
+  const halfPct = hasMvProj && hasCbProj
+    ? Math.max(proj.mv.uncertaintyHalfPct || 0, proj.cb.uncertaintyHalfPct || 0)
+    : hasMvProj
+      ? (proj.mv.uncertaintyHalfPct || 0)
+      : (proj.cb?.uncertaintyHalfPct || 0);
+
+  if (badgeEl) {
+    if (isFinal) {
+      badgeEl.textContent = '✓ Kesinleşti (±%0,0)';
+      badgeEl.className = 'px-2 py-0.5 rounded text-[10.5px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 tabular-nums';
+    } else if (proj.openPct < 15) {
+      badgeEl.textContent = `±%${enFmtPct(halfPct, 1)} Güven Aralığı (Geniş)`;
+      badgeEl.className = 'px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 tabular-nums';
+    } else {
+      badgeEl.textContent = `±%${enFmtPct(halfPct, 1)} Güven Aralığı (Daralıyor)`;
+      badgeEl.className = 'px-2 py-0.5 rounded text-[10.5px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/35 tabular-nums';
+    }
+  }
+  if (noteEl) {
+    noteEl.textContent = isFinal
+      ? '%100 sandık · Kesinleşmiş final dağılımı'
+      : `%${enFmtPct(proj.openPct, 1)} sandık · Açıldıkça daralan P10–P90 güven bandı`;
+  }
+
+  if (mvCol && cbCol) {
+    if (hasMvProj && hasCbProj) {
+      mvCol.className = 'xl:col-span-7 en-subcard p-3 space-y-2.5';
+      cbCol.className = 'xl:col-span-5 en-subcard p-3 space-y-2.5';
+    } else {
+      mvCol.className = `xl:col-span-12 en-subcard p-3 space-y-2.5${hasMvProj ? '' : ' hidden'}`;
+      cbCol.className = `xl:col-span-12 en-subcard p-3 space-y-2.5${hasCbProj ? '' : ' hidden'}`;
+    }
+  }
+
+  if (hasMvProj) {
+    const mvP = proj.mv;
+    const useAll = enState.boardTab === 'alliance';
+    const items = (useAll ? mvP.allianceItems : mvP.partyItems) || [];
+    const shown = items.filter((it, idx) => idx < 5 || it.projSeats > 0).slice(0, 6);
+    const leader = shown[0];
+    const headEl = document.getElementById('enProjMvHeadStat');
+    if (headEl) {
+      if (!leader) {
+        headEl.textContent = 'Veri bekleniyor';
+      } else if (mvP.isFinal) {
+        headEl.textContent = leader.projSeats >= 301
+          ? `✓ ${leader.name} 301 Çoğunluğunu Sağladı (${leader.projSeats} MV)`
+          : `Tek başına 301 yok (Lider: ${leader.name} ${leader.projSeats} MV)`;
+      } else {
+        const majP = Math.round(leader.majorityProb || 0);
+        headEl.textContent = `${useAll ? 'İttifak' : 'Lider'} 301+ İhtimali: ${leader.name} %${majP}`;
+      }
+    }
+
+    const mvRowsEl = document.getElementById('enProjMvRows');
+    if (mvRowsEl) {
+      const majLinePct = ((301 / 600) * 100).toFixed(2);
+      mvRowsEl.innerHTML = shown.map((it) => {
+        const lowPct = Math.max(0, Math.min(100, (it.seatsLow / 600) * 100));
+        const highPct = Math.max(lowPct, Math.min(100, (it.seatsHigh / 600) * 100));
+        const ptPct = Math.max(0, Math.min(100, (it.projSeats / 600) * 100));
+        const widthPct = Math.max(0.8, highPct - lowPct);
+        const majP = Math.round(it.majorityProb || 0);
+        const seatRangeTxt = it.seatsLow === it.seatsHigh ? `${it.projSeats}` : `${it.seatsLow}–${it.seatsHigh}`;
+        const pctRangeTxt = mvP.isFinal || Math.abs(it.pctHigh - it.pctLow) < 0.05
+          ? `%${enFmtPct(it.projPct, 1)}`
+          : `%${enFmtPct(it.pctLow, 1)}–%${enFmtPct(it.pctHigh, 1)}`;
+        const showThr = bc.thresholdEnabled && !frame.mv?.thresholdIgnored && it.id !== 'diger' && it.passProb > 0 && it.passProb < 99 && majP === 0;
+        const probBadge = showThr
+          ? `<span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">Baraj %${Math.round(it.passProb)}</span>`
+          : `<span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+              majP >= 50
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                : majP > 0
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'bg-slate-800 text-slate-400 border border-slate-700'
+            }">301+: %${majP}</span>`;
+
+        return `
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span class="flex items-center gap-1.5 min-w-0">
+                <span class="w-2 h-2 rounded-sm shrink-0" style="background:${it.color}"></span>
+                <span class="font-extrabold text-white truncate">${enEscapeHtml(it.name)}</span>
+                <span class="text-slate-400 text-[10px]">${pctRangeTxt}</span>
+              </span>
+              <span class="flex items-center gap-1.5 shrink-0">
+                <span class="font-black text-amber-300">${it.projSeats} MV</span>
+                <span class="text-[10px] text-slate-400">[${seatRangeTxt}]</span>
+                ${probBadge}
+              </span>
+            </div>
+            <div class="relative w-full h-2.5 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+              <div class="absolute inset-y-0 rounded-full opacity-40" style="left:${lowPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;background:${it.color}"></div>
+              <div class="absolute top-0 bottom-0 w-1 -translate-x-1/2 rounded-full shadow" style="left:${ptPct.toFixed(2)}%;background:${it.color}"></div>
+              <div class="absolute top-0 bottom-0 w-[1.5px] bg-white/80 pointer-events-none" style="left:${majLinePct}%" title="301 Çoğunluk Sınırı"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
+  if (hasCbProj) {
+    const cbP = proj.cb;
+    const cbTitleEl = document.getElementById('enProjCbTitle');
+    const cbHeadEl = document.getElementById('enProjCbHeadStat');
+    const splitWrap = document.getElementById('enProjCbSplitWrap');
+    const firstPct = Math.round(cbP.firstRoundFinishProb || 0);
+    const runoffPct = Math.max(0, 100 - firstPct);
+
+    if (cbTitleEl) {
+      cbTitleEl.textContent = cbP.cbIsRunoff
+        ? '🗳️ CB 2. Tur Final Tahmini'
+        : '🗳️ Cumhurbaşkanlığı %50+1 & 2. Tur Takibi';
+    }
+    if (cbHeadEl) {
+      const topC = cbP.items[0];
+      if (cbP.cbIsRunoff) {
+        cbHeadEl.textContent = topC
+          ? `${topC.cand.name} Kazanma: %${Math.round(topC.leadProb || 0)}`
+          : '—';
+      } else if (cbP.isFinal) {
+        cbHeadEl.textContent = firstPct >= 50
+          ? `✓ 1. Turda Seçildi (${topC?.cand?.name || ''})`
+          : '2. Tura Kaldı (%50+1 aşılamadı)';
+      } else {
+        cbHeadEl.textContent = `1. Tur Bitiş: %${firstPct} · 2. Tur: %${runoffPct}`;
+      }
+    }
+    if (splitWrap) {
+      splitWrap.classList.toggle('hidden', Boolean(cbP.cbIsRunoff));
+      if (!cbP.cbIsRunoff) {
+        const fLbl = document.getElementById('enProjCbFirstRoundLbl');
+        const rLbl = document.getElementById('enProjCbRunoffLbl');
+        const fBar = document.getElementById('enProjCbFirstBar');
+        const rBar = document.getElementById('enProjCbRunoffBar');
+        if (fLbl) fLbl.textContent = `1. Turda %50+1: %${firstPct}`;
+        if (rLbl) rLbl.textContent = `2. Tura Kalma: %${runoffPct}`;
+        if (fBar) fBar.style.width = `${firstPct}%`;
+        if (rBar) rBar.style.width = `${runoffPct}%`;
+      }
+    }
+
+    const cbRowsEl = document.getElementById('enProjCbRows');
+    if (cbRowsEl) {
+      cbRowsEl.innerHTML = cbP.items.map((it) => {
+        const lowPct = Math.max(0, Math.min(100, it.pctLow));
+        const highPct = Math.max(lowPct, Math.min(100, it.pctHigh));
+        const ptPct = Math.max(0, Math.min(100, it.projPct));
+        const widthPct = Math.max(0.8, highPct - lowPct);
+        const winP = Math.round(cbP.cbIsRunoff ? (it.leadProb || 0) : (it.win50Plus1Prob || 0));
+        const rangeTxt = cbP.isFinal || Math.abs(it.pctHigh - it.pctLow) < 0.05
+          ? `%${enFmtPct(it.projPct, 2)}`
+          : `[%${enFmtPct(it.pctLow, 1)}–%${enFmtPct(it.pctHigh, 1)}]`;
+        const winLbl = cbP.cbIsRunoff ? `Kazanma: %${winP}` : `%50+1: %${winP}`;
+
+        return `
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span class="flex items-center gap-1.5 min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${it.cand.color}"></span>
+                <span class="font-extrabold text-white truncate">${enEscapeHtml(it.cand.name)}</span>
+              </span>
+              <span class="flex items-center gap-1.5 shrink-0">
+                <span class="font-black text-white">%${enFmtPct(it.projPct, 2)}</span>
+                <span class="text-[10px] text-slate-400">${rangeTxt}</span>
+                <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+                  winP >= 50
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : winP > 0
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      : 'bg-slate-800 text-slate-400 border border-slate-700'
+                }">${winLbl}</span>
+              </span>
+            </div>
+            <div class="relative w-full h-2.5 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+              <div class="absolute inset-y-0 rounded-full opacity-40" style="left:${lowPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;background:${it.cand.color}"></div>
+              <div class="absolute top-0 bottom-0 w-1 -translate-x-1/2 rounded-full shadow" style="left:${ptPct.toFixed(2)}%;background:${it.cand.color}"></div>
+              <div class="absolute top-0 bottom-0 w-[1.5px] bg-white/85 pointer-events-none" style="left:50%" title="%50+1 Sınırı"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+}
+
+function renderEnTvChyron(bc, frame, embargo, proj, raceCall = null) {
+  const bar = document.getElementById('enTvChyronBar');
+  if (!bar || !bc || !frame) return;
+  const openEl = document.getElementById('enTvChyronOpenPct');
+  const clockEl = document.getElementById('enTvChyronClock');
+  const tagEl = document.getElementById('enTvChyronTag');
+  const textEl = document.getElementById('enTvChyronText');
+  const exitBtn = document.getElementById('enTvExitBarBtn');
+
+  if (openEl) openEl.textContent = `%${enFmtPct(frame.overallOpenPct, 1)} Sandık`;
+  if (clockEl) clockEl.textContent = enFormatClock(enState.continuousPos);
+  if (exitBtn) exitBtn.classList.toggle('hidden', !enState.tvMode);
+
+  if (!enState.tvMode) return;
+
+  if (embargo?.active) {
+    if (tagEl) tagEl.textContent = 'YAYIN YASAĞI';
+    if (textEl) {
+      textEl.textContent = embargo.mode === 'pct'
+        ? `Oyların %${enFmtPct(embargo.pct, embargo.pct % 1 ? 1 : 0)}'i girilene kadar sonuçlar gizli (Açılan sandık: %${enFmtPct(frame.overallOpenPct, 1)})`
+        : `Seçim yasağı sürüyor · Saat ${embargo.timeStr} hedefine kalan: ${enFormatClockCountdownHMS(embargo.remainingBroadcastMin)}`;
+    }
+    return;
+  }
+
+  const visibleMs = (bc.milestones || []).filter((m) => m.frameIdx <= frame.frameIdx);
+  const latestM = visibleMs.length > 0 ? visibleMs[visibleMs.length - 1] : null;
+  const parts = [];
+  if (raceCall?.primary?.called) parts.push(raceCall.primary.headline);
+  if (latestM?.text) parts.push(latestM.text);
+  if (proj?.mv) {
+    const mvList = enState.boardTab === 'alliance' ? proj.mv.allianceItems : proj.mv.partyItems;
+    const l = mvList?.[0];
+    if (l) {
+      parts.push(`TBMM Projeksiyon: ${l.name} ${l.projSeats} MV (301+: %${Math.round(l.majorityProb || 0)})`);
+    }
+  }
+  if (proj?.cb?.items?.[0]) {
+    const c = proj.cb.items[0];
+    parts.push(
+      proj.cb.cbIsRunoff
+        ? `CB 2. Tur Projeksiyon: ${c.cand.name} %${enFmtPct(c.projPct, 2)}`
+        : `CB %50+1: ${c.cand.name} %${enFmtPct(c.projPct, 1)} · 1. Turda Bitiş %${Math.round(proj.cb.firstRoundFinishProb || 0)}`
+    );
+  }
+
+  if (tagEl) {
+    tagEl.textContent = enState.continuousPos >= 1 - 1e-6
+      ? 'KESİN SONUÇ'
+      : raceCall?.primary?.called
+        ? 'ÇAĞRI İLANI'
+        : 'SON DAKİKA';
+  }
+  if (textEl) {
+    textEl.textContent = parts.length > 0
+      ? parts.join('  •  ')
+      : 'İlçe ve illerden gelen sandık verileri canlı yayına aktarılıyor...';
   }
 }
 
@@ -5569,6 +6986,29 @@ function renderEnInspectorPanel(bc, frame) {
       </div>`
     : '';
 
+  let scopeCallHtml = '';
+  if (!embargo.active && openPct > 1e-5 && bc.hasMv && frame.mv) {
+    if (distMeta) {
+      const dr = frame.mv.distResults[dIdx];
+      if (dr?.winnerId && dr?.baseWinnerId) {
+        const wShort = bc.partyById[dr.winnerId]?.short || dr.winnerId;
+        const bShort = bc.partyById[dr.baseWinnerId]?.short || dr.baseWinnerId;
+        scopeCallHtml = dr.flipped
+          ? `<div class="rounded-lg bg-rose-500/15 border border-rose-500/40 px-2.5 py-1 text-[10.5px] font-extrabold text-rose-200">🔄 İlçe El Değiştirdi: 2023 ${enEscapeHtml(bShort)} → ${enEscapeHtml(wShort)}</div>`
+          : `<div class="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 text-[10.5px] font-bold text-emerald-300">✓ ${enEscapeHtml(wShort)} İlçede Liderliğini Koruyor</div>`;
+      }
+    } else if (!regObj) {
+      const pr = frame.mv.provinceResults[pid];
+      if (pr?.winnerId && pr?.baseWinnerId) {
+        const wShort = bc.partyById[pr.winnerId]?.short || pr.winnerId;
+        const bShort = bc.partyById[pr.baseWinnerId]?.short || pr.baseWinnerId;
+        scopeCallHtml = pr.flipped
+          ? `<div class="rounded-lg bg-rose-500/15 border border-rose-500/40 px-2.5 py-1 text-[10.5px] font-extrabold text-rose-200">🔄 İl El Değiştirdi: 2023 ${enEscapeHtml(bShort)} → ${enEscapeHtml(wShort)}</div>`
+          : `<div class="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 text-[10.5px] font-bold text-emerald-300">✓ ${enEscapeHtml(wShort)} İlde 1. Parti</div>`;
+      }
+    }
+  }
+
   const mvTableHtml = mvRows.length > 0 ? `
     <div class="space-y-1">
       <div class="text-[10.5px] font-extrabold text-slate-300 uppercase tracking-wide">🏛️ TBMM Dağılımı</div>
@@ -5578,18 +7018,24 @@ function renderEnInspectorPanel(bc, frame) {
             <th class="py-1 text-left">Parti</th>
             ${mvRows[0].base !== null ? '<th class="py-1 text-right">2023</th>' : ''}
             <th class="py-1 text-right">Oy</th>
+            ${mvRows[0].base !== null ? '<th class="py-1 text-right">Δ %p</th>' : ''}
             ${mvRows[0].seats !== null ? '<th class="py-1 text-right">MV</th>' : ''}
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800/70">
-          ${mvRows.slice(0, 10).map((r) => `
+          ${mvRows.slice(0, 10).map((r) => {
+            const diff = r.base !== null ? r.val - r.base : 0;
+            const diffTxt = r.base === null ? '' : `${diff >= 0 ? '+' : ''}${enFmtPct(diff, 1)}`;
+            const diffCls = diff > 0.05 ? 'text-emerald-400' : diff < -0.05 ? 'text-rose-400' : 'text-slate-500';
+            return `
             <tr>
               <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
               ${r.base !== null ? `<td class="py-1 text-right text-slate-400">%${enFmtPct(r.base, 1)}</td>` : ''}
               <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+              ${r.base !== null ? `<td class="py-1 text-right font-bold ${diffCls}">${diffTxt}</td>` : ''}
               ${r.seats !== null ? `<td class="py-1 text-right font-black text-amber-300">${r.seats > 0 ? r.seats : '—'}</td>` : ''}
-            </tr>
-          `).join('')}
+            </tr>`;
+          }).join('')}
         </tbody>
       </table>
     </div>
@@ -5626,13 +7072,15 @@ function renderEnInspectorPanel(bc, frame) {
       ${distMeta ? '<button type="button" id="enInspectorBackProvBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← İl Geneli</button>' : ''}
     </div>
 
+    ${scopeCallHtml}
+
     <div class="space-y-1 tabular-nums">
       <div class="flex items-center justify-between text-[11px]">
         <span class="text-slate-400 font-semibold">Açılan Sandık</span>
-        <span class="font-extrabold ${embargo.active ? 'text-amber-400' : 'text-emerald-400'}">${embargo.active ? 'Gizli' : `%${enFmtPct(openPct, 1)}`}</span>
+        <span class="font-extrabold text-emerald-400">%${enFmtPct(openPct, 1)}</span>
       </div>
       <div class="w-full h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
-        <div style="width:${embargo.active ? '0' : Math.min(100, openPct).toFixed(1)}%" class="h-full bg-emerald-500 transition-all duration-150"></div>
+        <div style="width:${Math.min(100, openPct).toFixed(1)}%" class="h-full bg-emerald-500 transition-all duration-150"></div>
       </div>
     </div>
 
@@ -5739,11 +7187,9 @@ function renderElectionNightTableOnly(frameInput = null, forceRender = false) {
   for (const prov of PROVINCES) {
     const r = data.provinceResults[prov.id];
     if (!r) continue;
-    if (!embargo.active) {
-      if (enState.tableFilter === 'open' && r.openedVotes <= 1e-9) continue;
-      if (enState.tableFilter === 'done' && r.openPct < 99.9) continue;
-      if (enState.tableFilter === 'flipped' && (!isMv || !r.flipped)) continue;
-    }
+    if (enState.tableFilter === 'open' && r.openedVotes <= 1e-9) continue;
+    if (enState.tableFilter === 'done' && r.openPct < 99.9) continue;
+    if (!embargo.active && enState.tableFilter === 'flipped' && (!isMv || !r.flipped)) continue;
     if (q) {
       const hay = typeof normalizeTrName === 'function' ? normalizeTrName(`${prov.plate} ${prov.name}`) : `${prov.plate} ${prov.name}`.toLowerCase();
       if (!hay.includes(q)) continue;
@@ -5752,8 +7198,8 @@ function renderElectionNightTableOnly(frameInput = null, forceRender = false) {
       rows.push(`
         <tr data-en-tprov="${prov.id}" class="cursor-pointer hover:bg-slate-800/60 ${prov.id === enState.selectedProvinceId ? 'bg-slate-800/80' : ''}">
           <td class="py-1.5 px-2 font-bold text-white whitespace-nowrap">${prov.plate} ${enEscapeHtml(prov.name)}</td>
-          <td class="py-1.5 px-2 text-right font-semibold text-amber-400">🔒 Gizli</td>
-          <td class="py-1.5 px-2 text-slate-400">—</td>
+          <td class="py-1.5 px-2 text-right font-semibold ${r.openPct >= 99.9 ? 'text-emerald-400' : r.openPct > 0 ? 'text-sky-300' : 'text-slate-500'}">%${enFmtPct(r.openPct, 1)}</td>
+          <td class="py-1.5 px-2 text-amber-300/90 font-semibold">🔒 Gizli</td>
           <td class="py-1.5 px-2 text-right text-slate-400">—</td>
           <td class="py-1.5 px-2 text-slate-400">—</td>
           <td class="py-1.5 px-2 text-right text-slate-400">—</td>
@@ -6289,7 +7735,7 @@ function renderEnTimeSeriesControls(bc, tsData) {
   if (subEl) {
     const isEmbargo = Boolean(tsData.embargoActive);
     subEl.textContent = isEmbargo
-      ? `${scopeLabel} · 🔒 Seçim Yayın Yasağı Aktif`
+      ? `${scopeLabel} · %${enFmtPct(openPctNow, 1)} Sandık · 🔒 Seçim Yayın Yasağı Aktif`
       : `${scopeLabel} · %${enFmtPct(openPctNow, 1)} Sandık · ${enFmtInt(openVotesNow)} oy`;
   }
 
