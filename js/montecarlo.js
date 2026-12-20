@@ -440,6 +440,20 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
     maj360Prob: pct(acc.allMaj360Counts[a]),
   }));
 
+  const blocks = (setup.blocks || []).map((b) => ({
+    idx: b.idx,
+    id: b.id,
+    name: b.name,
+    short: b.short || b.name,
+    color: b.color,
+    isAlliance: Boolean(b.isAlliance),
+    partyIdx: b.partyIdx,
+    memberIndices: Array.isArray(b.memberIndices) ? b.memberIndices.slice() : [],
+    memberIds: (b.memberIndices || []).map((m) => setup.allPartyIds[m]),
+  }));
+  const bAcc = acc.blocks;
+  const B = bAcc ? bAcc.B : blocks.length;
+
   const repMean = acc.repVoteSum / N;
   const repSd = Math.sqrt(Math.max(0, acc.repVoteSumSq / N - repMean * repMean));
 
@@ -489,6 +503,61 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
         seatPmf,
       });
     }
+
+    let allianceBlockStats = null;
+    let allianceFirstVoteProb = null;
+    let allianceFirstSeatProb = null;
+    let allianceTopWinnerIdx = null;
+    let allianceFlipProb = null;
+    let allianceExpectedMargin = null;
+    if (bAcc && B > 0) {
+      const bOff = i * B;
+      const bPmfBase = acc.provPmfOffsets[i] * B;
+      allianceBlockStats = [];
+      allianceFirstVoteProb = new Array(B);
+      allianceFirstSeatProb = new Array(B);
+      let bestWinB = 0;
+      let bestWinBC = -1;
+      for (let b = 0; b < B; b++) {
+        allianceFirstVoteProb[b] = pct(bAcc.provFirstVoteCounts[bOff + b]);
+        allianceFirstSeatProb[b] = pct(bAcc.provFirstSeatCounts[bOff + b]);
+        if (bAcc.provFirstVoteCounts[bOff + b] > bestWinBC) {
+          bestWinBC = bAcc.provFirstVoteCounts[bOff + b];
+          bestWinB = b;
+        }
+        const voteStats = mcBinnedStats(
+          bAcc.provVoteBins,
+          (bOff + b) * MC_PROV_BINS,
+          MC_PROV_BINS,
+          N,
+          bAcc.provVoteSum[bOff + b],
+          bAcc.provVoteSumSq[bOff + b],
+          bAcc.provVoteMin[bOff + b],
+          bAcc.provVoteMax[bOff + b]
+        );
+        const sMean = bAcc.provSeatSum[bOff + b] / N;
+        const sSd = Math.sqrt(Math.max(0, bAcc.provSeatSumSq[bOff + b] / N - sMean * sMean));
+        const seatPmf = new Array(mv + 1);
+        for (let k = 0; k <= mv; k++) seatPmf[k] = pct(bAcc.provSeatPmf[bPmfBase + b * (mv + 1) + k]);
+        const p0 = seatPmf[0] || 0;
+        const p1 = seatPmf[1] || 0;
+        const p2 = seatPmf[2] || 0;
+        allianceBlockStats.push({
+          voteStats,
+          seatMean: sMean,
+          seatSd: sSd,
+          seatMax: bAcc.provSeatMax[bOff + b],
+          probAtLeast1: Math.max(0, 100 - p0),
+          probAtLeast2: Math.max(0, 100 - p0 - p1),
+          probAtLeast3: Math.max(0, 100 - p0 - p1 - p2),
+          seatPmf,
+        });
+      }
+      allianceTopWinnerIdx = bestWinB;
+      allianceFlipProb = pct(bAcc.provFlipCounts[i]);
+      allianceExpectedMargin = bAcc.provMarginSum[i] / N;
+    }
+
     return {
       idx: i,
       id: pr.id,
@@ -497,12 +566,19 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       region: pr.region,
       mv,
       win2023Idx: pr.win2023,
+      allianceWin2023Idx: pr.blockWin2023,
       topWinnerIdx: bestWinP,
       flipProb: pct(acc.provFlipCounts[i]),
       expectedMargin: acc.provMarginSum[i] / N,
       firstVoteProb,
       firstSeatProb,
       partyStats,
+      allianceBlockStats,
+      allianceFirstVoteProb,
+      allianceFirstSeatProb,
+      allianceTopWinnerIdx,
+      allianceFlipProb,
+      allianceExpectedMargin,
     };
   });
 
@@ -549,6 +625,56 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
         seatPmf,
       });
     }
+
+    let allianceBlockStats = null;
+    let allianceFirstVoteProb = null;
+    let allianceTopWinnerIdx = null;
+    let allianceExpectedMargin = null;
+    if (bAcc && B > 0) {
+      const bOff = u * B;
+      const bPmfBase = acc.constPmfOffsets[u] * B;
+      allianceBlockStats = [];
+      allianceFirstVoteProb = new Array(B);
+      let bestWinB = 0;
+      let bestWinBC = -1;
+      for (let b = 0; b < B; b++) {
+        allianceFirstVoteProb[b] = pct(bAcc.constFirstVoteCounts[bOff + b]);
+        if (bAcc.constFirstVoteCounts[bOff + b] > bestWinBC) {
+          bestWinBC = bAcc.constFirstVoteCounts[bOff + b];
+          bestWinB = b;
+        }
+        const voteStats = mcBinnedStats(
+          bAcc.constVoteBins,
+          (bOff + b) * MC_PROV_BINS,
+          MC_PROV_BINS,
+          N,
+          bAcc.constVoteSum[bOff + b],
+          bAcc.constVoteSumSq[bOff + b],
+          bAcc.constVoteMin[bOff + b],
+          bAcc.constVoteMax[bOff + b]
+        );
+        const sMean = bAcc.constSeatSum[bOff + b] / N;
+        const sSd = Math.sqrt(Math.max(0, bAcc.constSeatSumSq[bOff + b] / N - sMean * sMean));
+        const seatPmf = new Array(mv + 1);
+        for (let k = 0; k <= mv; k++) seatPmf[k] = pct(bAcc.constSeatPmf[bPmfBase + b * (mv + 1) + k]);
+        const p0 = seatPmf[0] || 0;
+        const p1 = seatPmf[1] || 0;
+        const p2 = seatPmf[2] || 0;
+        allianceBlockStats.push({
+          voteStats,
+          seatMean: sMean,
+          seatSd: sSd,
+          seatMax: bAcc.constSeatMax[bOff + b],
+          probAtLeast1: Math.max(0, 100 - p0),
+          probAtLeast2: Math.max(0, 100 - p0 - p1),
+          probAtLeast3: Math.max(0, 100 - p0 - p1 - p2),
+          seatPmf,
+        });
+      }
+      allianceTopWinnerIdx = bestWinB;
+      allianceExpectedMargin = bAcc.constMarginSum[u] / N;
+    }
+
     return {
       idx: u,
       id: cu.id,
@@ -564,6 +690,10 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       expectedMargin: acc.constMarginSum[u] / N,
       firstVoteProb,
       partyStats,
+      allianceBlockStats,
+      allianceFirstVoteProb,
+      allianceTopWinnerIdx,
+      allianceExpectedMargin,
     };
   });
 
@@ -573,12 +703,21 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
     .sort((a, b) => a.expectedMargin - b.expectedMargin || (b.flipProb - a.flipProb))
     .slice(0, 25)
     .map((p) => p.idx);
+  const competitiveProvincesAlliance = bAcc
+    ? provinces
+        .slice()
+        .sort((a, b) => (a.allianceExpectedMargin ?? a.expectedMargin) - (b.allianceExpectedMargin ?? b.expectedMargin) || ((b.allianceFlipProb ?? b.flipProb) - (a.allianceFlipProb ?? a.flipProb)))
+        .slice(0, 25)
+        .map((p) => p.idx)
+    : competitiveProvinces.slice();
 
   // İlçeler (973 - açıksa)
   let districts = null;
   let competitiveDistricts = [];
+  let competitiveDistrictsAlliance = [];
   if (acc.dist) {
     const dAcc = acc.dist;
+    const bdAcc = bAcc?.dist || null;
     districts = [];
     for (let i = 0; i < setup.provinces.length; i++) {
       const pMeta = setup.provinces[i];
@@ -607,6 +746,40 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
             dAcc.distVoteMax[dOff + p]
           );
         }
+
+        let allianceBlockStats = null;
+        let allianceFirstVoteProb = null;
+        let allianceTopWinnerIdx = null;
+        let allianceFlipProb = null;
+        let allianceExpectedMargin = null;
+        if (bdAcc && B > 0) {
+          const bOff = gIdx * B;
+          allianceFirstVoteProb = new Array(B);
+          allianceBlockStats = new Array(B);
+          let bestWinB = 0;
+          let bestWinBC = -1;
+          for (let b = 0; b < B; b++) {
+            allianceFirstVoteProb[b] = pct(bdAcc.distFirstVoteCounts[bOff + b]);
+            if (bdAcc.distFirstVoteCounts[bOff + b] > bestWinBC) {
+              bestWinBC = bdAcc.distFirstVoteCounts[bOff + b];
+              bestWinB = b;
+            }
+            allianceBlockStats[b] = mcBinnedStats(
+              bdAcc.distVoteBins,
+              (bOff + b) * MC_DIST_BINS,
+              MC_DIST_BINS,
+              N,
+              bdAcc.distVoteSum[bOff + b],
+              bdAcc.distVoteSumSq[bOff + b],
+              bdAcc.distVoteMin[bOff + b],
+              bdAcc.distVoteMax[bOff + b]
+            );
+          }
+          allianceTopWinnerIdx = bestWinB;
+          allianceFlipProb = pct(bdAcc.distFlipCounts[gIdx]);
+          allianceExpectedMargin = bdAcc.distMarginSum[gIdx] / N;
+        }
+
         let presR1FirstProb = null;
         let presR2FirstProb = null;
         let presR1VoteStats = null;
@@ -676,11 +849,17 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
           plate: pMeta.plate,
           votes: dm.votes,
           win2023Idx: dm.win2023,
+          allianceWin2023Idx: dm.blockWin2023,
           topWinnerIdx: bestWinP,
           flipProb: pct(dAcc.distFlipCounts[gIdx]),
           expectedMargin: dAcc.distMarginSum[gIdx] / N,
           firstVoteProb,
           partyStats,
+          allianceBlockStats,
+          allianceFirstVoteProb,
+          allianceTopWinnerIdx,
+          allianceFlipProb,
+          allianceExpectedMargin,
           presR1FirstProb,
           presR2FirstProb,
           presR1TopWinnerIdx,
@@ -698,6 +877,13 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       .sort((a, b) => a.expectedMargin - b.expectedMargin || (b.flipProb - a.flipProb))
       .slice(0, 25)
       .map((d) => d.globalIdx);
+    competitiveDistrictsAlliance = bdAcc
+      ? districts
+          .slice()
+          .sort((a, b) => (a.allianceExpectedMargin ?? a.expectedMargin) - (b.allianceExpectedMargin ?? b.expectedMargin) || ((b.allianceFlipProb ?? b.flipProb) - (a.allianceFlipProb ?? a.flipProb)))
+          .slice(0, 25)
+          .map((d) => d.globalIdx)
+      : competitiveDistricts.slice();
   }
 
   // Cumhurbaşkanlığı özeti
@@ -982,12 +1168,15 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
     },
     parties,
     alliances,
+    blocks,
     presidential,
     provinces,
     constituencies,
     competitiveProvinces,
+    competitiveProvincesAlliance,
     districts,
     competitiveDistricts,
+    competitiveDistrictsAlliance,
     _acc: acc,
     _setup: setup,
   };
@@ -1126,6 +1315,55 @@ function buildMcRegionVoteHistogram(results, scope, regionIdx, partyIdx, targetB
       N,
       acc.dist.distVoteMin[regionIdx * P + partyIdx],
       acc.dist.distVoteMax[regionIdx * P + partyIdx],
+      targetBins
+    );
+  }
+  return { bins: [], min: 0, max: 0 };
+}
+
+function buildMcBlockVoteHistogram(results, scope, regionIdx, blockIdx, targetBins = 20) {
+  const acc = results?._acc;
+  if (!acc) return { bins: [], min: 0, max: 0 };
+  const bAcc = acc.blocks;
+  if (!bAcc) {
+    const blk = results.blocks?.[blockIdx];
+    if (blk && blk.partyIdx >= 0) {
+      return buildMcRegionVoteHistogram(results, scope, regionIdx, blk.partyIdx, targetBins);
+    }
+    return { bins: [], min: 0, max: 0 };
+  }
+  const N = acc.count;
+  const B = bAcc.B;
+  if (scope === 'province') {
+    return buildMcBinnedHistogramFromArr(
+      bAcc.provVoteBins,
+      (regionIdx * B + blockIdx) * MC_PROV_BINS,
+      MC_PROV_BINS,
+      N,
+      bAcc.provVoteMin[regionIdx * B + blockIdx],
+      bAcc.provVoteMax[regionIdx * B + blockIdx],
+      targetBins
+    );
+  }
+  if (scope === 'constituency') {
+    return buildMcBinnedHistogramFromArr(
+      bAcc.constVoteBins,
+      (regionIdx * B + blockIdx) * MC_PROV_BINS,
+      MC_PROV_BINS,
+      N,
+      bAcc.constVoteMin[regionIdx * B + blockIdx],
+      bAcc.constVoteMax[regionIdx * B + blockIdx],
+      targetBins
+    );
+  }
+  if (scope === 'district' && bAcc.dist) {
+    return buildMcBinnedHistogramFromArr(
+      bAcc.dist.distVoteBins,
+      (regionIdx * B + blockIdx) * MC_DIST_BINS,
+      MC_DIST_BINS,
+      N,
+      bAcc.dist.distVoteMin[regionIdx * B + blockIdx],
+      bAcc.dist.distVoteMax[regionIdx * B + blockIdx],
       targetBins
     );
   }

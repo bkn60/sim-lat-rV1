@@ -64,7 +64,15 @@ function buildPartyColorScale(partyColor, minVal, maxVal) {
   return { colorFor, gradientCss, minVal, maxVal, isUniform: span < 0.05 };
 }
 
-function computeMainMapPartyStats(sim, partyId, isDistrictLevel) {
+function normalizeMapLevel(levelOrIsDist) {
+  if (levelOrIsDist === 'region' || levelOrIsDist === 'province' || levelOrIsDist === 'district') {
+    return levelOrIsDist;
+  }
+  return levelOrIsDist ? 'district' : 'province';
+}
+
+function computeMainMapPartyStats(sim, partyId, levelOrIsDist) {
+  const level = normalizeMapLevel(levelOrIsDist);
   let minVal = Infinity;
   let maxVal = -Infinity;
   let minLabel = '—';
@@ -72,7 +80,7 @@ function computeMainMapPartyStats(sim, partyId, isDistrictLevel) {
   let firstCount = 0;
   let totalCount = 0;
 
-  if (isDistrictLevel) {
+  if (level === 'district') {
     const demos = sim.districtDemos || {};
     for (const pk of Object.keys(demos)) {
       const dSim = demos[pk];
@@ -91,6 +99,21 @@ function computeMainMapPartyStats(sim, partyId, isDistrictLevel) {
           maxVal = val;
           maxLabel = `${dist.name} (${provShort})`;
         }
+      }
+    }
+  } else if (level === 'region') {
+    const rStats = computeMainMapRegionStats(sim, null, false);
+    for (const rSt of rStats.list) {
+      totalCount += 1;
+      const val = rSt.simVotes?.[partyId] || 0;
+      if (rSt.winnerId === partyId) firstCount += 1;
+      if (val < minVal) {
+        minVal = val;
+        minLabel = rSt.id;
+      }
+      if (val > maxVal) {
+        maxVal = val;
+        maxLabel = rSt.id;
       }
     }
   } else {
@@ -187,7 +210,8 @@ function buildPartyDeltaColorScale(minVal, maxVal) {
   return { colorFor, gradientCss, minVal, maxVal, maxAbs };
 }
 
-function computeMainMapPartyDeltaStats(sim, partyId, isDistrictLevel) {
+function computeMainMapPartyDeltaStats(sim, partyId, levelOrIsDist) {
+  const level = normalizeMapLevel(levelOrIsDist);
   let minVal = Infinity;
   let maxVal = -Infinity;
   let minLabel = '—';
@@ -196,7 +220,7 @@ function computeMainMapPartyDeltaStats(sim, partyId, isDistrictLevel) {
   let lossCount = 0;
   let totalCount = 0;
 
-  if (isDistrictLevel) {
+  if (level === 'district') {
     const demos = sim.districtDemos || {};
     for (const pk of Object.keys(demos)) {
       const dSim = demos[pk];
@@ -217,6 +241,23 @@ function computeMainMapPartyDeltaStats(sim, partyId, isDistrictLevel) {
           maxVal = diff;
           maxLabel = `${dist.name} (${provShort})`;
         }
+      }
+    }
+  } else if (level === 'region') {
+    const rStats = computeMainMapRegionStats(sim, null, false);
+    for (const rSt of rStats.list) {
+      totalCount += 1;
+      const baseVal = rSt.baseVotes?.[partyId] || 0;
+      const diff = (rSt.simVotes?.[partyId] || 0) - baseVal;
+      if (diff > 0.01) gainCount += 1;
+      else if (diff < -0.01) lossCount += 1;
+      if (diff < minVal) {
+        minVal = diff;
+        minLabel = rSt.id;
+      }
+      if (diff > maxVal) {
+        maxVal = diff;
+        maxLabel = rSt.id;
       }
     }
   } else {
@@ -281,19 +322,29 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
     for (const rName of regionNames) {
       const rProvs = PROVINCES.filter((p) => (p.region || 'Marmara') === rName);
       let totalValid = 0;
+      let totalElectorate = 0;
+      let turnoutWeightedSum = 0;
       const candSums = {};
       for (const p of rProvs) {
         const pr = presSim.provinceResults?.[p.id];
         if (!pr) continue;
         const w = Math.max(0, Number(pr.validVotes ?? pr.turnout?.valid ?? p.votes ?? 0));
         totalValid += w;
+        const tVal = pr.turnout?.turnout;
+        const tWeight = Math.max(0, Number(pr.turnout?.electorate ?? pr.turnout?.registered ?? pr.validVotes ?? p.votes ?? 0));
+        if (tVal !== null && tVal !== undefined && Number.isFinite(Number(tVal)) && tWeight > 0) {
+          totalElectorate += tWeight;
+          turnoutWeightedSum += Number(tVal) * tWeight;
+        }
         for (const c of cands) {
           candSums[c.id] = (candSums[c.id] || 0) + (pr.simVotes?.[c.id] || 0) * w;
         }
       }
+      const simVotes = {};
       const ranked = cands
         .map((c) => {
           const val = totalValid > 0 ? (candSums[c.id] || 0) / totalValid : 0;
+          simVotes[c.id] = val;
           const natVal = presSim.nationalTargets?.[c.id] || 0;
           return { id: c.id, cand: c, val, natVal, diffNat: val - natVal };
         })
@@ -303,7 +354,10 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
         color: regionColors[rName] || '#38bdf8',
         provCount: rProvs.length,
         validVotes: totalValid,
+        electorate: totalElectorate,
+        turnout: totalElectorate > 0 ? turnoutWeightedSum / totalElectorate : null,
         winnerId: ranked[0]?.id || null,
+        simVotes,
         ranked,
       };
       byId[rName] = item;
@@ -317,6 +371,8 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
     const rProvs = PROVINCES.filter((p) => (p.region || 'Marmara') === rName);
     let totalValid = 0;
     let totalSeats = 0;
+    let totalElectorate = 0;
+    let turnoutWeightedSum = 0;
     const simSums = {};
     const baseSums = {};
     const seats = {};
@@ -326,6 +382,12 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
       if (!pr) continue;
       const w = Math.max(0, Number(pr.validVotes ?? p.votes ?? 0));
       totalValid += w;
+      const tVal = pr.turnoutNew;
+      const tWeight = Math.max(0, Number(pr.electorate ?? p.votes ?? 0));
+      if (tVal !== null && tVal !== undefined && Number.isFinite(Number(tVal)) && tWeight > 0) {
+        totalElectorate += tWeight;
+        turnoutWeightedSum += Number(tVal) * tWeight;
+      }
       for (const party of activeParties) {
         const pid = party.id;
         simSums[pid] = (simSums[pid] || 0) + (pr.simVotes?.[pid] || 0) * w;
@@ -334,11 +396,15 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
         seats[pid] = (seats[pid] || 0) + (pr.seats?.[pid] || 0);
       }
     }
+    const simVotes = {};
+    const baseVotes = {};
     const ranked = activeParties
       .map((party) => {
         const pid = party.id;
         const val = totalValid > 0 ? (simSums[pid] || 0) / totalValid : 0;
         const base = totalValid > 0 ? (baseSums[pid] || 0) / totalValid : 0;
+        simVotes[pid] = val;
+        baseVotes[pid] = base;
         return {
           id: pid,
           party,
@@ -349,6 +415,9 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
         };
       })
       .sort((a, b) => b.val - a.val || b.seats - a.seats);
+    const baseRanked = ranked.slice().sort((a, b) => b.base - a.base);
+    const winnerId = ranked[0]?.id || null;
+    const baseWinnerId = baseRanked[0]?.id || null;
     const seatSorted = ranked.filter((x) => x.seats > 0).sort((a, b) => b.seats - a.seats || b.val - a.val);
     const item = {
       id: rName,
@@ -356,7 +425,13 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
       provCount: rProvs.length,
       totalSeats,
       validVotes: totalValid,
-      winnerId: ranked[0]?.id || null,
+      electorate: totalElectorate,
+      turnout: totalElectorate > 0 ? turnoutWeightedSum / totalElectorate : null,
+      winnerId,
+      baseWinnerId,
+      flipped: Boolean(winnerId && baseWinnerId && winnerId !== baseWinnerId),
+      simVotes,
+      baseVotes,
       seatLeader: seatSorted[0] || null,
       ranked,
       seats,
@@ -448,7 +523,8 @@ function evaluateRegionAllianceBlocks(simVotes, baseVotes, seatsObj, blocks) {
   };
 }
 
-function computeMainMapAllianceStats(sim, isDistrictLevel, focusId = 'all') {
+function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
+  const level = normalizeMapLevel(levelOrIsDist);
   const ctx = getActiveAllianceBlocks();
   const focusBlock = focusId && focusId !== 'all' ? ctx.blockById[focusId] || null : null;
   const effFocusId = focusBlock ? focusBlock.id : 'all';
@@ -462,7 +538,7 @@ function computeMainMapAllianceStats(sim, isDistrictLevel, focusId = 'all') {
   let flippedCount = 0;
   let totalCount = 0;
 
-  if (isDistrictLevel) {
+  if (level === 'district') {
     const demos = sim.districtDemos || {};
     for (const pk of Object.keys(demos)) {
       const dSim = demos[pk];
@@ -485,6 +561,26 @@ function computeMainMapAllianceStats(sim, isDistrictLevel, focusId = 'all') {
             maxVal = val;
             maxLabel = `${dist.name} (${provShort})`;
           }
+        }
+      }
+    }
+  } else if (level === 'region') {
+    const rStats = computeMainMapRegionStats(sim, null, false);
+    for (const rSt of rStats.list) {
+      totalCount += 1;
+      const ev = evaluateRegionAllianceBlocks(rSt.simVotes, rSt.baseVotes, rSt.seats, ctx.blocks);
+      if (ev.winner) winnersCount[ev.winner.id] = (winnersCount[ev.winner.id] || 0) + 1;
+      if (ev.flipped) flippedCount += 1;
+      if (focusBlock) {
+        const val = focusBlock.members.reduce((acc, m) => acc + (rSt.simVotes?.[m] || 0), 0);
+        if (ev.winner && ev.winner.id === focusBlock.id) firstCount += 1;
+        if (val < minVal) {
+          minVal = val;
+          minLabel = rSt.id;
+        }
+        if (val > maxVal) {
+          maxVal = val;
+          maxLabel = rSt.id;
         }
       }
     }
@@ -539,9 +635,10 @@ function computeMainMapAllianceStats(sim, isDistrictLevel, focusId = 'all') {
 }
 
 /*************************************************************************
- * 7D. CUMHURBAŞKANLIĞI HARİTA İSTATİSTİKLERİ (81 İL & 973 İLÇE)
+ * 7D. CUMHURBAŞKANLIĞI HARİTA İSTATİSTİKLERİ (7 BÖLGE, 81 İL & 973 İLÇE)
  *************************************************************************/
-function computeMainMapPresStats(presSim, candId, isDistrictLevel) {
+function computeMainMapPresStats(presSim, candId, levelOrIsDist) {
+  const level = normalizeMapLevel(levelOrIsDist);
   let minVal = Infinity;
   let maxVal = -Infinity;
   let minLabel = '—';
@@ -549,7 +646,7 @@ function computeMainMapPresStats(presSim, candId, isDistrictLevel) {
   let firstCount = 0;
   let totalCount = 0;
 
-  if (isDistrictLevel) {
+  if (level === 'district') {
     const demos = presSim.districtDemos || {};
     for (const pk of Object.keys(demos)) {
       const dSim = demos[pk];
@@ -568,6 +665,21 @@ function computeMainMapPresStats(presSim, candId, isDistrictLevel) {
           maxVal = val;
           maxLabel = `${dist.name} (${provShort})`;
         }
+      }
+    }
+  } else if (level === 'region') {
+    const rStats = computeMainMapRegionStats(state.sim, presSim, true);
+    for (const rSt of rStats.list) {
+      totalCount += 1;
+      const val = rSt.simVotes?.[candId] || 0;
+      if (rSt.winnerId === candId) firstCount += 1;
+      if (val < minVal) {
+        minVal = val;
+        minLabel = rSt.id;
+      }
+      if (val > maxVal) {
+        maxVal = val;
+        maxLabel = rSt.id;
       }
     }
   } else {
@@ -688,9 +800,7 @@ function zoomMainMap(factor) {
 }
 
 function resetMainMapZoom(clearFocusedProvince = true) {
-  const isRegMode = state.electionView === 'presidential' && getActivePresData()
-    ? state.presMapMode === 'region'
-    : state.mapMode === 'region';
+  const isRegMode = state.mapLevel === 'region';
   const wasZoomedProv = state.zoomedProvinceId !== null;
   if (clearFocusedProvince && (state.zoomedProvinceId !== null || state.selectedRegionId !== null || state.selectedDistrictId !== null)) {
     state.zoomedProvinceId = null;
@@ -802,9 +912,7 @@ function zoomMainMapToProvince(provId) {
 }
 
 function handleMainMapProvinceClick(provId) {
-  const isRegMode = state.electionView === 'presidential' && getActivePresData()
-    ? state.presMapMode === 'region'
-    : state.mapMode === 'region';
+  const isRegMode = state.mapLevel === 'region';
   if (isRegMode) {
     const regName = PROVINCE_MAP[Number(provId)]?.region || 'Marmara';
     if (!state.mapRegionFocus || state.mapRegionFocus === 'all' || regName !== state.mapRegionFocus) {
@@ -969,9 +1077,7 @@ function buildNationalDistrictsLayerIfNeeded() {
     .on('mousemove', (event) => moveMapTooltip(event))
     .on('mouseleave', () => hideMapTooltip())
     .on('click', (_, d) => {
-      const isRegMode = state.electionView === 'presidential' && getActivePresData()
-        ? state.presMapMode === 'region'
-        : state.mapMode === 'region';
+      const isRegMode = state.mapLevel === 'region';
       if (isRegMode) {
         const regName = PROVINCE_MAP[Number(d.provId)]?.region || 'Marmara';
         if (!state.mapRegionFocus || state.mapRegionFocus === 'all' || regName !== state.mapRegionFocus) {
@@ -1119,12 +1225,13 @@ function updateMapVisualsBase() {
     const presSim = getActivePresData();
     const roundTag = presSim.isRunoff ? '2. Tur' : '1. Tur';
     const isSingleCand = state.presMapMode === 'candidate';
-    const isPresRegionMode = state.presMapMode === 'region';
+    const isPresRegionMode = state.mapLevel === 'region';
     const presRegionFocus = isPresRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : null;
     const presRegionStats = isPresRegionMode ? computeMainMapRegionStats(sim, presSim, true) : null;
+    const presStatsLevel = isPresRegionMode && !presRegionFocus ? 'region' : isDistrictLevel ? 'district' : 'province';
     const activeCandId = presSim.candById[state.presMapCandId] ? state.presMapCandId : presSim.candIds[0];
     if (state.presMapCandId !== activeCandId) state.presMapCandId = activeCandId;
-    const presStats = isSingleCand ? computeMainMapPresStats(presSim, activeCandId, isDistrictLevel) : null;
+    const presStats = isSingleCand ? computeMainMapPresStats(presSim, activeCandId, presStatsLevel) : null;
     const presScale = isSingleCand
       ? buildPartyColorScale(presStats.cand.color, presStats.minVal, presStats.maxVal)
       : null;
@@ -1231,16 +1338,25 @@ function updateMapVisualsBase() {
       mapRuntime.regionsMergedG.selectAll('g.region-union-group').each(function () {
         const rName = this.getAttribute('data-geo-region');
         const rSt = presRegionStats?.byId?.[rName];
-        const winC = rSt?.winnerId ? presSim.candById[rSt.winnerId] : null;
-        const fillCol = winC ? winC.color : '#94a3b8';
-        const topPct = rSt?.ranked?.[0]?.val || 40;
-        const op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 110));
+        let fillCol = '#94a3b8';
+        let op = 0.85;
+        if (isSingleCand && presScale && rSt) {
+          fillCol = presScale.colorFor(rSt.simVotes?.[activeCandId] || 0);
+          op = 0.96;
+        } else {
+          const winC = rSt?.winnerId ? presSim.candById[rSt.winnerId] : null;
+          fillCol = winC ? winC.color : '#94a3b8';
+          const topPct = rSt?.ranked?.[0]?.val || 40;
+          op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 110));
+        }
         d3.select(this).attr('opacity', op);
         d3.select(this).selectAll('path.reg-union-fill').attr('fill', fillCol).attr('stroke', fillCol);
       });
 
       if (badge) {
-        badge.textContent = `7 Coğrafi Bölge · CB (${roundTag}) Birleşik Bölgesel Bakış · İller için bir bölgeye tıklayın`;
+        badge.textContent = isSingleCand && presStats
+          ? `7 Bölge · CB (${roundTag}) · ${presStats.cand.name} (%${presStats.minVal.toFixed(1)} – %${presStats.maxVal.toFixed(1)}) · İller için tıklayın`
+          : `7 Bölge · CB (${roundTag}) Kazanan Haritası · İller için bir bölgeye tıklayın`;
       }
     } else {
       if (mapRuntime.regionsMergedG) mapRuntime.regionsMergedG.style('display', 'none');
@@ -1272,6 +1388,7 @@ function updateMapVisualsBase() {
           if (isPresRegionMode && presRegionFocus) {
             const regName = PROVINCE_MAP[pid]?.region || 'Marmara';
             if (regName !== presRegionFocus) return 0.22;
+            if (isSingleCand) return 0.96;
             const topPct = res.ranked[0]?.val || 40;
             return Math.min(0.96, Math.max(0.62, 0.44 + topPct / 110));
           }
@@ -1362,14 +1479,22 @@ function updateMapVisualsBase() {
       const regLabelData = presRegionStats.list
         .filter((rSt) => mapRuntime.regionCentroids[rSt.id])
         .map((rSt) => {
-          const top0 = rSt.ranked?.[0];
-          const cNm = top0?.cand?.name ? top0.cand.name.split(' ').slice(-1)[0] : '';
+          let sub = '';
+          if (isSingleCand && presStats) {
+            const cNm = presStats.cand?.name ? presStats.cand.name.split(' ').slice(-1)[0] : '';
+            const val = rSt.simVotes?.[activeCandId] || 0;
+            sub = `${cNm} %${val.toFixed(1)}`;
+          } else {
+            const top0 = rSt.ranked?.[0];
+            const cNm = top0?.cand?.name ? top0.cand.name.split(' ').slice(-1)[0] : '';
+            sub = top0 ? `${cNm} %${top0.val.toFixed(1)}` : '';
+          }
           return {
             id: rSt.id,
             x: mapRuntime.regionCentroids[rSt.id][0],
             y: mapRuntime.regionCentroids[rSt.id][1],
             title: rSt.id,
-            sub: top0 ? `${cNm} %${top0.val.toFixed(1)}` : '',
+            sub,
           };
         });
       const lg = mapRuntime.labelsG
@@ -1430,22 +1555,23 @@ function updateMapVisualsBase() {
   const isPartyMode = state.mapMode === 'party';
   const isPartyDeltaMode = state.mapMode === 'partyDelta';
   const isAllianceMode = state.mapMode === 'alliance';
-  const isRegionMode = state.mapMode === 'region';
+  const isRegionMode = state.mapLevel === 'region';
   const activeRegionFocus = isRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : null;
   const mvRegionStats = isRegionMode ? computeMainMapRegionStats(sim, null, false) : null;
+  const statsLevel = isRegionMode && !activeRegionFocus ? 'region' : isDistrictLevel ? 'district' : 'province';
   const activeList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
   const activePartyId = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
-  const partyStats = isPartyMode ? computeMainMapPartyStats(sim, activePartyId, isDistrictLevel) : null;
+  const partyStats = isPartyMode ? computeMainMapPartyStats(sim, activePartyId, statsLevel) : null;
   const partyScale = isPartyMode
     ? buildPartyColorScale(partyStats.party.color, partyStats.minVal, partyStats.maxVal)
     : null;
-  const deltaStats = isPartyDeltaMode ? computeMainMapPartyDeltaStats(sim, activePartyId, isDistrictLevel) : null;
+  const deltaStats = isPartyDeltaMode ? computeMainMapPartyDeltaStats(sim, activePartyId, statsLevel) : null;
   const deltaScale = isPartyDeltaMode
     ? buildPartyDeltaColorScale(deltaStats.minVal, deltaStats.maxVal)
     : null;
 
   const allianceStats = isAllianceMode
-    ? computeMainMapAllianceStats(sim, isDistrictLevel, state.mapAllianceFocusId)
+    ? computeMainMapAllianceStats(sim, statsLevel, state.mapAllianceFocusId)
     : null;
   if (isAllianceMode && allianceStats && state.mapAllianceFocusId !== allianceStats.focusId) {
     state.mapAllianceFocusId = allianceStats.focusId;
@@ -1593,16 +1719,61 @@ function updateMapVisualsBase() {
     mapRuntime.regionsMergedG.selectAll('g.region-union-group').each(function () {
       const rName = this.getAttribute('data-geo-region');
       const rSt = mvRegionStats?.byId?.[rName];
-      const winParty = rSt?.winnerId ? PARTY_MAP[rSt.winnerId] : null;
-      const fillCol = winParty ? winParty.color : '#94a3b8';
-      const topPct = rSt?.ranked?.[0]?.val || 30;
-      const op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 100));
+      let fillCol = '#94a3b8';
+      let op = 0.85;
+      if (isPartyMode && partyScale && rSt) {
+        fillCol = partyScale.colorFor(rSt.simVotes?.[activePartyId] || 0);
+        op = 0.96;
+      } else if (isPartyDeltaMode && deltaScale && rSt) {
+        const diff = (rSt.simVotes?.[activePartyId] || 0) - (rSt.baseVotes?.[activePartyId] || 0);
+        fillCol = deltaScale.colorFor(diff);
+        op = 0.96;
+      } else if (isAllianceMode && allianceStats && rSt) {
+        if (allianceStats.focusBlock && allianceScale) {
+          const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (rSt.simVotes?.[m] || 0), 0);
+          fillCol = allianceScale.colorFor(val);
+          op = 0.96;
+        } else {
+          const ev = evaluateRegionAllianceBlocks(rSt.simVotes, rSt.baseVotes, rSt.seats, allianceStats.ctx.blocks);
+          fillCol = ev.winner ? ev.winner.block.color : '#94a3b8';
+          const topPct = ev.winner?.val || 30;
+          op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 100));
+        }
+      } else if (state.mapMode === 'flipped' && rSt) {
+        if (rSt.flipped) {
+          const winParty = rSt.winnerId ? PARTY_MAP[rSt.winnerId] : null;
+          fillCol = winParty ? winParty.color : '#94a3b8';
+          op = 0.94;
+        } else {
+          fillCol = '#e2e8f0';
+          op = 0.52;
+        }
+      } else {
+        const winParty = rSt?.winnerId ? PARTY_MAP[rSt.winnerId] : null;
+        fillCol = winParty ? winParty.color : '#94a3b8';
+        const topPct = rSt?.ranked?.[0]?.val || 30;
+        op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 100));
+      }
       d3.select(this).attr('opacity', op);
       d3.select(this).selectAll('path.reg-union-fill').attr('fill', fillCol).attr('stroke', fillCol);
     });
 
     if (badge) {
-      badge.textContent = '7 Coğrafi Bölge · Birleşik Bölgesel Bakış · İller ve bölge sonucu için tıklayın';
+      if (isPartyMode && partyStats) {
+        badge.textContent = `7 Bölge · ${partyStats.party.short} Oy Dağılımı (%${partyStats.minVal.toFixed(1)} – %${partyStats.maxVal.toFixed(1)}) · İller için tıklayın`;
+      } else if (isPartyDeltaMode && deltaStats) {
+        const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
+        badge.textContent = `7 Bölge · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan) · İller için tıklayın`;
+      } else if (isAllianceMode && allianceStats) {
+        badge.textContent = allianceStats.focusBlock
+          ? `7 Bölge · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceStats.minVal.toFixed(1)} – %${allianceStats.maxVal.toFixed(1)}) · İller için tıklayın`
+          : '7 Bölge · İttifak Bazlı Kazanan Haritası · İller için tıklayın';
+      } else if (state.mapMode === 'flipped') {
+        const flipCnt = (mvRegionStats?.list || []).filter((r) => r.flipped).length;
+        badge.textContent = `7 Bölge · El Değiştiren Bölgeler (${flipCnt}/7) · İller için tıklayın`;
+      } else {
+        badge.textContent = '7 Bölge · Birleşik Bölgesel Bakış · İller ve bölge sonucu için tıklayın';
+      }
     }
   } else {
     if (mapRuntime.regionsMergedG) mapRuntime.regionsMergedG.style('display', 'none');
@@ -1650,6 +1821,13 @@ function updateMapVisualsBase() {
         if (isRegionMode && activeRegionFocus) {
           const regName = PROVINCE_MAP[pid]?.region || 'Marmara';
           if (regName !== activeRegionFocus) return 0.22;
+          if (isPartyMode || isPartyDeltaMode || (isAllianceMode && allianceStats?.focusBlock)) return 0.96;
+          if (state.mapMode === 'flipped') return res.flipped ? 0.94 : 0.45;
+          if (isAllianceMode && allianceStats) {
+            const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.province.base, res.seats, allianceStats.ctx.blocks);
+            const topPct = ev.winner?.val || 30;
+            return Math.min(0.96, Math.max(0.62, 0.45 + topPct / 100));
+          }
           const topPct = res.ranked[0]?.val || 30;
           return Math.min(0.96, Math.max(0.62, 0.45 + topPct / 100));
         }
@@ -1762,7 +1940,7 @@ function updateMapVisualsBase() {
     mapRuntime.dotsG.selectAll('*').remove();
     if (state.seatDotSize !== 'off' && !zoomedPid) {
       mapRuntime.dotsG.style('display', null);
-      const r = SEAT_DOT_RADII[state.seatDotSize] || 3.55;
+      const r = SEAT_DOT_RADII[state.seatDotSize] || SEAT_DOT_RADII.lg || 4.4;
       const step = r * 2.15;
       const dotItems = [];
 
@@ -1867,17 +2045,40 @@ function updateMapVisualsBase() {
   // 4) Etiketler (Birleşik Bölge adları / Odak bölgedeki iller / Genel İl Adları)
   mapRuntime.labelsG.selectAll('*').remove();
   if (isRegionMode && !activeRegionFocus && !zoomedPid && mvRegionStats) {
+    const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
     const regLabelData = mvRegionStats.list
       .filter((rSt) => mapRuntime.regionCentroids[rSt.id])
       .map((rSt) => {
-        const top0 = rSt.ranked?.[0];
-        const pSh = top0?.party?.short || '';
+        let sub = '';
+        if (isPartyMode && partyStats) {
+          const val = rSt.simVotes?.[activePartyId] || 0;
+          sub = `${partyStats.party.short} %${val.toFixed(1)}`;
+        } else if (isPartyDeltaMode && deltaStats) {
+          const diff = (rSt.simVotes?.[activePartyId] || 0) - (rSt.baseVotes?.[activePartyId] || 0);
+          sub = `${deltaStats.party.short} ${fmtD(diff)} puan`;
+        } else if (isAllianceMode && allianceStats) {
+          if (allianceStats.focusBlock) {
+            const val = allianceStats.focusBlock.members.reduce((acc, m) => acc + (rSt.simVotes?.[m] || 0), 0);
+            sub = `${allianceStats.focusBlock.short} %${val.toFixed(1)}`;
+          } else {
+            const ev = evaluateRegionAllianceBlocks(rSt.simVotes, rSt.baseVotes, rSt.seats, allianceStats.ctx.blocks);
+            sub = ev.winner ? `${ev.winner.block.short} %${ev.winner.val.toFixed(1)} · ${ev.winner.seats} MV` : '';
+          }
+        } else if (state.mapMode === 'flipped') {
+          const top0 = rSt.ranked?.[0];
+          const pSh = top0?.party?.short || '';
+          sub = rSt.flipped ? `${pSh} ⇄ %${top0.val.toFixed(1)}` : 'Değişmedi';
+        } else {
+          const top0 = rSt.ranked?.[0];
+          const pSh = top0?.party?.short || '';
+          sub = top0 ? `${pSh} %${top0.val.toFixed(1)} · ${rSt.totalSeats} MV` : '';
+        }
         return {
           id: rSt.id,
           x: mapRuntime.regionCentroids[rSt.id][0],
           y: mapRuntime.regionCentroids[rSt.id][1],
           title: rSt.id,
-          sub: top0 ? `${pSh} %${top0.val.toFixed(1)} · ${rSt.totalSeats} MV` : '',
+          sub,
         };
       });
     const lg = mapRuntime.labelsG
@@ -2007,13 +2208,24 @@ function applyTurnoutMapOverlay() {
     return;
   }
   const acc = getTurnoutMapAccessors();
+  const isPres = state.electionView === 'presidential' && Boolean(getActivePresData());
   const isDistrictLevel = state.mapLevel === 'district';
+  const isRegionLevel = state.mapLevel === 'region';
+  const focusedGeoReg = isRegionLevel && state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : null;
+  const isMergedRegionView = isRegionLevel && !focusedGeoReg && !state.zoomedProvinceId && Boolean(mapRuntime.regionsMergedG);
   const zoomedPid = !isDistrictLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
   const distCfgs = getProvinceDistrictsDataMap() || {};
+  const regionStatsForTurnout = isRegionLevel
+    ? computeMainMapRegionStats(state.sim, isPres ? getActivePresData() : null, isPres)
+    : null;
 
-  // Ana ölçek: 973 ilçe ya da 81 il
+  // Ana ölçek: 7 bölge, 973 ilçe ya da 81 il
   const mainItems = [];
-  if (isDistrictLevel) {
+  if (isMergedRegionView && regionStatsForTurnout) {
+    for (const rSt of regionStatsForTurnout.list) {
+      mainItems.push({ val: rSt.turnout, label: rSt.id });
+    }
+  } else if (isDistrictLevel) {
     for (const pr of PROVINCES) {
       for (const d of distCfgs[pr.id]?.districts || []) {
         mainItems.push({ val: acc.dist(pr.id, d.id), label: `${d.name} (${pr.name})` });
@@ -2041,7 +2253,22 @@ function applyTurnoutMapOverlay() {
 
   mapRuntime.dotsG.style('display', 'none');
 
-  if (isDistrictLevel) {
+  if (isMergedRegionView && regionStatsForTurnout) {
+    mapRuntime.regionsMergedG.selectAll('g.region-union-group').each(function () {
+      const rName = this.getAttribute('data-geo-region');
+      const rSt = regionStatsForTurnout.byId[rName];
+      const fillCol = mainScale.colorFor(rSt?.turnout ?? null);
+      d3.select(this).attr('opacity', 0.96);
+      d3.select(this).selectAll('path.reg-union-fill').attr('fill', fillCol).attr('stroke', fillCol);
+    });
+    mapRuntime.labelsG.selectAll('g.region-map-label').each(function (d) {
+      const rSt = regionStatsForTurnout.byId[d?.id];
+      const subTxt = rSt && rSt.turnout !== null && Number.isFinite(Number(rSt.turnout))
+        ? `%${Number(rSt.turnout).toFixed(1)} katılım`
+        : '—';
+      d3.select(this).select('text:nth-of-type(2)').text(subTxt);
+    });
+  } else if (isDistrictLevel) {
     mapRuntime.nationalDistrictsG
       .selectAll('path.national-district-path')
       .attr('fill', function () {
@@ -2052,10 +2279,17 @@ function applyTurnoutMapOverlay() {
     mapRuntime.provincesG
       .selectAll('path.province-path')
       .attr('fill', function () {
-        return mainScale.colorFor(acc.prov(Number(this.getAttribute('data-prov-id'))));
+        const pid = Number(this.getAttribute('data-prov-id'));
+        if (focusedGeoReg && !zoomedPid && (PROVINCE_MAP[pid]?.region || 'Marmara') !== focusedGeoReg) {
+          return '#cbd5e1';
+        }
+        return mainScale.colorFor(acc.prov(pid));
       })
       .attr('fill-opacity', function () {
         const pid = Number(this.getAttribute('data-prov-id'));
+        if (focusedGeoReg && !zoomedPid && (PROVINCE_MAP[pid]?.region || 'Marmara') !== focusedGeoReg) {
+          return 0.22;
+        }
         return zoomedPid && pid !== zoomedPid ? 0.45 : 0.96;
       });
     if (zoomedPid && zoomScale) {
@@ -2073,11 +2307,18 @@ function applyTurnoutMapOverlay() {
 
   const badge = document.getElementById('mapStatusBadge');
   if (badge && !zoomedPid) {
-    badge.textContent = `${isDistrictLevel ? '973 İlçe' : '81 İl'} · ${acc.label} Katılımı (%${mainStats.min.toFixed(1)} – %${mainStats.max.toFixed(1)})`;
+    if (isMergedRegionView) {
+      badge.textContent = `7 Bölge · ${acc.label} Katılımı (%${mainStats.min.toFixed(1)} – %${mainStats.max.toFixed(1)})`;
+    } else if (focusedGeoReg) {
+      const pCnt = regionStatsForTurnout?.byId?.[focusedGeoReg]?.provCount || 0;
+      badge.textContent = `${focusedGeoReg} (${pCnt} İl) · ${acc.label} Katılımı (%${mainStats.min.toFixed(1)} – %${mainStats.max.toFixed(1)})`;
+    } else {
+      badge.textContent = `${isDistrictLevel ? '973 İlçe' : '81 İl'} · ${acc.label} Katılımı (%${mainStats.min.toFixed(1)} – %${mainStats.max.toFixed(1)})`;
+    }
   }
 
   if (!legendEl) return;
-  const unitName = isDistrictLevel ? 'ilçe' : 'il';
+  const unitName = isMergedRegionView ? 'bölge' : isDistrictLevel ? 'ilçe' : 'il';
   const scaleRow = (stats, scale, title) => `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
@@ -2465,6 +2706,51 @@ function showGeoRegionTooltip(event, regionName) {
     `;
   }).join('');
 
+  let modeBadgeHtml = '';
+  if (isPres && state.presMapMode === 'turnout' && rSt.turnout !== null && Number.isFinite(Number(rSt.turnout))) {
+    modeBadgeHtml = `<div class="mt-1.5 px-2 py-1 rounded-md bg-teal-900/70 border border-teal-400/40 text-[11px] font-extrabold text-teal-100 tabular-nums">Bölge katılımı: %${Number(rSt.turnout).toFixed(2)}</div>`;
+  } else if (isPres && state.presMapMode === 'candidate') {
+    const cid = presSim.candById[state.presMapCandId] ? state.presMapCandId : presSim.candIds[0];
+    const cObj = presSim.candById[cid];
+    const val = rSt.simVotes?.[cid] || 0;
+    if (cObj) {
+      modeBadgeHtml = `<div class="mt-1.5 px-2 py-1 rounded-md bg-slate-800/90 border border-violet-400/45 text-[11px] font-bold text-white flex items-center justify-between gap-2 tabular-nums"><span class="inline-flex items-center gap-1.5 truncate"><span class="w-2 h-2 rounded-full shrink-0" style="background:${cObj.color}"></span><span class="truncate">${escapeHtml(cObj.name)}</span></span><span>%${val.toFixed(2)}</span></div>`;
+    }
+  } else if (!isPres) {
+    if (state.mapMode === 'turnout' && rSt.turnout !== null && Number.isFinite(Number(rSt.turnout))) {
+      modeBadgeHtml = `<div class="mt-1.5 px-2 py-1 rounded-md bg-teal-900/70 border border-teal-400/40 text-[11px] font-extrabold text-teal-100 tabular-nums">Bölge katılımı: %${Number(rSt.turnout).toFixed(2)}</div>`;
+    } else if (state.mapMode === 'party' || state.mapMode === 'partyDelta') {
+      const activeList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+      const pid = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
+      const pObj = PARTY_MAP[pid];
+      const val = rSt.simVotes?.[pid] || 0;
+      const base = rSt.baseVotes?.[pid] || 0;
+      const diff = val - base;
+      const sign = diff > 0.005 ? '+' : '';
+      const diffClr = diff > 0.005 ? 'text-emerald-300' : diff < -0.005 ? 'text-rose-300' : 'text-slate-300';
+      if (pObj) {
+        modeBadgeHtml = `<div class="mt-1.5 px-2 py-1 rounded-md bg-slate-800/90 border border-slate-600/70 text-[11px] font-bold text-white flex items-center justify-between gap-2 tabular-nums"><span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${pObj.color}"></span><span>${escapeHtml(pObj.short)}</span></span><span>%${val.toFixed(2)} <span class="${diffClr} text-[10px]">(${sign}${diff.toFixed(2)})</span></span></div>`;
+      }
+    } else if (state.mapMode === 'alliance') {
+      const ctx = getActiveAllianceBlocks();
+      const ev = evaluateRegionAllianceBlocks(rSt.simVotes, rSt.baseVotes, rSt.seats, ctx.blocks);
+      const focusBlk = state.mapAllianceFocusId && state.mapAllianceFocusId !== 'all' ? ctx.blockById[state.mapAllianceFocusId] : null;
+      if (focusBlk) {
+        const val = focusBlk.members.reduce((acc, m) => acc + (rSt.simVotes?.[m] || 0), 0);
+        const mv = focusBlk.members.reduce((acc, m) => acc + (rSt.seats?.[m] || 0), 0);
+        modeBadgeHtml = `<div class="mt-1.5 px-2 py-1 rounded-md bg-slate-800/90 border border-amber-400/45 text-[11px] font-bold text-white flex items-center justify-between gap-2 tabular-nums"><span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${focusBlk.color}"></span><span>${escapeHtml(focusBlk.name)}</span></span><span>%${val.toFixed(2)} · ${mv} MV</span></div>`;
+      } else if (ev.winner) {
+        modeBadgeHtml = `<div class="mt-1.5 px-2 py-1 rounded-md bg-slate-800/90 border border-amber-400/45 text-[11px] font-bold text-white flex items-center justify-between gap-2 tabular-nums"><span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${ev.winner.block.color}"></span><span>1. ${escapeHtml(ev.winner.block.short)}</span></span><span>%${ev.winner.val.toFixed(2)} · ${ev.winner.seats} MV</span></div>`;
+      }
+    } else if (state.mapMode === 'flipped') {
+      const wP = PARTY_MAP[rSt.winnerId]?.short || rSt.winnerId;
+      const bP = PARTY_MAP[rSt.baseWinnerId]?.short || rSt.baseWinnerId;
+      modeBadgeHtml = rSt.flipped
+        ? `<div class="mt-1.5 px-2 py-1 rounded-md bg-amber-900/60 border border-amber-400/45 text-[11px] font-bold text-amber-100">El Değiştirdi: ${escapeHtml(bP)} → ${escapeHtml(wP)}</div>`
+        : `<div class="mt-1.5 px-2 py-1 rounded-md bg-slate-800/80 border border-slate-600/60 text-[11px] font-semibold text-slate-300">Değişmedi: ${escapeHtml(wP)}</div>`;
+    }
+  }
+
   tooltipEl.innerHTML = `
     <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-700/80">
       <div class="min-w-0">
@@ -2476,6 +2762,7 @@ function showGeoRegionTooltip(event, regionName) {
       </div>
       <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/30 shrink-0">${roundTag}</span>
     </div>
+    ${modeBadgeHtml}
     <div class="mt-2 space-y-0.5">${rowsHtml}</div>
     <div class="mt-1.5 pt-1.5 border-t border-slate-800 text-[10px] text-sky-300 font-semibold">
       Tıklayarak bu bölgenin illerini ve bölgesel sonucunu açın
@@ -2732,7 +3019,7 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
     const el = document.getElementById('mapTooltip');
     if (!el || !el.innerHTML || !state.sim) return;
     const isPres = state.electionView === 'presidential' && getActivePresData();
-    const isRegMode = isPres ? state.presMapMode === 'region' : state.mapMode === 'region';
+    const isRegMode = state.mapLevel === 'region';
     if (!isRegMode) return;
     const prov = PROVINCE_MAP[Number(provId)];
     const regName = prov?.region;

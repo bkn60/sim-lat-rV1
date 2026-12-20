@@ -60,8 +60,49 @@ function buildMcSetup(options = {}) {
   const simPartyIndices = simPartyIds.map((id) => partyIdxById[id]);
   const S = simPartyIds.length;
 
+  // Tablolar için İttifak + Tekil Parti blokları
+  const blocks = [];
+  const blockCovered = new Set();
+  for (const a of (snap.alliances || [])) {
+    const memberIndices = [];
+    for (const m of (a.members || [])) {
+      if (m === 'diger') continue;
+      const pIdx = partyIdxById[m];
+      if (pIdx === undefined || blockCovered.has(pIdx)) continue;
+      blockCovered.add(pIdx);
+      memberIndices.push(pIdx);
+    }
+    if (memberIndices.length === 0) continue;
+    blocks.push({
+      idx: blocks.length,
+      id: a.id,
+      name: a.name,
+      short: a.name,
+      color: a.color,
+      isAlliance: true,
+      partyIdx: -1,
+      memberIndices,
+    });
+  }
+  for (let pIdx = 0; pIdx < P; pIdx++) {
+    if (blockCovered.has(pIdx) || njlPartnerMap[allPartyIds[pIdx]]) continue;
+    const pm = activeParties[pIdx];
+    blocks.push({
+      idx: blocks.length,
+      id: `solo_${pm.id}`,
+      name: pm.name,
+      short: pm.short || pm.name,
+      color: pm.color,
+      isAlliance: false,
+      partyIdx: pIdx,
+      memberIndices: [pIdx],
+    });
+  }
+  const B = blocks.length;
+
   // 2023 karşılaştırma bazları (el değiştirme oranı için)
   const prov2023Winners = new Int16Array(PROVINCES.length);
+  const prov2023BlockWinners = new Int16Array(PROVINCES.length);
   const prov2023EffBase = [];
   for (let i = 0; i < PROVINCES.length; i++) {
     const eb = computeEffectiveRegionBase(PROVINCES[i].base, allPartyIds);
@@ -71,6 +112,19 @@ function buildMcSetup(options = {}) {
       if ((eb[allPartyIds[p]] || 0) > (eb[allPartyIds[best]] || 0)) best = p;
     }
     prov2023Winners[i] = best;
+
+    let bestB = 0;
+    let bestBV = -1;
+    for (let b = 0; b < B; b++) {
+      let bv = 0;
+      const mis = blocks[b].memberIndices;
+      for (let k = 0; k < mis.length; k++) bv += eb[allPartyIds[mis[k]]] || 0;
+      if (bv > bestBV) {
+        bestBV = bv;
+        bestB = b;
+      }
+    }
+    prov2023BlockWinners[i] = bestB;
   }
 
   // Katılım ve özel parti hesap bazları
@@ -198,6 +252,17 @@ function buildMcSetup(options = {}) {
         for (let p = 1; p < P; p++) {
           if ((eb2023[allPartyIds[p]] || 0) > (eb2023[allPartyIds[win2023]] || 0)) win2023 = p;
         }
+        let blockWin2023 = 0;
+        let bestDistBV = -1;
+        for (let b = 0; b < B; b++) {
+          let bv = 0;
+          const mis = blocks[b].memberIndices;
+          for (let k = 0; k < mis.length; k++) bv += eb2023[allPartyIds[mis[k]]] || 0;
+          if (bv > bestDistBV) {
+            bestDistBV = bv;
+            blockWin2023 = b;
+          }
+        }
         const ad = adj.dist[d.id] || {};
         const idx = globalDistCounter++;
         distIdxById[d.id] = idx;
@@ -211,6 +276,7 @@ function buildMcSetup(options = {}) {
           electorate: Number(ad.electorate) || 0,
           turnoutNew: ad.turnoutNew ?? null,
           win2023,
+          blockWin2023,
           effBase: allPartyIds.map((pid) => eb[pid] || 0),
         });
       }
@@ -382,6 +448,8 @@ function buildMcSetup(options = {}) {
     njlPartnerIndices: Object.keys(njlPartnerMap).map((pid) => partyIdxById[pid]).filter((x) => x !== undefined),
     P,
     S,
+    B,
+    blocks,
     provinces: PROVINCES.map((pr, i) => ({
       id: pr.id,
       plate: pr.plate,
@@ -391,6 +459,7 @@ function buildMcSetup(options = {}) {
       votes: adj.prov[pr.id]?.votes ?? pr.votes,
       turnoutNew: adj.prov[pr.id]?.turnoutNew ?? null,
       win2023: prov2023Winners[i],
+      blockWin2023: prov2023BlockWinners[i],
       effBase: allPartyIds.map((pid) => provEffBaseArr[i][pid] || 0),
     })),
     provDistrictData,

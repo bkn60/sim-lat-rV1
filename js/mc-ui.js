@@ -16,14 +16,17 @@ const mcUiState = {
   histMetric: 'seats', // 'seats' | 'votes'
   coalitionPartyIndices: [0],
   regionScope: 'province', // 'province' | 'constituency'
+  entityViewMode: 'party', // 'party' | 'alliance'
   regionSearch: '',
   regionFilter: 'all', // 'all' | 'competitive' | region name
   selectedRegionIdx: 33, // Varsayılan: İstanbul (plaka 34, idx 33)
   selectedRegionPartyIdx: 0,
+  selectedRegionBlockIdx: 0,
   distProvFilter: 'all',
   distSearch: '',
   selectedDistrictIdx: 0,
   selectedDistPartyIdx: 0,
+  selectedDistBlockIdx: 0,
   mapLevel: 'province',
   mapMode: 'winProb',
   mapPartyIdx: 0,
@@ -72,6 +75,82 @@ function mcToneBadgeClass(prob) {
   if (prob >= 35) return 'bg-amber-50 text-amber-800 border-amber-200/90';
   if (prob >= 5) return 'bg-sky-50 text-sky-800 border-sky-200/90';
   return 'bg-slate-50 text-slate-500 border-slate-200/80';
+}
+
+function getMcEntityViewForItem(results, item, scope) {
+  const blocks = Array.isArray(results?.blocks) ? results.blocks : null;
+  const isAllianceMode = mcUiState.entityViewMode === 'alliance' && blocks && blocks.length > 0;
+  if (!isAllianceMode || !item) {
+    return {
+      isAllianceMode: false,
+      entities: results?.parties || [],
+      stats: item?.partyStats || [],
+      firstVoteProb: item?.firstVoteProb || [],
+      topWinnerIdx: item?.topWinnerIdx ?? 0,
+      flipProb: item?.flipProb ?? 0,
+      expectedMargin: item?.expectedMargin ?? 0,
+      win2023Idx: item?.win2023Idx ?? 0,
+    };
+  }
+  if (item.allianceBlockStats) {
+    return {
+      isAllianceMode: true,
+      entities: blocks,
+      stats: item.allianceBlockStats,
+      firstVoteProb: item.allianceFirstVoteProb || [],
+      topWinnerIdx: item.allianceTopWinnerIdx ?? 0,
+      flipProb: item.allianceFlipProb ?? item.flipProb ?? 0,
+      expectedMargin: item.allianceExpectedMargin ?? item.expectedMargin ?? 0,
+      win2023Idx: item.allianceWin2023Idx ?? item.win2023Idx ?? 0,
+    };
+  }
+  // İttifak yoksa (A === 0): bloklar tekil partilerle birebir eşleşir (NJL ortakları hariç)
+  const stats = blocks.map((b) => (b.partyIdx >= 0 ? item.partyStats?.[b.partyIdx] : null));
+  const firstVoteProb = blocks.map((b) => (b.partyIdx >= 0 ? (item.firstVoteProb?.[b.partyIdx] || 0) : 0));
+  let topWinnerIdx = blocks.findIndex((b) => b.partyIdx === item.topWinnerIdx);
+  if (topWinnerIdx < 0) {
+    topWinnerIdx = 0;
+    for (let b = 1; b < firstVoteProb.length; b++) {
+      if (firstVoteProb[b] > firstVoteProb[topWinnerIdx]) topWinnerIdx = b;
+    }
+  }
+  let win2023Idx = item.allianceWin2023Idx;
+  if (win2023Idx === undefined || win2023Idx === null) {
+    const mapped23 = blocks.findIndex((b) => b.partyIdx === item.win2023Idx);
+    win2023Idx = mapped23 >= 0 ? mapped23 : 0;
+  }
+  return {
+    isAllianceMode: true,
+    entities: blocks,
+    stats,
+    firstVoteProb,
+    topWinnerIdx,
+    flipProb: item.flipProb ?? 0,
+    expectedMargin: item.expectedMargin ?? 0,
+    win2023Idx,
+  };
+}
+
+function getMcEntityTooltip(results, entity) {
+  if (!entity || !entity.isAlliance || !Array.isArray(entity.memberIndices) || entity.memberIndices.length <= 1) {
+    return entity?.name || entity?.short || '';
+  }
+  const names = entity.memberIndices
+    .map((m) => results?.parties?.[m]?.short || results?.parties?.[m]?.name)
+    .filter(Boolean);
+  return `${entity.name} (${names.join(' + ')})`;
+}
+
+function renderMcEntityViewSwitch(compact = false, attrName = 'data-mc-entity-view') {
+  const mode = mcUiState.entityViewMode === 'alliance' ? 'alliance' : 'party';
+  const btnCls = compact ? 'px-2 py-0.5 rounded-[6px]' : 'px-2.5 py-1 rounded-[7px]';
+  const wrapCls = compact ? 'ui-segmented inline-flex text-[11px] font-bold' : 'ui-segmented inline-flex text-xs font-bold';
+  return `
+    <div class="${wrapCls}">
+      <button type="button" ${attrName}="party" class="${btnCls} transition ${mode === 'party' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">Parti</button>
+      <button type="button" ${attrName}="alliance" class="${btnCls} transition ${mode === 'alliance' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">İttifak</button>
+    </div>
+  `;
 }
 
 function formatMcUncertaintyLabel(val) {
@@ -813,10 +892,11 @@ function renderMcProvincesTab(results) {
   const list = isConst ? results.constituencies : results.provinces;
   if (mcUiState.selectedRegionIdx >= list.length) mcUiState.selectedRegionIdx = 0;
 
+  const isAllView = !isCb && mcUiState.entityViewMode === 'alliance' && Array.isArray(results.blocks) && results.blocks.length > 0;
   const q = mcUiState.regionSearch.trim().toLocaleLowerCase('tr-TR');
   const compIndices = isCb
     ? (cbRound === 2 ? results.presidential.competitiveProvincesR2 : results.presidential.competitiveProvincesR1)
-    : results.competitiveProvinces;
+    : (isAllView && Array.isArray(results.competitiveProvincesAlliance) ? results.competitiveProvincesAlliance : results.competitiveProvinces);
   const compSet = new Set(compIndices || []);
   const filtered = list.filter((item) => {
     if (mcUiState.regionFilter === 'competitive') {
@@ -948,26 +1028,32 @@ function renderMcProvincesTab(results) {
     `;
   }
 
+  const mvCompProvs = isAllView && Array.isArray(results.competitiveProvincesAlliance)
+    ? results.competitiveProvincesAlliance
+    : results.competitiveProvinces;
+
   return `
     <div class="space-y-4">
       <!-- En Çekişmeli 25 İl Hızlı Kartları -->
       <div class="ui-card p-3.5 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-xs font-extrabold text-slate-900 uppercase tracking-wide">En Çekişmeli 25 İl (Beklenen 1.–2. Parti Farkına Göre)</h3>
+          <h3 class="text-xs font-extrabold text-slate-900 uppercase tracking-wide">En Çekişmeli 25 İl (Beklenen 1.–2. ${isAllView ? 'İttifak' : 'Parti'} Farkına Göre)</h3>
           <span class="text-[11px] text-slate-500">Tıklayarak haritada ilin ilçelerini ve sağdaki detay istatistiklerini açın</span>
         </div>
         <div class="flex gap-2 overflow-x-auto pb-1 custom-scroll">
-          ${results.competitiveProvinces.map((pIdx) => {
+          ${mvCompProvs.map((pIdx) => {
             const pr = results.provinces[pIdx];
-            const topP = results.parties[pr.topWinnerIdx];
-            return `<button type="button" data-mc-pick-prov="${pr.idx}" class="shrink-0 text-left px-2.5 py-2 rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-white hover:border-indigo-300 transition min-w-[140px]">
+            const ev = getMcEntityViewForItem(results, pr, 'province');
+            const topP = ev.entities[ev.topWinnerIdx];
+            const topTip = getMcEntityTooltip(results, topP);
+            return `<button type="button" data-mc-pick-prov="${pr.idx}" title="${mcEsc(topTip)}" class="shrink-0 text-left px-2.5 py-2 rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-white hover:border-indigo-300 transition min-w-[140px]">
               <div class="text-xs font-extrabold text-slate-900">${pr.plate} ${mcEsc(pr.name)}</div>
               <div class="text-[11px] font-bold flex items-center gap-1 mt-0.5">
                 <span class="w-2 h-2 rounded-full" style="background:${mcEsc(topP?.color)}"></span>
-                <span>${mcEsc(topP?.short)}</span>
-                <span class="text-indigo-700">${mcProb(pr.firstVoteProb[pr.topWinnerIdx])}</span>
+                <span class="truncate">${mcEsc(topP?.short)}</span>
+                <span class="text-indigo-700">${mcProb(ev.firstVoteProb[ev.topWinnerIdx])}</span>
               </div>
-              <div class="text-[10px] text-slate-500 tabular-nums">Fark: ${mcNum(pr.expectedMargin, 1)}p · Değişim: ${mcProb(pr.flipProb)}</div>
+              <div class="text-[10px] text-slate-500 tabular-nums">Fark: ${mcNum(ev.expectedMargin, 1)}p · Değişim: ${mcProb(ev.flipProb)}</div>
             </button>`;
           }).join('')}
         </div>
@@ -981,6 +1067,7 @@ function renderMcProvincesTab(results) {
               <button type="button" data-mc-scope="province" class="px-3 py-1 rounded-[7px] ${!isConst ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">81 İl</button>
               <button type="button" data-mc-scope="constituency" class="px-3 py-1 rounded-[7px] ${isConst ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">87 Seçim Çevresi</button>
             </div>
+            ${renderMcEntityViewSwitch(false)}
             <span class="text-[11px] text-slate-500 hidden sm:inline">Satıra tıklayın → haritada ilin ilçeleri ve yanında istatistikleri açılır</span>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
@@ -999,7 +1086,7 @@ function renderMcProvincesTab(results) {
               <tr>
                 <th class="py-2 px-2.5">${isConst ? 'Seçim Çevresi' : 'İl'}</th>
                 <th class="py-2 px-1.5 text-center">MV</th>
-                <th class="py-2 px-2">En Olası 1. Parti</th>
+                <th class="py-2 px-2">En Olası 1. ${isAllView ? 'İttifak' : 'Parti'}</th>
                 ${!isConst ? '<th class="py-2 px-2 text-center">El Değiş. %</th>' : ''}
                 <th class="py-2 px-2 text-right">Ort. Fark</th>
                 <th class="py-2 px-2.5">Vekil Çıkarma ≥1 İhtimalleri</th>
@@ -1008,29 +1095,31 @@ function renderMcProvincesTab(results) {
             <tbody class="divide-y divide-slate-100">
               ${filtered.map((item) => {
                 const active = item.idx === sel.idx;
-                const topP = results.parties[item.topWinnerIdx];
-                const topProb = item.firstVoteProb[item.topWinnerIdx];
-                const seatChips = item.partyStats
-                  .map((st, pIdx) => ({ p: results.parties[pIdx], pr: st.probAtLeast1 }))
-                  .filter((x) => x.pr >= 1)
+                const ev = getMcEntityViewForItem(results, item, isConst ? 'constituency' : 'province');
+                const topP = ev.entities[ev.topWinnerIdx];
+                const topProb = ev.firstVoteProb[ev.topWinnerIdx];
+                const topTip = getMcEntityTooltip(results, topP);
+                const seatChips = ev.stats
+                  .map((st, eIdx) => ({ p: ev.entities[eIdx], pr: st?.probAtLeast1 || 0 }))
+                  .filter((x) => x.p && x.pr >= 1)
                   .sort((a, b) => b.pr - a.pr)
                   .slice(0, 5);
                 return `
                   <tr data-mc-region-row="${item.idx}" class="cursor-pointer transition ${active ? 'bg-indigo-50/80' : 'hover:bg-slate-50/90'}">
                     <td class="py-2 px-2.5 font-bold text-slate-900 whitespace-nowrap">${item.plate} ${mcEsc(item.name)}</td>
                     <td class="py-2 px-1.5 text-center font-semibold text-slate-600">${item.mv}</td>
-                    <td class="py-2 px-2 whitespace-nowrap">
+                    <td class="py-2 px-2 whitespace-nowrap" title="${mcEsc(topTip)}">
                       <span class="inline-flex items-center gap-1 font-bold">
                         <span class="w-2 h-2 rounded-full" style="background:${mcEsc(topP?.color)}"></span>
                         <span>${mcEsc(topP?.short)}</span>
                         <span class="text-indigo-700">${mcProb(topProb)}</span>
                       </span>
                     </td>
-                    ${!isConst ? `<td class="py-2 px-2 text-center font-semibold ${item.flipProb >= 20 ? 'text-amber-700' : 'text-slate-600'}">${mcProb(item.flipProb)}</td>` : ''}
-                    <td class="py-2 px-2 text-right text-slate-700">${mcNum(item.expectedMargin, 1)}p</td>
+                    ${!isConst ? `<td class="py-2 px-2 text-center font-semibold ${ev.flipProb >= 20 ? 'text-amber-700' : 'text-slate-600'}">${mcProb(ev.flipProb)}</td>` : ''}
+                    <td class="py-2 px-2 text-right text-slate-700">${mcNum(ev.expectedMargin, 1)}p</td>
                     <td class="py-2 px-2.5">
                       <div class="flex flex-wrap gap-1">
-                        ${seatChips.map((sc) => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200/80 text-[10px] font-bold"><span style="color:${mcEsc(sc.p.color)}">${mcEsc(sc.p.short)}</span> ${mcProb(sc.pr)}</span>`).join('')}
+                        ${seatChips.map((sc) => `<span title="${mcEsc(getMcEntityTooltip(results, sc.p))}" class="px-1.5 py-0.5 rounded bg-white border border-slate-200/80 text-[10px] font-bold"><span style="color:${mcEsc(sc.p.color)}">${mcEsc(sc.p.short)}</span> ${mcProb(sc.pr)}</span>`).join('')}
                       </div>
                     </td>
                   </tr>
@@ -1056,12 +1145,13 @@ function renderMcDistrictsTab(results) {
   const hasPres = Boolean(results.presidential);
   const isCb = hasPres && mcUiState.electionFocus === 'cb';
   const cbRound = mcUiState.cbRound === 2 ? 2 : 1;
+  const isAllView = !isCb && mcUiState.entityViewMode === 'alliance' && Array.isArray(results.blocks) && results.blocks.length > 0;
   const list = results.districts;
   if (mcUiState.selectedDistrictIdx >= list.length) mcUiState.selectedDistrictIdx = 0;
   const q = mcUiState.distSearch.trim().toLocaleLowerCase('tr-TR');
   const compIndices = isCb
     ? (cbRound === 2 ? results.presidential.competitiveDistrictsR2 : results.presidential.competitiveDistrictsR1)
-    : results.competitiveDistricts;
+    : (isAllView && Array.isArray(results.competitiveDistrictsAlliance) ? results.competitiveDistrictsAlliance : results.competitiveDistricts);
   const compSet = new Set(compIndices || []);
   const filtered = list.filter((d) => {
     if (mcUiState.distProvFilter === 'competitive') {
@@ -1195,6 +1285,10 @@ function renderMcDistrictsTab(results) {
     `;
   }
 
+  const mvCompDists = isAllView && Array.isArray(results.competitiveDistrictsAlliance)
+    ? results.competitiveDistrictsAlliance
+    : results.competitiveDistricts;
+
   return `
     <div class="space-y-4">
       <div class="ui-card p-3.5 space-y-2">
@@ -1203,18 +1297,20 @@ function renderMcDistrictsTab(results) {
           <span class="text-[11px] text-slate-500">Tıklayarak harita yanındaki panelde ilçe detaylarını inceleyin</span>
         </div>
         <div class="flex gap-2 overflow-x-auto pb-1 custom-scroll">
-          ${results.competitiveDistricts.map((gIdx) => {
+          ${mvCompDists.map((gIdx) => {
             const d = list[gIdx];
-            const topP = results.parties[d.topWinnerIdx];
-            return `<button type="button" data-mc-pick-dist="${d.globalIdx}" class="shrink-0 text-left px-2.5 py-2 rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-white hover:border-indigo-300 transition min-w-[150px]">
+            const ev = getMcEntityViewForItem(results, d, 'district');
+            const topP = ev.entities[ev.topWinnerIdx];
+            const topTip = getMcEntityTooltip(results, topP);
+            return `<button type="button" data-mc-pick-dist="${d.globalIdx}" title="${mcEsc(topTip)}" class="shrink-0 text-left px-2.5 py-2 rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-white hover:border-indigo-300 transition min-w-[150px]">
               <div class="text-xs font-extrabold text-slate-900 truncate">${mcEsc(d.name)}</div>
               <div class="text-[10.5px] text-slate-500 truncate">${d.plate} ${mcEsc(d.provName)}</div>
               <div class="text-[11px] font-bold flex items-center gap-1 mt-0.5">
                 <span class="w-2 h-2 rounded-full" style="background:${mcEsc(topP?.color)}"></span>
-                <span>${mcEsc(topP?.short)}</span>
-                <span class="text-indigo-700">${mcProb(d.firstVoteProb[d.topWinnerIdx])}</span>
+                <span class="truncate">${mcEsc(topP?.short)}</span>
+                <span class="text-indigo-700">${mcProb(ev.firstVoteProb[ev.topWinnerIdx])}</span>
               </div>
-              <div class="text-[10px] text-slate-500 tabular-nums">Fark: ${mcNum(d.expectedMargin, 1)}p · Değişim: ${mcProb(d.flipProb)}</div>
+              <div class="text-[10px] text-slate-500 tabular-nums">Fark: ${mcNum(ev.expectedMargin, 1)}p · Değişim: ${mcProb(ev.flipProb)}</div>
             </button>`;
           }).join('')}
         </div>
@@ -1224,6 +1320,7 @@ function renderMcDistrictsTab(results) {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             ${electionSwitcherHtml}
+            ${renderMcEntityViewSwitch(false)}
             <span class="text-xs font-extrabold text-slate-900">${filtered.length} İlçe Listeleniyor</span>
             <span class="text-[11px] text-slate-500 hidden sm:inline">Satıra tıklayın → harita yanındaki panelde açılır</span>
           </div>
@@ -1243,7 +1340,7 @@ function renderMcDistrictsTab(results) {
               <tr>
                 <th class="py-2 px-2.5">İlçe / İl</th>
                 <th class="py-2 px-2">2023</th>
-                <th class="py-2 px-2">En Olası 1. (MV)</th>
+                <th class="py-2 px-2">En Olası 1. ${isAllView ? 'İttifak' : 'Parti'} (MV)</th>
                 <th class="py-2 px-2 text-center">Değişim %</th>
                 <th class="py-2 px-2 text-right">Ort. Fark</th>
                 ${results.presidential ? '<th class="py-2 px-2">CB 1T / 2T Lideri</th>' : ''}
@@ -1252,8 +1349,10 @@ function renderMcDistrictsTab(results) {
             <tbody class="divide-y divide-slate-100">
               ${filtered.slice(0, 300).map((d) => {
                 const active = d.globalIdx === sel.globalIdx;
-                const p23 = results.parties[d.win2023Idx];
-                const topP = results.parties[d.topWinnerIdx];
+                const ev = getMcEntityViewForItem(results, d, 'district');
+                const p23 = ev.entities[ev.win2023Idx];
+                const topP = ev.entities[ev.topWinnerIdx];
+                const topTip = getMcEntityTooltip(results, topP);
                 let cbText = '—';
                 if (results.presidential && d.presR1FirstProb) {
                   let b1 = 0; let b2 = 0;
@@ -1272,15 +1371,15 @@ function renderMcDistrictsTab(results) {
                       <div class="text-[10px] text-slate-500">${d.plate} ${mcEsc(d.provName)}</div>
                     </td>
                     <td class="py-2 px-2 font-semibold text-slate-600">${mcEsc(p23?.short || '—')}</td>
-                    <td class="py-2 px-2 whitespace-nowrap">
+                    <td class="py-2 px-2 whitespace-nowrap" title="${mcEsc(topTip)}">
                       <span class="inline-flex items-center gap-1 font-bold">
                         <span class="w-2 h-2 rounded-full" style="background:${mcEsc(topP?.color)}"></span>
                         <span>${mcEsc(topP?.short)}</span>
-                        <span class="text-indigo-700">${mcProb(d.firstVoteProb[d.topWinnerIdx])}</span>
+                        <span class="text-indigo-700">${mcProb(ev.firstVoteProb[ev.topWinnerIdx])}</span>
                       </span>
                     </td>
-                    <td class="py-2 px-2 text-center font-semibold ${d.flipProb >= 20 ? 'text-amber-700' : 'text-slate-600'}">${mcProb(d.flipProb)}</td>
-                    <td class="py-2 px-2 text-right">${mcNum(d.expectedMargin, 1)}p</td>
+                    <td class="py-2 px-2 text-center font-semibold ${ev.flipProb >= 20 ? 'text-amber-700' : 'text-slate-600'}">${mcProb(ev.flipProb)}</td>
+                    <td class="py-2 px-2 text-right">${mcNum(ev.expectedMargin, 1)}p</td>
                     ${results.presidential ? `<td class="py-2 px-2 text-[11px] text-slate-700 whitespace-nowrap">${mcEsc(cbText)}</td>` : ''}
                   </tr>
                 `;
@@ -1634,6 +1733,14 @@ function bindMonteCarloTabEvents(body) {
       mcUiState.mapSideKind = 'province';
       renderMcTabsOnly();
       if (typeof updateMcMapPanel === 'function') updateMcMapPanel();
+    });
+  });
+
+  body.querySelectorAll('[data-mc-entity-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mcUiState.entityViewMode = btn.getAttribute('data-mc-entity-view') === 'alliance' ? 'alliance' : 'party';
+      renderMcTabsOnly();
+      if (typeof updateMcMapPanel === 'function') updateMcMapPanel(false);
     });
   });
 

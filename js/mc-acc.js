@@ -113,6 +113,64 @@ function createMcAccumulator(setup, capacity) {
     };
   }
 
+  const B = A > 0 && Array.isArray(setup.blocks) ? setup.blocks.length : 0;
+  let blocksAcc = null;
+  if (B > 0) {
+    const bProvMin = new Float32Array(N_PROV * B);
+    bProvMin.fill(101);
+    const bProvMax = new Float32Array(N_PROV * B);
+    bProvMax.fill(-1);
+    const bConstMin = new Float32Array(N_CONST * B);
+    bConstMin.fill(101);
+    const bConstMax = new Float32Array(N_CONST * B);
+    bConstMax.fill(-1);
+    let bDistAcc = null;
+    if (setup.includeDistricts && D_TOT > 0) {
+      const bDistMin = new Float32Array(D_TOT * B);
+      bDistMin.fill(101);
+      const bDistMax = new Float32Array(D_TOT * B);
+      bDistMax.fill(-1);
+      bDistAcc = {
+        distVoteSum: new Float64Array(D_TOT * B),
+        distVoteSumSq: new Float64Array(D_TOT * B),
+        distVoteMin: bDistMin,
+        distVoteMax: bDistMax,
+        distVoteBins: new Uint32Array(D_TOT * B * MC_DIST_BINS),
+        distFirstVoteCounts: new Uint32Array(D_TOT * B),
+        distFlipCounts: new Uint32Array(D_TOT),
+        distMarginSum: new Float64Array(D_TOT),
+      };
+    }
+    blocksAcc = {
+      B,
+      provVoteSum: new Float64Array(N_PROV * B),
+      provVoteSumSq: new Float64Array(N_PROV * B),
+      provVoteMin: bProvMin,
+      provVoteMax: bProvMax,
+      provVoteBins: new Uint32Array(N_PROV * B * MC_PROV_BINS),
+      provFirstVoteCounts: new Uint32Array(N_PROV * B),
+      provFlipCounts: new Uint32Array(N_PROV),
+      provMarginSum: new Float64Array(N_PROV),
+      provSeatSum: new Float64Array(N_PROV * B),
+      provSeatSumSq: new Float64Array(N_PROV * B),
+      provSeatMax: new Uint16Array(N_PROV * B),
+      provSeatPmf: new Uint32Array(provPmfSlots * B),
+      provFirstSeatCounts: new Uint32Array(N_PROV * B),
+      constVoteSum: new Float64Array(N_CONST * B),
+      constVoteSumSq: new Float64Array(N_CONST * B),
+      constVoteMin: bConstMin,
+      constVoteMax: bConstMax,
+      constVoteBins: new Uint32Array(N_CONST * B * MC_PROV_BINS),
+      constFirstVoteCounts: new Uint32Array(N_CONST * B),
+      constMarginSum: new Float64Array(N_CONST),
+      constSeatSum: new Float64Array(N_CONST * B),
+      constSeatSumSq: new Float64Array(N_CONST * B),
+      constSeatMax: new Uint16Array(N_CONST * B),
+      constSeatPmf: new Uint32Array(constPmfSlots * B),
+      dist: bDistAcc,
+    };
+  }
+
   return {
     capacity: cap,
     count: 0,
@@ -174,6 +232,7 @@ function createMcAccumulator(setup, capacity) {
     constSeatPmf: new Uint32Array(constPmfSlots * P),
 
     dist: distAcc,
+    blocks: blocksAcc,
     pres: presAcc,
   };
 }
@@ -358,6 +417,138 @@ function recordMcDraw(acc, setup, draw) {
         dAcc.distFirstVoteCounts[dOff + winV]++;
         if (winV !== dm.win2023) dAcc.distFlipCounts[gIdx]++;
         dAcc.distMarginSum[gIdx] += Math.max(0, v1 - (v2 < 0 ? 0 : v2));
+      }
+    }
+  }
+
+  // İttifak + Tekil Parti Blokları (İl, Seçim Çevresi, İlçe)
+  if (acc.blocks && setup.blocks) {
+    const bAcc = acc.blocks;
+    const B = bAcc.B;
+    const blocks = setup.blocks;
+    const bSeatTmp = new Int32Array(B);
+
+    for (let i = 0; i < N_PROV; i++) {
+      const pOff = i * P;
+      const bOff = i * B;
+      const mv = setup.provinces[i].mv || 0;
+      const pmfBase = acc.provPmfOffsets[i] * B;
+      let v1 = -1;
+      let v2 = -1;
+      let winB = 0;
+      let sTop = 0;
+      for (let b = 0; b < B; b++) {
+        const mis = blocks[b].memberIndices;
+        let v = 0;
+        let s = 0;
+        for (let k = 0; k < mis.length; k++) {
+          const m = mis[k];
+          v += draw.provVotes[pOff + m] || 0;
+          s += draw.provSeats[pOff + m] || 0;
+        }
+        bSeatTmp[b] = s;
+        bAcc.provVoteSum[bOff + b] += v;
+        bAcc.provVoteSumSq[bOff + b] += v * v;
+        if (v < bAcc.provVoteMin[bOff + b]) bAcc.provVoteMin[bOff + b] = v;
+        if (v > bAcc.provVoteMax[bOff + b]) bAcc.provVoteMax[bOff + b] = v;
+        bAcc.provVoteBins[(bOff + b) * MC_PROV_BINS + mcClampBin(v, MC_PROV_BINS)]++;
+        if (v > v1) {
+          v2 = v1;
+          v1 = v;
+          winB = b;
+        } else if (v > v2) {
+          v2 = v;
+        }
+        bAcc.provSeatSum[bOff + b] += s;
+        bAcc.provSeatSumSq[bOff + b] += s * s;
+        if (s > bAcc.provSeatMax[bOff + b]) bAcc.provSeatMax[bOff + b] = s;
+        const cs = s <= mv ? s : mv;
+        bAcc.provSeatPmf[pmfBase + b * (mv + 1) + cs]++;
+        if (s > sTop) sTop = s;
+      }
+      bAcc.provFirstVoteCounts[bOff + winB]++;
+      if (winB !== setup.provinces[i].blockWin2023) bAcc.provFlipCounts[i]++;
+      bAcc.provMarginSum[i] += Math.max(0, v1 - (v2 < 0 ? 0 : v2));
+      if (sTop > 0) {
+        for (let b = 0; b < B; b++) {
+          if (bSeatTmp[b] === sTop) bAcc.provFirstSeatCounts[bOff + b]++;
+        }
+      }
+    }
+
+    for (let u = 0; u < N_CONST; u++) {
+      const uOff = u * P;
+      const bOff = u * B;
+      const mv = setup.constituencies[u].mv || 0;
+      const pmfBase = acc.constPmfOffsets[u] * B;
+      let v1 = -1;
+      let v2 = -1;
+      let winB = 0;
+      for (let b = 0; b < B; b++) {
+        const mis = blocks[b].memberIndices;
+        let v = 0;
+        let s = 0;
+        for (let k = 0; k < mis.length; k++) {
+          const m = mis[k];
+          v += draw.constVotes[uOff + m] || 0;
+          s += draw.constSeats[uOff + m] || 0;
+        }
+        bAcc.constVoteSum[bOff + b] += v;
+        bAcc.constVoteSumSq[bOff + b] += v * v;
+        if (v < bAcc.constVoteMin[bOff + b]) bAcc.constVoteMin[bOff + b] = v;
+        if (v > bAcc.constVoteMax[bOff + b]) bAcc.constVoteMax[bOff + b] = v;
+        bAcc.constVoteBins[(bOff + b) * MC_PROV_BINS + mcClampBin(v, MC_PROV_BINS)]++;
+        if (v > v1) {
+          v2 = v1;
+          v1 = v;
+          winB = b;
+        } else if (v > v2) {
+          v2 = v;
+        }
+        bAcc.constSeatSum[bOff + b] += s;
+        bAcc.constSeatSumSq[bOff + b] += s * s;
+        if (s > bAcc.constSeatMax[bOff + b]) bAcc.constSeatMax[bOff + b] = s;
+        const cs = s <= mv ? s : mv;
+        bAcc.constSeatPmf[pmfBase + b * (mv + 1) + cs]++;
+      }
+      bAcc.constFirstVoteCounts[bOff + winB]++;
+      bAcc.constMarginSum[u] += Math.max(0, v1 - (v2 < 0 ? 0 : v2));
+    }
+
+    if (bAcc.dist && draw.distVotes) {
+      const bdAcc = bAcc.dist;
+      const pddList = setup.provDistrictData;
+      for (let i = 0; i < N_PROV; i++) {
+        const districts = pddList[i].districts;
+        for (let j = 0; j < districts.length; j++) {
+          const dm = districts[j];
+          const gIdx = dm.globalIdx;
+          const dOff = gIdx * P;
+          const bOff = gIdx * B;
+          let v1 = -1;
+          let v2 = -1;
+          let winB = 0;
+          for (let b = 0; b < B; b++) {
+            const mis = blocks[b].memberIndices;
+            let v = 0;
+            for (let k = 0; k < mis.length; k++) v += draw.distVotes[dOff + mis[k]] || 0;
+            bdAcc.distVoteSum[bOff + b] += v;
+            bdAcc.distVoteSumSq[bOff + b] += v * v;
+            if (v < bdAcc.distVoteMin[bOff + b]) bdAcc.distVoteMin[bOff + b] = v;
+            if (v > bdAcc.distVoteMax[bOff + b]) bdAcc.distVoteMax[bOff + b] = v;
+            bdAcc.distVoteBins[(bOff + b) * MC_DIST_BINS + mcClampBin(v, MC_DIST_BINS)]++;
+            if (v > v1) {
+              v2 = v1;
+              v1 = v;
+              winB = b;
+            } else if (v > v2) {
+              v2 = v;
+            }
+          }
+          bdAcc.distFirstVoteCounts[bOff + winB]++;
+          if (winB !== dm.blockWin2023) bdAcc.distFlipCounts[gIdx]++;
+          bdAcc.distMarginSum[gIdx] += Math.max(0, v1 - (v2 < 0 ? 0 : v2));
+        }
       }
     }
   }
@@ -553,6 +744,47 @@ function mergeMcAccumulators(master, part) {
     mergeFloatAdd(master.dist.distFirstVoteCounts, part.dist.distFirstVoteCounts);
     mergeFloatAdd(master.dist.distFlipCounts, part.dist.distFlipCounts);
     mergeFloatAdd(master.dist.distMarginSum, part.dist.distMarginSum);
+  }
+
+  if (master.blocks && part.blocks) {
+    const mb = master.blocks;
+    const pb = part.blocks;
+    mergeFloatAdd(mb.provVoteSum, pb.provVoteSum);
+    mergeFloatAdd(mb.provVoteSumSq, pb.provVoteSumSq);
+    mergeMin(mb.provVoteMin, pb.provVoteMin);
+    mergeMax(mb.provVoteMax, pb.provVoteMax);
+    mergeFloatAdd(mb.provVoteBins, pb.provVoteBins);
+    mergeFloatAdd(mb.provFirstVoteCounts, pb.provFirstVoteCounts);
+    mergeFloatAdd(mb.provFlipCounts, pb.provFlipCounts);
+    mergeFloatAdd(mb.provMarginSum, pb.provMarginSum);
+    mergeFloatAdd(mb.provSeatSum, pb.provSeatSum);
+    mergeFloatAdd(mb.provSeatSumSq, pb.provSeatSumSq);
+    mergeMax(mb.provSeatMax, pb.provSeatMax);
+    mergeFloatAdd(mb.provSeatPmf, pb.provSeatPmf);
+    mergeFloatAdd(mb.provFirstSeatCounts, pb.provFirstSeatCounts);
+
+    mergeFloatAdd(mb.constVoteSum, pb.constVoteSum);
+    mergeFloatAdd(mb.constVoteSumSq, pb.constVoteSumSq);
+    mergeMin(mb.constVoteMin, pb.constVoteMin);
+    mergeMax(mb.constVoteMax, pb.constVoteMax);
+    mergeFloatAdd(mb.constVoteBins, pb.constVoteBins);
+    mergeFloatAdd(mb.constFirstVoteCounts, pb.constFirstVoteCounts);
+    mergeFloatAdd(mb.constMarginSum, pb.constMarginSum);
+    mergeFloatAdd(mb.constSeatSum, pb.constSeatSum);
+    mergeFloatAdd(mb.constSeatSumSq, pb.constSeatSumSq);
+    mergeMax(mb.constSeatMax, pb.constSeatMax);
+    mergeFloatAdd(mb.constSeatPmf, pb.constSeatPmf);
+
+    if (mb.dist && pb.dist) {
+      mergeFloatAdd(mb.dist.distVoteSum, pb.dist.distVoteSum);
+      mergeFloatAdd(mb.dist.distVoteSumSq, pb.dist.distVoteSumSq);
+      mergeMin(mb.dist.distVoteMin, pb.dist.distVoteMin);
+      mergeMax(mb.dist.distVoteMax, pb.dist.distVoteMax);
+      mergeFloatAdd(mb.dist.distVoteBins, pb.dist.distVoteBins);
+      mergeFloatAdd(mb.dist.distFirstVoteCounts, pb.dist.distFirstVoteCounts);
+      mergeFloatAdd(mb.dist.distFlipCounts, pb.dist.distFlipCounts);
+      mergeFloatAdd(mb.dist.distMarginSum, pb.dist.distMarginSum);
+    }
   }
 
   if (master.pres && part.pres) {

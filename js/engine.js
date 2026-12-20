@@ -5250,19 +5250,11 @@ function getDistrictDemographicTierId(dist) {
 
 /**
  * Bölge (7 coğrafi bölge) ve Demografi (3 ilçe seçmen büyüklüğü kademesi) kayma stüdyosu:
- * 973 ilçeye yerel oy dalgasını uygular, oyları %100'de tutarak diğer aktif partilerden orantılı alıp verir,
- * ardından ilçe ağırlıklarıyla 81 il sonuçlarını ve ulusal/bölgesel toplamları günceller.
+ * Aktif kurallar önce dengeleme öncesi ilçe sonuçlarına uygulanır (satır %100'de tutularak),
+ * ardından il ham ortalamaları hesaplanır; belirsizlik ve IPF dengelemesi bu sonuçlar üzerinden
+ * (81 il → ulusal hedef, 973 ilçe → dengelenmiş il sonucu) çalıştırılır.
  */
-function applyRegionalAndDemographicSwings({
-  simParties,
-  simPartyIds,
-  activeParties,
-  provinceResults,
-  districtDemos,
-  njlPartnerIds,
-  njlActivePartnerMap,
-  weightedNational,
-}) {
+function getActiveSimSwingRules(simPartyIds, njlActivePartnerMap) {
   const regions = typeof SIM_GEO_REGIONS !== 'undefined'
     ? SIM_GEO_REGIONS
     : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
@@ -5274,243 +5266,400 @@ function applyRegionalAndDemographicSwings({
         { id: 'kirsal', label: 'Kırsal & Küçük İlçeler', desc: '30.000 altı oy' },
       ];
 
-  const regSwings = state.simRegionSwings || {};
-  const demoSwings = state.simDemoSwings || {};
-  let targetPid = state.simSwingPartyId || simPartyIds[0] || 'chp';
-  if (njlActivePartnerMap && njlActivePartnerMap[targetPid]) {
-    targetPid = njlActivePartnerMap[targetPid];
+  const rawRules = Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
+  const activeRules = [];
+  for (const r of rawRules) {
+    if (!r || r.enabled === false) continue;
+    const delta = Number(r.delta) || 0;
+    if (Math.abs(delta) <= 1e-6) continue;
+    let tPid = r.partyId;
+    if (njlActivePartnerMap && njlActivePartnerMap[tPid]) tPid = njlActivePartnerMap[tPid];
+    if (!tPid || !simPartyIds.includes(tPid)) continue;
+    const regList = Array.isArray(r.regions) ? r.regions.filter((x) => regions.includes(x)) : [];
+    const tierList = Array.isArray(r.tiers) ? r.tiers.filter((x) => tiers.some((t) => t.id === x)) : [];
+    if (regList.length === 0 || tierList.length === 0) continue;
+    activeRules.push({
+      id: r.id,
+      partyId: tPid,
+      regionSet: new Set(regList),
+      tierSet: new Set(tierList),
+      delta,
+    });
   }
-  if (!simPartyIds.includes(targetPid)) {
-    targetPid = simPartyIds.find((id) => id !== 'diger') || simPartyIds[0] || null;
+
+  const active = activeRules.length > 0;
+  const primaryPartyId = active ? activeRules[0].partyId : (simPartyIds.find((id) => id !== 'diger') || simPartyIds[0] || null);
+  return { regions, tiers, activeRules, active, primaryPartyId };
+}
+
+function applySwingRuleDeltasToDistrictRow(row, simPartyIds, partyDeltas) {
+  const touchedIds = Object.keys(partyDeltas).filter((id) => Math.abs(partyDeltas[id]) > 1e-6);
+  if (touchedIds.length === 0) return false;
+
+  const touchedSet = new Set(touchedIds);
+  const nextMap = {};
+  let touchedActualSum = 0;
+
+  for (const pid of touchedIds) {
+    const cur = Math.max(0, Number(row[pid]) || 0);
+    const nxt = Math.max(0, Math.min(100, cur + partyDeltas[pid]));
+    nextMap[pid] = nxt;
+    touchedActualSum += (nxt - cur);
   }
 
-  const hasReg = regions.some((r) => Math.abs(Number(regSwings[r]) || 0) > 1e-6);
-  const hasDemo = tiers.some((t) => Math.abs(Number(demoSwings[t.id]) || 0) > 1e-6);
-  const active = Boolean(targetPid && (hasReg || hasDemo));
+  const untouchedIds = simPartyIds.filter((id) => !touchedSet.has(id));
+  if (untouchedIds.length > 0) {
+    const untouchedSum = untouchedIds.reduce((a, id) => a + Math.max(0, Number(row[id]) || 0), 0);
+    if (touchedActualSum > 0) {
+      if (untouchedSum > 1e-9) {
+        const remain = Math.max(0, untouchedSum - touchedActualSum);
+        const factor = remain / untouchedSum;
+        for (const oid of untouchedIds) row[oid] = Math.max(0, (row[oid] || 0) * factor);
+      } else {
+        for (const oid of untouchedIds) row[oid] = 0;
+      }
+    } else if (touchedActualSum < 0) {
+      const addAmt = -touchedActualSum;
+      if (untouchedSum > 1e-9) {
+        for (const oid of untouchedIds) {
+          row[oid] = Math.max(0, (row[oid] || 0) + addAmt * ((row[oid] || 0) / untouchedSum));
+        }
+      } else {
+        const eq = addAmt / untouchedIds.length;
+        for (const oid of untouchedIds) row[oid] = eq;
+      }
+    }
+  }
 
-  const regAccum = Object.fromEntries(regions.map((r) => [r, { distCount: 0, provCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
-  const tierAccum = Object.fromEntries(tiers.map((t) => [t.id, { distCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
+  for (const pid of touchedIds) {
+    row[pid] = nextMap[pid];
+  }
 
-  const preSwingNationalPct = targetPid ? (weightedNational[targetPid] || 0) : 0;
+  const totalRow = simPartyIds.reduce((a, id) => a + Math.max(0, Number(row[id]) || 0), 0);
+  if (totalRow > 1e-9 && Math.abs(totalRow - 100) > 1e-5) {
+    const norm = 100 / totalRow;
+    for (const id of simPartyIds) row[id] = Math.max(0, (row[id] || 0) * norm);
+  }
+  return true;
+}
+
+function applyRegionalSwingsPreBalance({
+  ruleMeta,
+  simParties,
+  simPartyIds,
+  provMashupMatrix,
+  districtDemos,
+  njlPartnerIds,
+}) {
+  const { activeRules, primaryPartyId } = ruleMeta;
+  const ruleStats = Object.fromEntries(activeRules.map((r) => [r.id, { affectedDistricts: 0, affectedProvs: new Set() }]));
+  const preBalProvMatrix = {};
+  const preBalDistMatrixByProv = {};
+  const preDistVotesByProv = {};
+  const preProvVotesById = {};
+  const preNatSums = Object.fromEntries(simPartyIds.map((id) => [id, 0]));
+  const preBalNatSums = Object.fromEntries(simPartyIds.map((id) => [id, 0]));
+  let totalPreVotes = 0;
+  let totalPreBalVotes = 0;
   let affectedDistricts = 0;
   let affectedProvinces = 0;
 
   for (const prov of PROVINCES) {
-    const provRes = provinceResults[prov.id];
+    const baseProvRow = provMashupMatrix[prov.id] || {};
+    preProvVotesById[prov.id] = { ...baseProvRow };
+    totalPreVotes += prov.votes;
+    for (const pid of simPartyIds) {
+      preNatSums[pid] += ((baseProvRow[pid] || 0) / 100) * prov.votes;
+    }
+
     const regName = prov.region || 'Marmara';
-    const regAcc = regAccum[regName];
-    const regDelta = active ? (Number(regSwings[regName]) || 0) : 0;
     const dSim = districtDemos[prov.id];
     let provTouched = false;
 
-    if (regAcc) regAcc.provCount += 1;
-
     if (dSim && Array.isArray(dSim.districts) && dSim.districtResults) {
-      let distChangedInProv = false;
-      const weightedSums = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
+      const distMatrix = {};
+      const preDistMap = {};
+      const weightedSums = Object.fromEntries(simPartyIds.map((id) => [id, 0]));
       let distVoteTotal = 0;
 
       for (const dist of dSim.districts) {
         const dr = dSim.districtResults[dist.id];
         if (!dr) continue;
         const dv = Math.max(1, Number(dr.votes ?? dist.votes) || 1);
+        const origRow = { ...dr.simVotes };
+        for (const pid of njlPartnerIds) origRow[pid] = 0;
+        preDistMap[dist.id] = origRow;
+
+        const row = { ...origRow };
         const tierId = getDistrictDemographicTierId(dist);
-        const demoDelta = active ? (Number(demoSwings[tierId]) || 0) : 0;
-        const delta = active ? regDelta + demoDelta : 0;
-        const preVal = targetPid ? (dr.simVotes[targetPid] || 0) : 0;
-
-        if (regAcc) {
-          regAcc.distCount += 1;
-          regAcc.votes += dv;
-          regAcc.preSum += (preVal / 100) * dv;
-        }
-        if (tierAccum[tierId]) {
-          tierAccum[tierId].distCount += 1;
-          tierAccum[tierId].votes += dv;
-          tierAccum[tierId].preSum += (preVal / 100) * dv;
-        }
-
-        if (active && Math.abs(delta) > 1e-6) {
-          if (!dr.preSwingSimVotes) dr.preSwingSimVotes = { ...dr.simVotes };
-          const row = dr.simVotes;
-          const cur = Math.max(0, Number(row[targetPid]) || 0);
-          const others = simPartyIds.filter((id) => id !== targetPid);
-          const nextVal = Math.max(0, Math.min(100, cur + delta));
-          const actualDelta = nextVal - cur;
-
-          if (Math.abs(actualDelta) > 1e-9 && others.length > 0) {
-            const otherSum = others.reduce((a, id) => a + Math.max(0, Number(row[id]) || 0), 0);
-            if (actualDelta > 0) {
-              if (otherSum > 1e-9) {
-                const takeFactor = Math.max(0, (otherSum - actualDelta) / otherSum);
-                for (const oid of others) row[oid] = Math.max(0, (row[oid] || 0) * takeFactor);
-              }
-            } else {
-              const addAmt = -actualDelta;
-              if (otherSum > 1e-9) {
-                for (const oid of others) row[oid] = Math.max(0, (row[oid] || 0) + addAmt * ((row[oid] || 0) / otherSum));
-              } else {
-                const eq = addAmt / others.length;
-                for (const oid of others) row[oid] = eq;
-              }
-            }
-            row[targetPid] = nextVal;
-            const totalRow = simPartyIds.reduce((a, id) => a + Math.max(0, Number(row[id]) || 0), 0);
-            if (totalRow > 1e-9 && Math.abs(totalRow - 100) > 1e-5) {
-              const norm = 100 / totalRow;
-              for (const id of simPartyIds) row[id] = Math.max(0, (row[id] || 0) * norm);
-            }
+        const partyDeltas = {};
+        let hasDelta = false;
+        for (const rule of activeRules) {
+          if (!rule.regionSet.has(regName) || !rule.tierSet.has(tierId)) continue;
+          partyDeltas[rule.partyId] = (partyDeltas[rule.partyId] || 0) + rule.delta;
+          hasDelta = true;
+          if (ruleStats[rule.id]) {
+            ruleStats[rule.id].affectedDistricts += 1;
+            ruleStats[rule.id].affectedProvs.add(prov.id);
           }
+        }
 
-          dr.swingStudioDelta = (row[targetPid] || 0) - cur;
-          dr.ranked = activeParties.map((p) => ({
-            id: p.id,
-            val: row[p.id] || 0,
-            base: dr.effBase[p.id] || 0,
-            diff: (row[p.id] || 0) - (dr.effBase[p.id] || 0),
-          })).sort((a, b) => b.val - a.val);
-          dr.winnerId = dr.ranked[0].id;
-          dr.flipped = dr.winnerId !== dr.baseWinnerId;
+        if (hasDelta && applySwingRuleDeltasToDistrictRow(row, simPartyIds, partyDeltas)) {
           affectedDistricts += 1;
-          distChangedInProv = true;
           provTouched = true;
-        } else {
-          dr.swingStudioDelta = 0;
         }
 
-        const postVal = targetPid ? (dr.simVotes[targetPid] || 0) : 0;
-        if (regAcc) regAcc.postSum += (postVal / 100) * dv;
-        if (tierAccum[tierId]) tierAccum[tierId].postSum += (postVal / 100) * dv;
-
+        distMatrix[dist.id] = row;
         distVoteTotal += dv;
-        for (const p of activeParties) {
-          weightedSums[p.id] += ((dr.simVotes[p.id] || 0) / 100) * dv;
+        for (const pid of simPartyIds) {
+          weightedSums[pid] += ((row[pid] || 0) / 100) * dv;
         }
       }
 
-      if (distChangedInProv && provRes) {
-        dSim.districtWinnersCount = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
-        dSim.flippedDistricts = [];
-        for (const dist of dSim.districts) {
-          const dr = dSim.districtResults[dist.id];
-          if (!dr) continue;
-          dSim.districtWinnersCount[dr.winnerId] = (dSim.districtWinnersCount[dr.winnerId] || 0) + 1;
-          if (dr.flipped) dSim.flippedDistricts.push(dist.id);
-        }
-        if (distVoteTotal > 1e-9) {
-          if (!provRes.preSwingSimVotes) provRes.preSwingSimVotes = { ...provRes.simVotes };
-          for (const p of simParties) {
-            const pct = (weightedSums[p.id] / distVoteTotal) * 100;
-            provRes.simVotes[p.id] = pct;
-            if (dSim.weightedProvinceCheck) dSim.weightedProvinceCheck[p.id] = pct;
-          }
-          for (const pid of njlPartnerIds) {
-            provRes.simVotes[pid] = 0;
-            if (dSim.weightedProvinceCheck) dSim.weightedProvinceCheck[pid] = 0;
-          }
-          provRes.ranked = activeParties.map((p) => ({
-            id: p.id,
-            val: provRes.simVotes[p.id] || 0,
-            base: provRes.effBase[p.id] || 0,
-            diff: (provRes.simVotes[p.id] || 0) - (provRes.effBase[p.id] || 0),
-          })).sort((a, b) => b.val - a.val);
-          provRes.winnerId = provRes.ranked[0].id;
-          provRes.flipped = provRes.winnerId !== provRes.baseWinnerId;
-        }
+      preBalDistMatrixByProv[prov.id] = distMatrix;
+      preDistVotesByProv[prov.id] = preDistMap;
+
+      const provRawRow = {};
+      if (distVoteTotal > 1e-9) {
+        for (const p of simParties) provRawRow[p.id] = (weightedSums[p.id] / distVoteTotal) * 100;
+      } else {
+        for (const p of simParties) provRawRow[p.id] = baseProvRow[p.id] || 0;
       }
+      for (const pid of njlPartnerIds) provRawRow[pid] = 0;
+      preBalProvMatrix[prov.id] = provRawRow;
+    } else {
+      const provRawRow = { ...baseProvRow };
+      for (const pid of njlPartnerIds) provRawRow[pid] = 0;
+      preBalProvMatrix[prov.id] = provRawRow;
+    }
+
+    totalPreBalVotes += prov.votes;
+    for (const pid of simPartyIds) {
+      preBalNatSums[pid] += ((preBalProvMatrix[prov.id][pid] || 0) / 100) * prov.votes;
     }
 
     if (provTouched) affectedProvinces += 1;
   }
 
-  let updatedWeightedNational = weightedNational;
-  let updatedProvinceWinnersCount = null;
-  let updatedFlippedProvinces = null;
-  let updatedNatDistWinners = null;
-  let updatedTotalFlippedDist = null;
-  let updatedTotalWeightedVotes = null;
+  const preNationalByParty = Object.fromEntries(
+    simPartyIds.map((id) => [id, totalPreVotes > 0 ? (preNatSums[id] / totalPreVotes) * 100 : 0])
+  );
+  const preBalanceNationalByParty = Object.fromEntries(
+    simPartyIds.map((id) => [id, totalPreBalVotes > 0 ? (preBalNatSums[id] / totalPreBalVotes) * 100 : 0])
+  );
 
-  if (active && affectedDistricts > 0) {
-    const wSums = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-    updatedProvinceWinnersCount = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-    updatedFlippedProvinces = [];
-    for (const prov of PROVINCES) {
-      const r = provinceResults[prov.id];
-      if (!r) continue;
-      updatedProvinceWinnersCount[r.winnerId] = (updatedProvinceWinnersCount[r.winnerId] || 0) + 1;
-      if (r.flipped) updatedFlippedProvinces.push(prov.id);
-      for (const p of activeParties) {
-        wSums[p.id] += ((r.simVotes[p.id] || 0) / 100) * prov.votes;
+  return {
+    hasShifts: affectedDistricts > 0,
+    preBalProvMatrix,
+    preBalDistMatrixByProv,
+    preDistVotesByProv,
+    preProvVotesById,
+    preNationalByParty,
+    preBalanceNationalByParty,
+    affectedDistricts,
+    affectedProvinces,
+    ruleStats,
+    primaryPartyId,
+  };
+}
+
+function rebalanceDistrictSimToProvince(
+  dSim,
+  preBalDistMatrix,
+  preDistVotes,
+  provSimVotes,
+  primaryPartyId,
+  districtUncertainty,
+  simSeed,
+  simParties,
+  activeParties,
+  allianceUnits,
+  simPartyIds,
+  njlPartnerIds
+) {
+  if (!dSim || !Array.isArray(dSim.districts) || !dSim.districtResults) return;
+  const districts = dSim.districts;
+  let balancedMatrix = {};
+  let ipfStage1Iterations = dSim.ipfStage1Iterations || 0;
+  let ipfStage2Iterations = dSim.ipfStage2Iterations || 0;
+  let ipfMaxErrPct = dSim.ipfMaxErrPct || 0;
+
+  if (dSim.isPlaceholder && districtUncertainty === 0) {
+    for (const dist of districts) {
+      balancedMatrix[dist.id] = { ...provSimVotes };
+    }
+  } else if (districtUncertainty > 0) {
+    const distSeed = ((simSeed >>> 0) ^ Math.imul(dSim.provId + 17, 2654435761)) >>> 0;
+    const distRng = createMulberry32(distSeed);
+    const unc = applyAllianceUncertainty(districts, preBalDistMatrix, allianceUnits, provSimVotes, districtUncertainty, distRng, true, 35, 0.002);
+    balancedMatrix = unc.result;
+    ipfStage1Iterations = Math.max(ipfStage1Iterations, unc.stage1Iterations);
+    ipfStage2Iterations = Math.max(ipfStage2Iterations, unc.stage2Iterations);
+    ipfMaxErrPct = Math.max(ipfMaxErrPct, unc.maxErrPct);
+  } else {
+    const dIpf = applyIPFMatrixForRegions(preBalDistMatrix, districts, simPartyIds, provSimVotes, null, 35, 0.002);
+    balancedMatrix = dIpf.result;
+    ipfStage1Iterations = Math.max(ipfStage1Iterations, dIpf.iterations);
+    ipfMaxErrPct = Math.max(ipfMaxErrPct, dIpf.maxErrPct);
+  }
+
+  const districtWinnersCount = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
+  const weightedVoteSums = Object.fromEntries(activeParties.map((p) => [p.id, 0]));
+  const flippedDistricts = [];
+  let totalVotes = 0;
+
+  for (const dist of districts) {
+    const dr = dSim.districtResults[dist.id];
+    if (!dr) continue;
+    const simVotes = balancedMatrix[dist.id] || { ...provSimVotes };
+    for (const pid of njlPartnerIds) simVotes[pid] = 0;
+    const preVotes = preDistVotes ? preDistVotes[dist.id] : null;
+    if (preVotes) dr.preSwingSimVotes = preVotes;
+    dr.simVotes = simVotes;
+    dr.swingStudioDelta =
+      primaryPartyId && preVotes ? (simVotes[primaryPartyId] || 0) - (preVotes[primaryPartyId] || 0) : 0;
+
+    totalVotes += dist.votes;
+    for (const p of simParties) {
+      weightedVoteSums[p.id] += ((simVotes[p.id] || 0) / 100) * dist.votes;
+    }
+
+    dr.ranked = activeParties.map((p) => ({
+      id: p.id,
+      val: simVotes[p.id] || 0,
+      base: dr.effBase[p.id] || 0,
+      diff: (simVotes[p.id] || 0) - (dr.effBase[p.id] || 0),
+    })).sort((a, b) => b.val - a.val);
+    dr.winnerId = dr.ranked[0].id;
+    dr.flipped = dr.winnerId !== dr.baseWinnerId;
+
+    districtWinnersCount[dr.winnerId] = (districtWinnersCount[dr.winnerId] || 0) + 1;
+    if (dr.flipped) flippedDistricts.push(dist.id);
+  }
+
+  const weightedProvinceCheck = {};
+  for (const p of activeParties) {
+    weightedProvinceCheck[p.id] = totalVotes > 0 ? (weightedVoteSums[p.id] / totalVotes) * 100 : 0;
+  }
+  for (const pid of njlPartnerIds) {
+    districtWinnersCount[pid] = 0;
+    weightedProvinceCheck[pid] = 0;
+  }
+
+  dSim.districtWinnersCount = districtWinnersCount;
+  dSim.flippedDistricts = flippedDistricts;
+  dSim.weightedProvinceCheck = weightedProvinceCheck;
+  dSim.ipfStage1Iterations = ipfStage1Iterations;
+  dSim.ipfStage2Iterations = ipfStage2Iterations;
+  dSim.ipfIterations = ipfStage1Iterations + ipfStage2Iterations;
+  dSim.ipfMaxErrPct = ipfMaxErrPct;
+}
+
+function buildSwingStudioSummary({ ruleMeta, preSwing, districtDemos, weightedNational }) {
+  const { regions, tiers, activeRules, active, primaryPartyId } = ruleMeta;
+  const regAccum = Object.fromEntries(regions.map((r) => [r, { distCount: 0, provCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
+  const tierAccum = Object.fromEntries(tiers.map((t) => [t.id, { distCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
+
+  for (const prov of PROVINCES) {
+    const regName = prov.region || 'Marmara';
+    const regAcc = regAccum[regName];
+    if (regAcc) regAcc.provCount += 1;
+    const dSim = districtDemos[prov.id];
+    if (!dSim || !Array.isArray(dSim.districts) || !dSim.districtResults) continue;
+
+    for (const dist of dSim.districts) {
+      const dr = dSim.districtResults[dist.id];
+      if (!dr) continue;
+      const dv = Math.max(1, Number(dr.votes ?? dist.votes) || 1);
+      const tierId = getDistrictDemographicTierId(dist);
+      const preVal = primaryPartyId
+        ? ((dr.preSwingSimVotes ? dr.preSwingSimVotes[primaryPartyId] : dr.simVotes[primaryPartyId]) || 0)
+        : 0;
+      const postVal = primaryPartyId ? (dr.simVotes[primaryPartyId] || 0) : 0;
+
+      if (regAcc) {
+        regAcc.distCount += 1;
+        regAcc.votes += dv;
+        regAcc.preSum += (preVal / 100) * dv;
+        regAcc.postSum += (postVal / 100) * dv;
       }
-    }
-    const totSum = Object.values(wSums).reduce((a, b) => a + b, 0);
-    updatedTotalWeightedVotes = totSum;
-    updatedWeightedNational = {};
-    for (const p of activeParties) {
-      updatedWeightedNational[p.id] = totSum > 0 ? (wSums[p.id] / totSum) * 100 : 0;
-    }
-    updatedNatDistWinners = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
-    updatedTotalFlippedDist = 0;
-    for (const dSim of Object.values(districtDemos)) {
-      if (!dSim) continue;
-      updatedTotalFlippedDist += dSim.flippedDistricts ? dSim.flippedDistricts.length : 0;
-      for (const p of PARTIES) {
-        updatedNatDistWinners[p.id] += dSim.districtWinnersCount?.[p.id] || 0;
+      if (tierAccum[tierId]) {
+        tierAccum[tierId].distCount += 1;
+        tierAccum[tierId].votes += dv;
+        tierAccum[tierId].preSum += (preVal / 100) * dv;
+        tierAccum[tierId].postSum += (postVal / 100) * dv;
       }
     }
   }
 
-  const postSwingNationalPct = targetPid ? (updatedWeightedNational[targetPid] || 0) : 0;
+  const preByParty = preSwing ? preSwing.preNationalByParty : weightedNational;
+  const preBalByParty = preSwing ? preSwing.preBalanceNationalByParty : weightedNational;
+  const touchedParties = [...new Set(activeRules.map((r) => r.partyId))];
+  const byParty = touchedParties.map((pid) => {
+    const prePct = preByParty[pid] || 0;
+    const preBalPct = preBalByParty[pid] || prePct;
+    const postPct = weightedNational[pid] || 0;
+    return {
+      partyId: pid,
+      prePct,
+      preBalPct,
+      postPct,
+      preBalanceDeltaPct: preBalPct - prePct,
+      deltaPct: postPct - prePct,
+    };
+  });
+  const preSwingNationalPct = primaryPartyId ? (preByParty[primaryPartyId] || 0) : 0;
+  const postSwingNationalPct = primaryPartyId ? (weightedNational[primaryPartyId] || 0) : 0;
 
   return {
-    updatedWeightedNational,
-    updatedProvinceWinnersCount,
-    updatedFlippedProvinces,
-    updatedNatDistWinners,
-    updatedTotalFlippedDist,
-    updatedTotalWeightedVotes,
-    summary: {
-      active,
-      targetPartyId: targetPid,
-      affectedDistricts,
-      affectedProvinces,
-      preSwingNationalPct,
-      postSwingNationalPct,
-      deltaNationalPct: postSwingNationalPct - preSwingNationalPct,
-      regionSwings: { ...regSwings },
-      demoSwings: { ...demoSwings },
-      byRegion: regions.map((r) => {
-        const a = regAccum[r];
-        const pre = a.votes > 0 ? (a.preSum / a.votes) * 100 : 0;
-        const post = a.votes > 0 ? (a.postSum / a.votes) * 100 : 0;
-        return {
-          region: r,
-          swingPct: Number(regSwings[r]) || 0,
-          distCount: a.distCount,
-          provCount: a.provCount,
-          votes: a.votes,
-          prePct: pre,
-          postPct: post,
-          netDelta: post - pre,
-        };
-      }),
-      byTier: tiers.map((t) => {
-        const a = tierAccum[t.id];
-        const pre = a.votes > 0 ? (a.preSum / a.votes) * 100 : 0;
-        const post = a.votes > 0 ? (a.postSum / a.votes) * 100 : 0;
-        return {
-          id: t.id,
-          label: t.label,
-          desc: t.desc,
-          swingPct: Number(demoSwings[t.id]) || 0,
-          distCount: a.distCount,
-          votes: a.votes,
-          prePct: pre,
-          postPct: post,
-          netDelta: post - pre,
-        };
-      }),
-    },
+    active: active && Boolean(preSwing?.hasShifts),
+    balancedAfterRules: Boolean(preSwing?.hasShifts && state.ipfEnabled),
+    ruleCount: activeRules.length,
+    targetPartyId: primaryPartyId,
+    affectedDistricts: preSwing ? preSwing.affectedDistricts : 0,
+    affectedProvinces: preSwing ? preSwing.affectedProvinces : 0,
+    preSwingNationalPct,
+    postSwingNationalPct,
+    deltaNationalPct: postSwingNationalPct - preSwingNationalPct,
+    byParty,
+    byRule: activeRules.map((r) => ({
+      id: r.id,
+      partyId: r.partyId,
+      delta: r.delta,
+      affectedDistricts: preSwing?.ruleStats?.[r.id]?.affectedDistricts || 0,
+      affectedProvinces: preSwing?.ruleStats?.[r.id]?.affectedProvs?.size || 0,
+    })),
+    byRegion: regions.map((r) => {
+      const a = regAccum[r];
+      const pre = a.votes > 0 ? (a.preSum / a.votes) * 100 : 0;
+      const post = a.votes > 0 ? (a.postSum / a.votes) * 100 : 0;
+      return {
+        region: r,
+        swingPct: 0,
+        distCount: a.distCount,
+        provCount: a.provCount,
+        votes: a.votes,
+        prePct: pre,
+        postPct: post,
+        netDelta: post - pre,
+      };
+    }),
+    byTier: tiers.map((t) => {
+      const a = tierAccum[t.id];
+      const pre = a.votes > 0 ? (a.preSum / a.votes) * 100 : 0;
+      const post = a.votes > 0 ? (a.postSum / a.votes) * 100 : 0;
+      return {
+        id: t.id,
+        label: t.label,
+        desc: t.desc,
+        swingPct: 0,
+        distCount: a.distCount,
+        votes: a.votes,
+        prePct: pre,
+        postPct: post,
+        netDelta: post - pre,
+      };
+    }),
   };
 }
 
@@ -5855,13 +6004,74 @@ function runSimulationCore(njlPlansInput = null) {
     provDropPoolByProv[prov.id] = layerResults.reduce((a, lr) => a + lr.share * (lr.dropPoolByProv[prov.id] || 0), 0);
   }
 
-  // 5. İl belirsizliği birleşik sonuca uygulanır: ittifaklar arası -> ittifak içi (+ IPF)
+  // 5. Bölge & Demografi Kuralları (Dengeleme Öncesi) -> İl Belirsizliği + IPF -> İlçe Belirsizliği + IPF
   const allianceUnits = buildAllianceUncertaintyUnits(simPartyIds, state.alliances);
-  let rawProvinceMatrix = provMashupMatrix;
+  const allDistData = getProvinceDistrictsDataMap();
+  const swingRuleMeta = getActiveSimSwingRules(simPartyIds, njlActivePartnerMap);
+
+  // 5A. Eğer Bölge & Demografi kuralları aktifse, önce dengeleme öncesi ilçe sonuçlarını üret,
+  //     kuralları bu sonuçlara uygula ve ham il ortalamalarını hesapla (dengeleme hemen ardından yapılır).
+  const districtDemos = {};
+  let preSwing = null;
+  let provMatrixForBalance = provMashupMatrix;
+
+  if (swingRuleMeta.active && allDistData) {
+    for (const provKey of Object.keys(allDistData)) {
+      const pidNum = Number(provKey);
+      const baseProvVotes = provMashupMatrix[pidNum];
+      if (!baseProvVotes) continue;
+      const dSim = computeDistrictSimulation(
+        pidNum,
+        baseProvVotes,
+        layerResults,
+        0,
+        state.simSeed,
+        simParties,
+        allianceUnits,
+        allPartyIds
+      );
+      if (dSim) {
+        if (hasNjlActivePartners) {
+          for (const pid of njlPartnerIds) {
+            dSim.districtWinnersCount[pid] = 0;
+            if (dSim.weightedProvinceCheck) dSim.weightedProvinceCheck[pid] = 0;
+          }
+          for (const d of dSim.districts || []) {
+            const dr = dSim.districtResults[d.id];
+            if (!dr) continue;
+            for (const pid of njlPartnerIds) {
+              dr.simVotes[pid] = 0;
+              dr.effBase[pid] = 0;
+              if (!dr.ranked.some((r) => r.id === pid)) {
+                dr.ranked.push({ id: pid, val: 0, base: 0, diff: 0 });
+              }
+            }
+          }
+        }
+        districtDemos[pidNum] = dSim;
+      }
+    }
+
+    preSwing = applyRegionalSwingsPreBalance({
+      ruleMeta: swingRuleMeta,
+      simParties,
+      simPartyIds,
+      provMashupMatrix,
+      districtDemos,
+      njlPartnerIds,
+    });
+    if (preSwing.hasShifts) {
+      provMatrixForBalance = preSwing.preBalProvMatrix;
+    }
+  }
+  const swingPreApplied = Boolean(preSwing && preSwing.hasShifts);
+
+  // 5B. İl belirsizliği ve ulusal IPF dengelemesi (Bölge & Demografi kuralları eklendikten sonra)
+  let rawProvinceMatrix = provMatrixForBalance;
   if (state.uncertaintyProvince > 0) {
     const unc = applyAllianceUncertainty(
       PROVINCES,
-      provMashupMatrix,
+      provMatrixForBalance,
       allianceUnits,
       sampledNational,
       state.uncertaintyProvince,
@@ -5874,6 +6084,22 @@ function runSimulationCore(njlPlansInput = null) {
     ipfStage1Iterations = Math.max(ipfStage1Iterations, unc.stage1Iterations);
     ipfStage2Iterations = Math.max(ipfStage2Iterations, unc.stage2Iterations);
     ipfMaxErrPct = Math.max(ipfMaxErrPct, unc.maxErrPct);
+  } else if (swingPreApplied && state.ipfEnabled) {
+    const swingIpf = applyIPFMatrixForRegions(
+      provMatrixForBalance,
+      PROVINCES,
+      simPartyIds,
+      sampledNational,
+      null,
+      45,
+      0.002
+    );
+    rawProvinceMatrix = swingIpf.result;
+    for (const prov of PROVINCES) {
+      for (const pid of njlPartnerIds) rawProvinceMatrix[prov.id][pid] = 0;
+    }
+    ipfStage1Iterations = Math.max(ipfStage1Iterations, swingIpf.iterations);
+    ipfMaxErrPct = Math.max(ipfMaxErrPct, swingIpf.maxErrPct);
   }
   const ipfIterations = ipfStage1Iterations + ipfStage2Iterations;
 
@@ -5928,6 +6154,7 @@ function runSimulationCore(njlPlansInput = null) {
       province: prov,
       effBase: provEffBaseById[prov.id],
       simVotes,
+      preSwingSimVotes: swingPreApplied ? preSwing.preProvVotesById[prov.id] : null,
       softVotes: softRow,
       sharpVotes: sharpRow,
       mashupVotes: mashupRow,
@@ -5965,21 +6192,39 @@ function runSimulationCore(njlPlansInput = null) {
     weightedNational[p.id] = totalWeightedSum > 0 ? (weightedVoteSums[p.id] / totalWeightedSum) * 100 : 0;
   }
 
-  // 5. Tüm Türkiye İlçe Simülasyonu (81 İl · 973 İlçe · İl sonucuna IPF ile uyumlu)
-  const districtDemos = {};
+  // 5C. Tüm Türkiye İlçe Simülasyonu (81 İl · 973 İlçe · Dengelenmiş il sonucuna IPF ile uyumlu)
   let nationalDistWinners = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
   let totalDistrictsCount = 0;
   let totalFlippedDistricts = 0;
   let realDataProvincesCount = 0;
   let placeholderProvincesCount = 0;
 
-  const allDistData = getProvinceDistrictsDataMap();
   if (allDistData) {
     for (const provKey of Object.keys(allDistData)) {
       const pidNum = Number(provKey);
       const provRes = provinceResults[pidNum];
-      if (provRes) {
-        const dSim = computeDistrictSimulation(
+      if (!provRes) continue;
+
+      let dSim = districtDemos[pidNum] || null;
+      if (swingRuleMeta.active && dSim) {
+        if (swingPreApplied && preSwing.preBalDistMatrixByProv[pidNum]) {
+          rebalanceDistrictSimToProvince(
+            dSim,
+            preSwing.preBalDistMatrixByProv[pidNum],
+            preSwing.preDistVotesByProv[pidNum],
+            provRes.simVotes,
+            swingRuleMeta.primaryPartyId,
+            state.uncertaintyDistrict,
+            state.simSeed,
+            simParties,
+            activeParties,
+            allianceUnits,
+            simPartyIds,
+            njlPartnerIds
+          );
+        }
+      } else {
+        dSim = computeDistrictSimulation(
           pidNum,
           provRes.simVotes,
           layerResults,
@@ -5989,57 +6234,44 @@ function runSimulationCore(njlPlansInput = null) {
           allianceUnits,
           allPartyIds
         );
-        if (dSim) {
-          if (hasNjlActivePartners) {
+        if (dSim && hasNjlActivePartners) {
+          for (const pid of njlPartnerIds) {
+            dSim.districtWinnersCount[pid] = 0;
+            if (dSim.weightedProvinceCheck) dSim.weightedProvinceCheck[pid] = 0;
+          }
+          for (const d of dSim.districts || []) {
+            const dr = dSim.districtResults[d.id];
+            if (!dr) continue;
             for (const pid of njlPartnerIds) {
-              dSim.districtWinnersCount[pid] = 0;
-              if (dSim.weightedProvinceCheck) dSim.weightedProvinceCheck[pid] = 0;
-            }
-            for (const d of dSim.districts || []) {
-              const dr = dSim.districtResults[d.id];
-              if (!dr) continue;
-              for (const pid of njlPartnerIds) {
-                dr.simVotes[pid] = 0;
-                dr.effBase[pid] = 0;
-                if (!dr.ranked.some((r) => r.id === pid)) {
-                  dr.ranked.push({ id: pid, val: 0, base: 0, diff: 0 });
-                }
+              dr.simVotes[pid] = 0;
+              dr.effBase[pid] = 0;
+              if (!dr.ranked.some((r) => r.id === pid)) {
+                dr.ranked.push({ id: pid, val: 0, base: 0, diff: 0 });
               }
             }
           }
-          districtDemos[pidNum] = dSim;
-          totalDistrictsCount += dSim.districts.length;
-          totalFlippedDistricts += dSim.flippedDistricts.length;
-          if (dSim.isPlaceholder) placeholderProvincesCount += 1;
-          else realDataProvincesCount += 1;
-          for (const p of PARTIES) {
-            nationalDistWinners[p.id] += dSim.districtWinnersCount[p.id] || 0;
-          }
+        }
+      }
+
+      if (dSim) {
+        districtDemos[pidNum] = dSim;
+        totalDistrictsCount += dSim.districts.length;
+        totalFlippedDistricts += dSim.flippedDistricts.length;
+        if (dSim.isPlaceholder) placeholderProvincesCount += 1;
+        else realDataProvincesCount += 1;
+        for (const p of PARTIES) {
+          nationalDistWinners[p.id] += dSim.districtWinnersCount[p.id] || 0;
         }
       }
     }
   }
 
-  // 5B. Bölge & Demografi Kayma Stüdyosu (7 coğrafi bölge + 3 ilçe kademesi, 973 ilçeden 81 ile ağırlıklı yansır)
-  const swingStep = applyRegionalAndDemographicSwings({
-    simParties,
-    simPartyIds,
-    activeParties,
-    provinceResults,
+  const swingStudioSummary = buildSwingStudioSummary({
+    ruleMeta: swingRuleMeta,
+    preSwing,
     districtDemos,
-    njlPartnerIds,
-    njlActivePartnerMap,
     weightedNational,
   });
-  const swingStudioSummary = swingStep.summary;
-  if (swingStudioSummary.active && swingStudioSummary.affectedDistricts > 0) {
-    weightedNational = swingStep.updatedWeightedNational;
-    if (swingStep.updatedProvinceWinnersCount) provinceWinnersCount = swingStep.updatedProvinceWinnersCount;
-    if (swingStep.updatedFlippedProvinces) flippedProvinces = swingStep.updatedFlippedProvinces;
-    if (swingStep.updatedNatDistWinners) nationalDistWinners = swingStep.updatedNatDistWinners;
-    if (swingStep.updatedTotalFlippedDist !== null) totalFlippedDistricts = swingStep.updatedTotalFlippedDist;
-    if (swingStep.updatedTotalWeightedVotes !== null) totalWeightedSum = swingStep.updatedTotalWeightedVotes;
-  }
 
   const nationalJointPlans = njlPlansInput || computeNationalJointListPlans();
 

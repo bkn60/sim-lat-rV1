@@ -93,7 +93,7 @@ const state = {
   uncertaintyNational: 0, // Ulusal belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik)
   uncertaintyProvince: 0, // İl bazlı belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik)
   uncertaintyDistrict: 0, // İlçe bazlı belirsizlik katsayısı (0: değişim yok .. 100: mutlak rastgelelik · 81 İl / 973 İlçe)
-  mapLevel: 'province',   // 'province' (81 İl) | 'district' (973 İlçe Türkiye Geneli)
+  mapLevel: 'province',   // 'region' (7 Bölge) | 'province' (81 İl) | 'district' (973 İlçe Türkiye Geneli)
   zoomedProvinceId: null, // Ana haritada tıklanarak yakınlaşılan il ID'si (yalnızca o ilin ilçeleri görünür)
   showProvinceDistrictPanel: true, // Seçili ilin ilçe verileri ve tablosu panelini göster
   selectedRegionId: null,          // Çoklu bölgeli illerde seçili seçim bölgesi ID'si (örn. '34-1')
@@ -114,22 +114,33 @@ const state = {
   mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
   mapRegionFocus: 'all',  // 'all' | coğrafi bölge adı (Bölgesel Bakış odak filtresi)
   regionSideView: false,  // Bölge odaklandığında yan panelde bölge sonucunu göster
-  seatDotSize: 'md',      // 'off' | 'sm' | 'md' | 'lg'
+  seatDotSize: 'lg',      // 'off' | 'sm' | 'md' | 'lg'
   showLabels: false,
   mbTab: 'assigned',      // 'assigned' | 'deducted'
   mbPartyFilter: 'all',
   tableSearch: '',
   tableFilter: 'all',
+  tableEntityMode: 'party', // 'party' | 'alliance'
   baseSeats: null,
   sim: null,
   simHasRun: false, // Simüle Et'e en az bir kez basıldı mı
   simDirty: true,   // Ayarlar son hesaplamadan sonra değişti mi
   simCoalitionPartyIds: null, // Simülasyon içi koalisyon kurucuda seçili partiler (null -> lider parti)
-  simCoalitionOpen: true,     // Koalisyon kurucu kartı açık/kapalı
-  simSwingStudioOpen: true,   // Bölge & Demografi Kayma + D'Hondt Vekil Yarışı stüdyosu açık/kapalı
-  simSwingPartyId: 'chp',     // Bölge ve demografi dalgası uygulanacak hedef parti
-  simRegionSwings: createDefaultRegionSwings(), // 7 coğrafi bölge %p kayma (-15..+15)
-  simDemoSwings: createDefaultDemoSwings(),     // 3 ilçe demografi/kentleşme kademesi %p kayma (-15..+15)
+  simCoalitionOpen: false,    // Koalisyon kurucu kartı açık/kapalı
+  simSwingStudioOpen: false,  // Bölge & Demografi Stüdyosu açık/kapalı
+  simSeatBattlesOpen: false,  // D'Hondt Koltuk Yarışları açık/kapalı
+  sidebarDrawersOpen: {
+    turnout: false,
+    uncertainty: false,
+    alliances: false,
+    baseMerge: false,
+    jointLists: false,
+  },
+  simSwingRules: [],          // [{ id, partyId, regions: [...], tiers: [...], delta: 0, enabled: true }]
+  nextSimSwingRuleSeq: 1,
+  simSwingPartyId: 'chp',     // (geriye uyumluluk)
+  simRegionSwings: createDefaultRegionSwings(), // (geriye uyumluluk)
+  simDemoSwings: createDefaultDemoSwings(),     // (geriye uyumluluk)
   simBattlePartyFilter: 'all',  // D'Hondt yarışlarında parti filtresi
   simBattleRegionFilter: 'all', // D'Hondt yarışlarında 7 bölge filtresi
   simBattleCloseOnly: false,    // Sadece kritik marjlar (<1.5 %p)

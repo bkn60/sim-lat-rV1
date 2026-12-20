@@ -786,6 +786,17 @@ function renderMcMapSidePanel(results) {
       });
     });
 
+    panel.querySelectorAll('[data-mc-side-entity-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mcUiState.entityViewMode = btn.getAttribute('data-mc-side-entity-view') === 'alliance' ? 'alliance' : 'party';
+        renderMcMapSidePanel(results);
+        renderMcMapBottomSection(results);
+        if ((mcUiState.activeTab === 'provinces' || mcUiState.activeTab === 'districts') && typeof renderMcTabsOnly === 'function') {
+          renderMcTabsOnly();
+        }
+      });
+    });
+
     const rowAttr = scope === 'district' ? 'data-mc-side-dist-cb-cand' : 'data-mc-side-prov-cb-cand';
     panel.querySelectorAll(`[${rowAttr}]`).forEach((tr) => {
       tr.addEventListener('click', () => {
@@ -805,7 +816,27 @@ function renderMcMapSidePanel(results) {
   if (showDist) {
     if (mcUiState.selectedDistrictIdx >= results.districts.length) mcUiState.selectedDistrictIdx = 0;
     const sel = results.districts[mcUiState.selectedDistrictIdx] || results.districts[0];
-    if (mcUiState.selectedDistPartyIdx >= results.parties.length) mcUiState.selectedDistPartyIdx = 0;
+    const distEv = typeof getMcEntityViewForItem === 'function'
+      ? getMcEntityViewForItem(results, sel, 'district')
+      : {
+          isAllianceMode: false,
+          entities: results.parties,
+          stats: sel.partyStats,
+          firstVoteProb: sel.firstVoteProb,
+          flipProb: sel.flipProb,
+          expectedMargin: sel.expectedMargin,
+        };
+    const isAllMode = distEv.isAllianceMode;
+    if (isAllMode) {
+      if (mcUiState.selectedDistBlockIdx >= distEv.entities.length) mcUiState.selectedDistBlockIdx = 0;
+    } else if (mcUiState.selectedDistPartyIdx >= results.parties.length) {
+      mcUiState.selectedDistPartyIdx = 0;
+    }
+    const activeDistEntityIdx = isAllMode ? mcUiState.selectedDistBlockIdx : mcUiState.selectedDistPartyIdx;
+    const selEntities = distEv.stats
+      .map((st, eIdx) => ({ meta: distEv.entities[eIdx], st, firstProb: distEv.firstVoteProb[eIdx] || 0 }))
+      .filter((x) => x.meta && x.st && x.st.max > 0.05)
+      .sort((a, b) => b.st.mean - a.st.mean);
     const selParties = sel.partyStats
       .map((st, pIdx) => ({ meta: results.parties[pIdx], st, firstProb: sel.firstVoteProb[pIdx] }))
       .filter((x) => x.st.max > 0.05)
@@ -922,6 +953,10 @@ function renderMcMapSidePanel(results) {
       return;
     }
 
+    const entitySwitchHtml = typeof renderMcEntityViewSwitch === 'function'
+      ? renderMcEntityViewSwitch(true, 'data-mc-side-entity-view')
+      : '';
+
     panel.innerHTML = `
       <div class="space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
@@ -932,7 +967,7 @@ function renderMcMapSidePanel(results) {
               <span class="text-xs font-semibold text-slate-500">(${sel.plate} ${mcEsc(sel.provName)})</span>
             </div>
             <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-              Seçmen ağırlığı: ${mcInt(sel.votes)} · 2023'ten değişim: ${mcProb(sel.flipProb)} · Ort. fark: ${mcNum(sel.expectedMargin, 1)}p
+              Seçmen ağırlığı: ${mcInt(sel.votes)} · 2023'ten değişim: ${mcProb(distEv.flipProb)} · Ort. fark: ${mcNum(distEv.expectedMargin, 1)}p
             </p>
           </div>
           <button type="button" id="mcSideBackToProvBtn" data-prov-idx="${sel.provIdx}" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 transition shrink-0">
@@ -940,7 +975,10 @@ function renderMcMapSidePanel(results) {
           </button>
         </div>
 
-        ${hasPres ? `<div class="flex items-center justify-between gap-2">${renderSideElectionBar()}</div>` : ''}
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          ${renderSideElectionBar() || '<span></span>'}
+          ${entitySwitchHtml}
+        </div>
 
         ${provDists.length > 1 ? `
           <div class="flex items-center gap-2 text-[11px]">
@@ -955,26 +993,29 @@ function renderMcMapSidePanel(results) {
           <table class="w-full text-[11.5px] text-left border-collapse tabular-nums">
             <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
               <tr>
-                <th class="py-1.5 px-2.5">Parti</th>
+                <th class="py-1.5 px-2.5">${isAllMode ? 'İttifak' : 'Parti'}</th>
                 <th class="py-1.5 px-2 text-right">Oy Ort ± SS</th>
                 <th class="py-1.5 px-2 text-right">Medyan (P5–P95)</th>
                 <th class="py-1.5 px-2 text-center">1. %</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${selParties.map(({ meta, st, firstProb }) => `
-                <tr data-mc-side-dist-party="${meta.idx}" class="cursor-pointer ${meta.idx === mcUiState.selectedDistPartyIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
-                  <td class="py-1.5 px-2.5 font-bold text-slate-900">
-                    <span class="inline-flex items-center gap-1">
-                      <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
-                      <span>${mcEsc(meta.short)}</span>
-                    </span>
-                  </td>
-                  <td class="py-1.5 px-2 text-right">${mcPct(st.mean)} <span class="text-slate-400">±${mcNum(st.sd, 1)}</span></td>
-                  <td class="py-1.5 px-2 text-right">${mcPct(st.p50)} <span class="text-slate-400">(${st.p5.toFixed(1)}–${st.p95.toFixed(1)})</span></td>
-                  <td class="py-1.5 px-2 text-center font-bold">${mcProb(firstProb)}</td>
-                </tr>
-              `).join('')}
+              ${selEntities.map(({ meta, st, firstProb }) => {
+                const tip = typeof getMcEntityTooltip === 'function' ? getMcEntityTooltip(results, meta) : meta.short;
+                return `
+                  <tr data-mc-side-dist-entity="${meta.idx}" title="${mcEsc(tip)}" class="cursor-pointer ${meta.idx === activeDistEntityIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                    <td class="py-1.5 px-2.5 font-bold text-slate-900">
+                      <span class="inline-flex items-center gap-1">
+                        <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
+                        <span>${mcEsc(meta.short)}</span>
+                      </span>
+                    </td>
+                    <td class="py-1.5 px-2 text-right">${mcPct(st.mean)} <span class="text-slate-400">±${mcNum(st.sd, 1)}</span></td>
+                    <td class="py-1.5 px-2 text-right">${mcPct(st.p50)} <span class="text-slate-400">(${st.p5.toFixed(1)}–${st.p95.toFixed(1)})</span></td>
+                    <td class="py-1.5 px-2 text-center font-bold">${mcProb(firstProb)}</td>
+                  </tr>
+                `;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -988,9 +1029,11 @@ function renderMcMapSidePanel(results) {
     document.getElementById('mcSideDistQuickSel')?.addEventListener('change', (e) => {
       handleMcMapDistrictClick(Number(e.target.value) || 0);
     });
-    panel.querySelectorAll('[data-mc-side-dist-party]').forEach((tr) => {
+    panel.querySelectorAll('[data-mc-side-dist-entity]').forEach((tr) => {
       tr.addEventListener('click', () => {
-        mcUiState.selectedDistPartyIdx = Number(tr.getAttribute('data-mc-side-dist-party')) || 0;
+        const idx = Number(tr.getAttribute('data-mc-side-dist-entity')) || 0;
+        if (isAllMode) mcUiState.selectedDistBlockIdx = idx;
+        else mcUiState.selectedDistPartyIdx = idx;
         renderMcMapSidePanel(results);
         renderMcMapBottomSection(results);
       });
@@ -1008,12 +1051,28 @@ function renderMcMapSidePanel(results) {
   const provConsts = results.constituencies.filter((c) => c.provId === provObj.id);
   const provDists = hasDists ? results.districts.filter((d) => d.provId === provObj.id) : [];
 
-  const selParties = sel.partyStats
-    .map((st, pIdx) => ({ meta: results.parties[pIdx], st, firstProb: sel.firstVoteProb[pIdx] }))
-    .filter((x) => x.st.voteStats.max > 0.05 || x.st.probAtLeast1 > 0.05)
-    .sort((a, b) => b.st.voteStats.mean - a.st.voteStats.mean);
+  const regEv = typeof getMcEntityViewForItem === 'function'
+    ? getMcEntityViewForItem(results, sel, isConst ? 'constituency' : 'province')
+    : {
+        isAllianceMode: false,
+        entities: results.parties,
+        stats: sel.partyStats,
+        firstVoteProb: sel.firstVoteProb,
+        flipProb: sel.flipProb,
+        expectedMargin: sel.expectedMargin,
+      };
+  const isAllModeReg = regEv.isAllianceMode;
+  if (isAllModeReg) {
+    if (mcUiState.selectedRegionBlockIdx >= regEv.entities.length) mcUiState.selectedRegionBlockIdx = 0;
+  } else if (mcUiState.selectedRegionPartyIdx >= results.parties.length) {
+    mcUiState.selectedRegionPartyIdx = 0;
+  }
+  const activeRegEntityIdx = isAllModeReg ? mcUiState.selectedRegionBlockIdx : mcUiState.selectedRegionPartyIdx;
+  const selEntities = regEv.stats
+    .map((st, eIdx) => ({ meta: regEv.entities[eIdx], st, firstProb: regEv.firstVoteProb[eIdx] || 0 }))
+    .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.probAtLeast1 || 0) > 0.05))
+    .sort((a, b) => (b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0));
 
-  if (mcUiState.selectedRegionPartyIdx >= results.parties.length) mcUiState.selectedRegionPartyIdx = 0;
   const provPresRow = results.presidential ? results.presidential.provPres[provObj.idx] : null;
   const isZoomedOnThisProv = mcUiState.zoomedProvId === provObj.id && mcUiState.mapLevel === 'province';
 
@@ -1139,6 +1198,10 @@ function renderMcMapSidePanel(results) {
     return;
   }
 
+  const regEntitySwitchHtml = typeof renderMcEntityViewSwitch === 'function'
+    ? renderMcEntityViewSwitch(true, 'data-mc-side-entity-view')
+    : '';
+
   panel.innerHTML = `
     <div class="space-y-3">
       <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
@@ -1148,7 +1211,7 @@ function renderMcMapSidePanel(results) {
             <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">${sel.mv} MV</span>
           </div>
           <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-            Beklenen 1.–2. farkı: ${mcNum(sel.expectedMargin, 1)} puan${!isConst ? ` · 2023'ten değişim: ${mcProb(sel.flipProb)}` : ''}
+            Beklenen 1.–2. farkı: ${mcNum(regEv.expectedMargin, 1)} puan${!isConst ? ` · 2023'ten değişim: ${mcProb(regEv.flipProb)}` : ''}
           </p>
         </div>
         ${isZoomedOnThisProv ? `
@@ -1162,7 +1225,10 @@ function renderMcMapSidePanel(results) {
         `}
       </div>
 
-      ${hasPres ? `<div class="flex items-center justify-between gap-2">${renderSideElectionBar()}</div>` : ''}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        ${renderSideElectionBar() || '<span></span>'}
+        ${regEntitySwitchHtml}
+      </div>
 
       ${(provConsts.length > 1 || provDists.length > 0) ? `
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1187,7 +1253,7 @@ function renderMcMapSidePanel(results) {
         <table class="w-full text-[11.5px] text-left border-collapse tabular-nums">
           <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
             <tr>
-              <th class="py-1.5 px-2">Parti</th>
+              <th class="py-1.5 px-2">${isAllModeReg ? 'İttifak' : 'Parti'}</th>
               <th class="py-1.5 px-1.5 text-right">Oy Med. (P5–P95)</th>
               <th class="py-1.5 px-1.5 text-center">1. %</th>
               <th class="py-1.5 px-1.5 text-right">Ort. MV</th>
@@ -1197,22 +1263,25 @@ function renderMcMapSidePanel(results) {
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
-            ${selParties.map(({ meta, st, firstProb }) => `
-              <tr data-mc-side-reg-party="${meta.idx}" class="cursor-pointer ${meta.idx === mcUiState.selectedRegionPartyIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
-                <td class="py-1.5 px-2 font-bold text-slate-900">
-                  <span class="inline-flex items-center gap-1">
-                    <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
-                    <span>${mcEsc(meta.short)}</span>
-                  </span>
-                </td>
-                <td class="py-1.5 px-1.5 text-right">${mcPct(st.voteStats.p50)} <span class="text-slate-400">(${st.voteStats.p5.toFixed(1)}–${st.voteStats.p95.toFixed(1)})</span></td>
-                <td class="py-1.5 px-1.5 text-center font-semibold">${mcProb(firstProb)}</td>
-                <td class="py-1.5 px-1.5 text-right font-bold">${mcNum(st.seatMean, 2)}</td>
-                <td class="py-1.5 px-1.5 text-center"><span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${mcToneBadgeClass(st.probAtLeast1)}">${mcProb(st.probAtLeast1)}</span></td>
-                <td class="py-1.5 px-1.5 text-center text-slate-600">${sel.mv >= 2 ? mcProb(st.probAtLeast2) : '—'}</td>
-                <td class="py-1.5 px-1.5 text-center text-slate-600">${sel.mv >= 3 ? mcProb(st.probAtLeast3) : '—'}</td>
-              </tr>
-            `).join('')}
+            ${selEntities.map(({ meta, st, firstProb }) => {
+              const tip = typeof getMcEntityTooltip === 'function' ? getMcEntityTooltip(results, meta) : meta.short;
+              return `
+                <tr data-mc-side-reg-entity="${meta.idx}" title="${mcEsc(tip)}" class="cursor-pointer ${meta.idx === activeRegEntityIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                  <td class="py-1.5 px-2 font-bold text-slate-900">
+                    <span class="inline-flex items-center gap-1">
+                      <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
+                      <span>${mcEsc(meta.short)}</span>
+                    </span>
+                  </td>
+                  <td class="py-1.5 px-1.5 text-right">${mcPct(st.voteStats.p50)} <span class="text-slate-400">(${st.voteStats.p5.toFixed(1)}–${st.voteStats.p95.toFixed(1)})</span></td>
+                  <td class="py-1.5 px-1.5 text-center font-semibold">${mcProb(firstProb)}</td>
+                  <td class="py-1.5 px-1.5 text-right font-bold">${mcNum(st.seatMean, 2)}</td>
+                  <td class="py-1.5 px-1.5 text-center"><span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${mcToneBadgeClass(st.probAtLeast1)}">${mcProb(st.probAtLeast1)}</span></td>
+                  <td class="py-1.5 px-1.5 text-center text-slate-600">${sel.mv >= 2 ? mcProb(st.probAtLeast2) : '—'}</td>
+                  <td class="py-1.5 px-1.5 text-center text-slate-600">${sel.mv >= 3 ? mcProb(st.probAtLeast3) : '—'}</td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -1252,9 +1321,11 @@ function renderMcMapSidePanel(results) {
     if (val === '') return;
     handleMcMapDistrictClick(Number(val) || 0);
   });
-  panel.querySelectorAll('[data-mc-side-reg-party]').forEach((tr) => {
+  panel.querySelectorAll('[data-mc-side-reg-entity]').forEach((tr) => {
     tr.addEventListener('click', () => {
-      mcUiState.selectedRegionPartyIdx = Number(tr.getAttribute('data-mc-side-reg-party')) || 0;
+      const idx = Number(tr.getAttribute('data-mc-side-reg-entity')) || 0;
+      if (isAllModeReg) mcUiState.selectedRegionBlockIdx = idx;
+      else mcUiState.selectedRegionPartyIdx = idx;
       renderMcMapSidePanel(results);
       renderMcMapBottomSection(results);
     });
@@ -1526,36 +1597,69 @@ function renderMcMapBottomSection(results) {
 
   // MV Modu: Sol = İl Bazlı MV İhtimalleri Grafiği | Sağ = İl veya İlçe Oy Oranı Olasılık Dağılım Grafiği
   const provConsts = results.constituencies.filter((c) => c.provId === provObj.id);
-  if (mcUiState.selectedRegionPartyIdx >= results.parties.length) mcUiState.selectedRegionPartyIdx = 0;
-  const selPartyIdx = mcUiState.selectedRegionPartyIdx;
-  const selPartyMeta = results.parties[selPartyIdx] || results.parties[0];
-  const selPartyStat = regionItem.partyStats[selPartyIdx];
+  const regEv = typeof getMcEntityViewForItem === 'function'
+    ? getMcEntityViewForItem(results, regionItem, isConst ? 'constituency' : 'province')
+    : {
+        isAllianceMode: false,
+        entities: results.parties,
+        stats: regionItem.partyStats,
+        firstVoteProb: regionItem.firstVoteProb,
+      };
+  const isAllMode = regEv.isAllianceMode;
+  const mvEntities = regEv.entities;
+  if (isAllMode) {
+    if (mcUiState.selectedRegionBlockIdx >= mvEntities.length) mcUiState.selectedRegionBlockIdx = 0;
+  } else if (mcUiState.selectedRegionPartyIdx >= mvEntities.length) {
+    mcUiState.selectedRegionPartyIdx = 0;
+  }
+  const selPartyIdx = isAllMode ? mcUiState.selectedRegionBlockIdx : mcUiState.selectedRegionPartyIdx;
+  const selPartyMeta = mvEntities[selPartyIdx] || mvEntities[0];
+  const selPartyStat = regEv.stats[selPartyIdx];
 
-  const mvCompareParties = regionItem.partyStats
-    .map((st, pIdx) => ({ meta: results.parties[pIdx], st }))
-    .filter((x) => x.st.seatMean >= 0.01 || x.st.probAtLeast1 >= 0.5)
-    .sort((a, b) => b.st.seatMean - a.st.seatMean || b.st.voteStats.mean - a.st.voteStats.mean);
+  const mvCompareParties = regEv.stats
+    .map((st, eIdx) => ({ meta: mvEntities[eIdx], st }))
+    .filter((x) => x.meta && x.st && ((x.st.seatMean || 0) >= 0.01 || (x.st.probAtLeast1 || 0) >= 0.5))
+    .sort((a, b) => (b.st.seatMean || 0) - (a.st.seatMean || 0) || (b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0));
 
-  if (showDist && mcUiState.selectedDistPartyIdx >= results.parties.length) mcUiState.selectedDistPartyIdx = 0;
-  const votePartyIdx = showDist ? mcUiState.selectedDistPartyIdx : selPartyIdx;
-  const votePartyMeta = results.parties[votePartyIdx] || results.parties[0];
-  const voteHist = showDist
-    ? buildMcRegionVoteHistogram(results, 'district', distObj.globalIdx, votePartyIdx, 22)
-    : buildMcRegionVoteHistogram(results, isConst ? 'constituency' : 'province', regionItem.idx, votePartyIdx, 22);
-  const voteStat = showDist ? distObj.partyStats[votePartyIdx] : regionItem.partyStats[votePartyIdx]?.voteStats;
-  const voteFirstProb = showDist ? (distObj.firstVoteProb[votePartyIdx] || 0) : (regionItem.firstVoteProb[votePartyIdx] || 0);
+  const distEv = showDist && typeof getMcEntityViewForItem === 'function'
+    ? getMcEntityViewForItem(results, distObj, 'district')
+    : (showDist ? {
+        isAllianceMode: false,
+        entities: results.parties,
+        stats: distObj.partyStats,
+        firstVoteProb: distObj.firstVoteProb,
+      } : null);
+  const voteEntities = showDist ? distEv.entities : mvEntities;
+  if (showDist) {
+    if (isAllMode) {
+      if (mcUiState.selectedDistBlockIdx >= voteEntities.length) mcUiState.selectedDistBlockIdx = 0;
+    } else if (mcUiState.selectedDistPartyIdx >= voteEntities.length) {
+      mcUiState.selectedDistPartyIdx = 0;
+    }
+  }
+  const votePartyIdx = showDist ? (isAllMode ? mcUiState.selectedDistBlockIdx : mcUiState.selectedDistPartyIdx) : selPartyIdx;
+  const votePartyMeta = voteEntities[votePartyIdx] || voteEntities[0];
+  const voteHist = isAllMode && typeof buildMcBlockVoteHistogram === 'function'
+    ? (showDist
+        ? buildMcBlockVoteHistogram(results, 'district', distObj.globalIdx, votePartyIdx, 22)
+        : buildMcBlockVoteHistogram(results, isConst ? 'constituency' : 'province', regionItem.idx, votePartyIdx, 22))
+    : (showDist
+        ? buildMcRegionVoteHistogram(results, 'district', distObj.globalIdx, votePartyIdx, 22)
+        : buildMcRegionVoteHistogram(results, isConst ? 'constituency' : 'province', regionItem.idx, votePartyIdx, 22));
+  const voteStat = showDist ? distEv.stats[votePartyIdx] : regEv.stats[votePartyIdx]?.voteStats;
+  const voteFirstProb = showDist ? (distEv.firstVoteProb[votePartyIdx] || 0) : (regEv.firstVoteProb[votePartyIdx] || 0);
   const voteCardTitle = showDist
     ? `${distObj.name} (${distObj.plate} ${distObj.provName}) · İlçe Oy Oranı Dağılımı`
     : `${regionItem.plate} ${regionItem.name} · ${isConst ? 'Seçim Çevresi' : 'İl'} Oy Oranı Dağılımı`;
 
-  const voteCompareParties = (showDist ? distObj.partyStats : regionItem.partyStats)
-    .map((st, pIdx) => ({
-      meta: results.parties[pIdx],
+  const voteCompareParties = (showDist ? distEv.stats : regEv.stats)
+    .map((st, eIdx) => ({
+      meta: voteEntities[eIdx],
       vStat: showDist ? st : st?.voteStats,
       seatProb: showDist ? 0 : (st?.probAtLeast1 || 0),
-      firstProb: showDist ? (distObj.firstVoteProb[pIdx] || 0) : (regionItem.firstVoteProb[pIdx] || 0),
+      firstProb: showDist ? (distEv.firstVoteProb[eIdx] || 0) : (regEv.firstVoteProb[eIdx] || 0),
     }))
-    .filter((x) => x.vStat && (x.vStat.max > 0.05 || x.vStat.mean >= 0.05 || x.seatProb > 0.05))
+    .filter((x) => x.meta && x.vStat && (x.vStat.max > 0.05 || x.vStat.mean >= 0.05 || x.seatProb > 0.05))
     .sort((a, b) => (b.vStat?.mean ?? -1) - (a.vStat?.mean ?? -1) || b.firstProb - a.firstProb);
 
   bottomEl.innerHTML = `
@@ -1570,10 +1674,10 @@ function renderMcMapBottomSection(results) {
               </h4>
               <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">${regionItem.mv} MV</span>
             </div>
-            <p class="text-[11px] text-slate-500 mt-0.5">Seçili partinin kazanabileceği vekil sayılarının olasılık dağılımı ve partiler arası kıyas</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">Seçili ${isAllMode ? 'ittifakın' : 'partinin'} kazanabileceği vekil sayılarının olasılık dağılımı ve ${isAllMode ? 'ittifaklar' : 'partiler'} arası kıyas</p>
           </div>
           <select id="mcBottomMvPartySel" class="px-2.5 py-1 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800">
-            ${results.parties.map((p) => `<option value="${p.idx}" ${p.idx === selPartyIdx ? 'selected' : ''}>${mcEsc(p.short || p.name)}</option>`).join('')}
+            ${mvEntities.map((p) => `<option value="${p.idx}" ${p.idx === selPartyIdx ? 'selected' : ''}>${mcEsc(p.short || p.name)}</option>`).join('')}
           </select>
         </div>
 
@@ -1602,7 +1706,7 @@ function renderMcMapBottomSection(results) {
 
         ${mvCompareParties.length > 0 ? `
           <div class="space-y-1.5 pt-1">
-            <div class="text-[11px] font-extrabold text-slate-700 uppercase tracking-wide">Partilere Göre Beklenen MV &amp; ≥1 Vekil İhtimali</div>
+            <div class="text-[11px] font-extrabold text-slate-700 uppercase tracking-wide">${isAllMode ? 'İttifaklara' : 'Partilere'} Göre Beklenen MV &amp; ≥1 Vekil İhtimali</div>
             <div class="space-y-1.5 tabular-nums">
               ${mvCompareParties.map(({ meta, st }) => {
                 const barW = regionItem.mv > 0 ? Math.min(100, (st.seatMean / regionItem.mv) * 100) : 0;
@@ -1639,10 +1743,10 @@ function renderMcMapBottomSection(results) {
               <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200/80 text-[10px] font-bold">${showDist ? 'İlçe' : (isConst ? 'Seçim Çevresi' : 'İl')}</span>
               <h4 class="text-xs sm:text-sm font-extrabold text-slate-900">${mcEsc(voteCardTitle)}</h4>
             </div>
-            <p class="text-[11px] text-slate-500 mt-0.5">Seçili partinin oy oranı olasılık dağılımı · P5–P95 %90 olasılık bandı</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">Seçili ${isAllMode ? 'ittifakın' : 'partinin'} oy oranı olasılık dağılımı · P5–P95 %90 olasılık bandı</p>
           </div>
           <select id="mcBottomVotePartySel" class="px-2.5 py-1 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800">
-            ${results.parties.map((p) => `<option value="${p.idx}" ${p.idx === votePartyIdx ? 'selected' : ''}>${mcEsc(p.short || p.name)}</option>`).join('')}
+            ${voteEntities.map((p) => `<option value="${p.idx}" ${p.idx === votePartyIdx ? 'selected' : ''}>${mcEsc(p.short || p.name)}</option>`).join('')}
           </select>
         </div>
 
@@ -1666,7 +1770,7 @@ function renderMcMapBottomSection(results) {
 
         ${voteCompareParties.length > 0 ? `
           <div class="space-y-1.5 pt-1">
-            <div class="text-[11px] font-extrabold text-slate-700 uppercase tracking-wide">Partilere Göre Beklenen Ortalama Oy &amp; 1.lik İhtimali</div>
+            <div class="text-[11px] font-extrabold text-slate-700 uppercase tracking-wide">${isAllMode ? 'İttifaklara' : 'Partilere'} Göre Beklenen Ortalama Oy &amp; 1.lik İhtimali</div>
             <div class="space-y-1.5 tabular-nums">
               ${voteCompareParties.map(({ meta, vStat, firstProb }) => {
                 const barW = Math.min(100, Math.max(0, vStat.mean || 0));
@@ -1698,30 +1802,45 @@ function renderMcMapBottomSection(results) {
   `;
 
   document.getElementById('mcBottomMvPartySel')?.addEventListener('change', (e) => {
-    const pIdx = Number(e.target.value) || 0;
-    mcUiState.selectedRegionPartyIdx = pIdx;
+    const idx = Number(e.target.value) || 0;
+    if (isAllMode) mcUiState.selectedRegionBlockIdx = idx;
+    else mcUiState.selectedRegionPartyIdx = idx;
     renderMcMapSidePanel(results);
     renderMcMapBottomSection(results);
   });
   document.getElementById('mcBottomVotePartySel')?.addEventListener('change', (e) => {
-    const pIdx = Number(e.target.value) || 0;
-    if (showDist) mcUiState.selectedDistPartyIdx = pIdx;
-    else mcUiState.selectedRegionPartyIdx = pIdx;
+    const idx = Number(e.target.value) || 0;
+    if (showDist) {
+      if (isAllMode) mcUiState.selectedDistBlockIdx = idx;
+      else mcUiState.selectedDistPartyIdx = idx;
+    } else if (isAllMode) {
+      mcUiState.selectedRegionBlockIdx = idx;
+    } else {
+      mcUiState.selectedRegionPartyIdx = idx;
+    }
     renderMcMapSidePanel(results);
     renderMcMapBottomSection(results);
   });
   bottomEl.querySelectorAll('[data-mc-bottom-party]').forEach((el) => {
     el.addEventListener('click', () => {
-      mcUiState.selectedRegionPartyIdx = Number(el.getAttribute('data-mc-bottom-party')) || 0;
+      const idx = Number(el.getAttribute('data-mc-bottom-party')) || 0;
+      if (isAllMode) mcUiState.selectedRegionBlockIdx = idx;
+      else mcUiState.selectedRegionPartyIdx = idx;
       renderMcMapSidePanel(results);
       renderMcMapBottomSection(results);
     });
   });
   bottomEl.querySelectorAll('[data-mc-bottom-vote-party]').forEach((el) => {
     el.addEventListener('click', () => {
-      const pIdx = Number(el.getAttribute('data-mc-bottom-vote-party')) || 0;
-      if (showDist) mcUiState.selectedDistPartyIdx = pIdx;
-      else mcUiState.selectedRegionPartyIdx = pIdx;
+      const idx = Number(el.getAttribute('data-mc-bottom-vote-party')) || 0;
+      if (showDist) {
+        if (isAllMode) mcUiState.selectedDistBlockIdx = idx;
+        else mcUiState.selectedDistPartyIdx = idx;
+      } else if (isAllMode) {
+        mcUiState.selectedRegionBlockIdx = idx;
+      } else {
+        mcUiState.selectedRegionPartyIdx = idx;
+      }
       renderMcMapSidePanel(results);
       renderMcMapBottomSection(results);
     });

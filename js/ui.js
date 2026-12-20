@@ -1,5 +1,439 @@
 'use strict';
 
+const _barSegmentExitTimers = typeof WeakMap === 'function' ? new WeakMap() : null;
+const _barSegmentSlideAnims = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+function prefersBarReducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+/**
+ * Yığılmış oy / sandalye çubuğu segmentlerini DOM düğümlerini yeniden kullanacak şekilde günceller.
+ * Genişlik değişimlerini CSS transition ile, sıra değişimlerini ise FLIP kayma (slide) animasyonu ile akıcı oynatır.
+ */
+function syncStackedBarSegments(barEl, segments, options = {}) {
+  if (!barEl) return;
+  const list = Array.isArray(segments) ? segments : [];
+  const defaultClass =
+    options.defaultClass ||
+    'h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden vote-dist-segment border-r border-white/25';
+
+  // Boş yer tutucu gibi segId taşımayan çocukları temizle
+  Array.from(barEl.children).forEach((child) => {
+    if (!child.dataset || !child.dataset.segId) {
+      child.remove();
+    }
+  });
+
+  if (list.length === 0 && options.emptyHtml) {
+    Array.from(barEl.children).forEach((child) => {
+      if (_barSegmentExitTimers && _barSegmentExitTimers.has(child)) {
+        clearTimeout(_barSegmentExitTimers.get(child));
+        _barSegmentExitTimers.delete(child);
+      }
+      if (_barSegmentSlideAnims && _barSegmentSlideAnims.has(child)) {
+        try {
+          _barSegmentSlideAnims.get(child).cancel();
+        } catch (err) {}
+        _barSegmentSlideAnims.delete(child);
+      }
+    });
+    barEl.innerHTML = options.emptyHtml;
+    return;
+  }
+
+  const existingMap = new Map();
+  Array.from(barEl.children).forEach((child) => {
+    const id = child.dataset?.segId;
+    if (id) existingMap.set(id, child);
+  });
+
+  const animateNewFromZero = existingMap.size > 0;
+  const canAnimateSlide =
+    animateNewFromZero &&
+    !prefersBarReducedMotion() &&
+    typeof barEl.getBoundingClientRect === 'function' &&
+    barEl.offsetWidth > 0;
+
+  // FLIP "First": mevcut görsel konumları oku ve devam eden slide animasyonunu sıfırla
+  const oldLeftMap = new Map();
+  if (canAnimateSlide) {
+    existingMap.forEach((el) => {
+      if (typeof el.getBoundingClientRect === 'function') {
+        oldLeftMap.set(el, el.getBoundingClientRect().left);
+      }
+    });
+    existingMap.forEach((el) => {
+      if (_barSegmentSlideAnims && _barSegmentSlideAnims.has(el)) {
+        try {
+          _barSegmentSlideAnims.get(el).cancel();
+        } catch (err) {}
+        _barSegmentSlideAnims.delete(el);
+      }
+    });
+  }
+
+  const activeIds = new Set();
+  const desiredNodes = [];
+  const newEntries = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const seg = list[i];
+    const id = String(seg.id);
+    activeIds.add(id);
+    const isLast = i === list.length - 1;
+    const widthStr = `${Math.max(0, Number(seg.pct) || 0).toFixed(3)}%`;
+    const cls = seg.className || defaultClass;
+    const labelTxt = seg.label || '';
+    const titleTxt = seg.title || '';
+
+    let el = existingMap.get(id);
+    if (el) {
+      if (_barSegmentExitTimers && _barSegmentExitTimers.has(el)) {
+        clearTimeout(_barSegmentExitTimers.get(el));
+        _barSegmentExitTimers.delete(el);
+      }
+      if (el.dataset.segExiting) delete el.dataset.segExiting;
+      el.className = cls;
+      el.style.backgroundColor = seg.color || '';
+      el.style.opacity = '1';
+      el.style.pointerEvents = '';
+      el.style.borderRightWidth = isLast ? '0px' : '';
+      el.style.paddingLeft = '';
+      el.style.paddingRight = '';
+      el.title = titleTxt;
+      if (el.textContent !== labelTxt) el.textContent = labelTxt;
+      el.style.width = widthStr;
+    } else {
+      el = document.createElement('div');
+      el.dataset.segId = id;
+      el.className = cls;
+      el.style.backgroundColor = seg.color || '';
+      el.style.borderRightWidth = isLast ? '0px' : '';
+      el.title = titleTxt;
+      el.textContent = labelTxt;
+      if (animateNewFromZero) {
+        el.style.width = '0%';
+        el.style.opacity = '0';
+        newEntries.push({ el, widthStr });
+      } else {
+        el.style.width = widthStr;
+        el.style.opacity = '1';
+      }
+    }
+    desiredNodes.push(el);
+  }
+
+  // Sıralamayı koru — sırası değişmeyen mevcut düğümlere dokunma (CSS transition kesilmez)
+  const canMoveBefore = typeof barEl.moveBefore === 'function';
+  let cursor = barEl.firstElementChild;
+  for (let i = 0; i < desiredNodes.length; i++) {
+    const node = desiredNodes[i];
+    while (cursor && cursor.dataset && cursor.dataset.segExiting === '1') {
+      cursor = cursor.nextElementSibling;
+    }
+    if (cursor === node) {
+      cursor = cursor.nextElementSibling;
+    } else if (canMoveBefore && node.parentNode === barEl) {
+      barEl.moveBefore(node, cursor || null);
+    } else {
+      barEl.insertBefore(node, cursor || null);
+    }
+  }
+
+  // Artık listede olmayan segmentleri 0 genişliğe indirip kaldır
+  existingMap.forEach((el, id) => {
+    if (activeIds.has(id)) return;
+    el.dataset.segExiting = '1';
+    el.style.width = '0%';
+    el.style.opacity = '0';
+    el.style.borderRightWidth = '0px';
+    el.style.paddingLeft = '0px';
+    el.style.paddingRight = '0px';
+    el.style.pointerEvents = 'none';
+    el.textContent = '';
+    if (_barSegmentExitTimers) {
+      if (_barSegmentExitTimers.has(el)) clearTimeout(_barSegmentExitTimers.get(el));
+      const tid = setTimeout(() => {
+        if (el.dataset && el.dataset.segExiting === '1' && el.parentNode === barEl) {
+          el.remove();
+        }
+        _barSegmentExitTimers.delete(el);
+      }, 500);
+      _barSegmentExitTimers.set(el, tid);
+    } else {
+      el.remove();
+    }
+  });
+
+  // Yeni eklenen segmentleri 0%'dan hedef genişliğe + hafif yatay kaymayla aç
+  if (newEntries.length > 0) {
+    void barEl.offsetWidth;
+    for (let i = 0; i < newEntries.length; i++) {
+      const { el, widthStr } = newEntries[i];
+      el.style.width = widthStr;
+      el.style.opacity = '1';
+      if (canAnimateSlide && typeof el.animate === 'function') {
+        try {
+          const enterAnim = el.animate(
+            [{ transform: 'translateX(-10px)' }, { transform: 'translateX(0px)' }],
+            { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+          );
+          if (_barSegmentSlideAnims) {
+            _barSegmentSlideAnims.set(el, enterAnim);
+            enterAnim.onfinish = () => {
+              if (_barSegmentSlideAnims.get(el) === enterAnim) _barSegmentSlideAnims.delete(el);
+            };
+          }
+        } catch (err) {}
+      }
+    }
+  }
+
+  // FLIP "Last + Invert + Play": sıra değişiminde konumları kayan segmentleri akıcı kaydır
+  if (canAnimateSlide && oldLeftMap.size > 0) {
+    const pendingSlides = [];
+    for (let i = 0; i < desiredNodes.length; i++) {
+      const el = desiredNodes[i];
+      if (!oldLeftMap.has(el) || typeof el.animate !== 'function') continue;
+      const dx = oldLeftMap.get(el) - el.getBoundingClientRect().left;
+      if (Math.abs(dx) >= 1.5) {
+        pendingSlides.push({ el, dx });
+      }
+    }
+    for (let i = 0; i < pendingSlides.length; i++) {
+      const { el, dx } = pendingSlides[i];
+      try {
+        const anim = el.animate(
+          [
+            { transform: `translateX(${dx.toFixed(1)}px)` },
+            { transform: 'translateX(0px)' },
+          ],
+          {
+            duration: 480,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          }
+        );
+        if (_barSegmentSlideAnims) {
+          _barSegmentSlideAnims.set(el, anim);
+          anim.onfinish = () => {
+            if (_barSegmentSlideAnims.get(el) === anim) _barSegmentSlideAnims.delete(el);
+          };
+        }
+      } catch (err) {}
+    }
+  }
+}
+if (typeof window !== 'undefined') {
+  window.syncStackedBarSegments = syncStackedBarSegments;
+}
+
+const _rankFlipStore = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+function captureRankSnapshot(hostEl, slotKey, scopeKey, listSelector = null) {
+  if (!hostEl || prefersBarReducedMotion()) return null;
+  const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  const prevListEl = listSelector ? hostEl.querySelector(listSelector) : hostEl;
+  const hostMap = _rankFlipStore ? _rankFlipStore.get(hostEl) : null;
+  const prevState = hostMap ? hostMap.get(slotKey) : null;
+
+  if (!prevListEl || !prevState || prevState.scopeKey !== scopeKey) {
+    return { hostEl, slotKey, scopeKey, listSelector, prevOrderKey: null, rects: null, prevIndexMap: null, inFlight: null, now };
+  }
+  if (typeof prevListEl.getClientRects === 'function' && prevListEl.getClientRects().length === 0) {
+    return { hostEl, slotKey, scopeKey, listSelector, prevOrderKey: prevState.orderKey, rects: null, prevIndexMap: null, inFlight: null, now };
+  }
+
+  const rects = new Map();
+  const prevIndexMap = new Map();
+  const children = Array.from(prevListEl.children);
+  let idx = 0;
+  for (let i = 0; i < children.length; i++) {
+    const el = children[i];
+    const id = el.dataset?.rankId;
+    if (!id || typeof el.getBoundingClientRect !== 'function') continue;
+    const r = el.getBoundingClientRect();
+    rects.set(id, { left: r.left, top: r.top });
+    prevIndexMap.set(id, idx++);
+  }
+
+  const inFlight = new Map();
+  if (prevState.anims) {
+    prevState.anims.forEach((entry, id) => {
+      if (now < entry.endTime) {
+        inFlight.set(id, { endTime: entry.endTime, rankDelta: entry.rankDelta });
+      }
+    });
+  }
+
+  return {
+    hostEl,
+    slotKey,
+    scopeKey,
+    listSelector,
+    prevOrderKey: prevState.orderKey,
+    rects,
+    prevIndexMap,
+    inFlight,
+    now,
+  };
+}
+
+function playRankSnapshot(snap, options = {}) {
+  if (!snap || !snap.hostEl) return;
+  const listEl = snap.listSelector ? snap.hostEl.querySelector(snap.listSelector) : snap.hostEl;
+  let hostMap = _rankFlipStore ? _rankFlipStore.get(snap.hostEl) : null;
+  if (_rankFlipStore && !hostMap) {
+    hostMap = new Map();
+    _rankFlipStore.set(snap.hostEl, hostMap);
+  }
+
+  if (!listEl) {
+    if (hostMap) hostMap.delete(snap.slotKey);
+    return;
+  }
+
+  const items = Array.from(listEl.children).filter((el) => el.dataset && el.dataset.rankId);
+  const newOrderIds = items.map((el) => el.dataset.rankId);
+  const newOrderKey = newOrderIds.join('|');
+  const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+
+  if (
+    !snap.rects ||
+    snap.rects.size === 0 ||
+    (typeof listEl.getClientRects === 'function' && listEl.getClientRects().length === 0)
+  ) {
+    if (hostMap) {
+      hostMap.set(snap.slotKey, { scopeKey: snap.scopeKey, orderKey: newOrderKey, anims: new Map() });
+    }
+    return;
+  }
+
+  const orderChanged = snap.prevOrderKey !== newOrderKey;
+  const newRects = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    newRects[i] = typeof items[i].getBoundingClientRect === 'function' ? items[i].getBoundingClientRect() : null;
+  }
+
+  const duration = Number(options.duration) > 0 ? Number(options.duration) : 440;
+  const pending = [];
+  const entering = [];
+  const nextAnims = new Map();
+
+  for (let i = 0; i < items.length; i++) {
+    const el = items[i];
+    const id = el.dataset.rankId;
+    const nr = newRects[i];
+    if (!nr || typeof el.animate !== 'function') continue;
+
+    const pr = snap.rects.get(id);
+    const prevIdx = snap.prevIndexMap ? snap.prevIndexMap.get(id) : undefined;
+    if (!pr) {
+      if (orderChanged) entering.push(el);
+      continue;
+    }
+
+    const dx = pr.left - nr.left;
+    const dy = pr.top - nr.top;
+    const dist = Math.hypot(dx, dy);
+    const rankDelta = prevIdx !== undefined ? prevIdx - i : 0;
+
+    if (orderChanged) {
+      if (rankDelta !== 0 || dist >= 4) {
+        pending.push({
+          el,
+          dx,
+          dy,
+          duration,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          rankDelta,
+          isResumed: false,
+        });
+        nextAnims.set(id, { endTime: now + duration, rankDelta });
+      }
+    } else {
+      const inf = snap.inFlight ? snap.inFlight.get(id) : null;
+      if (inf && now < inf.endTime && dist >= 1) {
+        const remaining = Math.max(60, inf.endTime - now);
+        pending.push({
+          el,
+          dx,
+          dy,
+          duration: remaining,
+          easing: 'ease-out',
+          rankDelta: 0,
+          isResumed: true,
+        });
+        nextAnims.set(id, { endTime: inf.endTime, rankDelta: inf.rankDelta });
+      }
+    }
+  }
+
+  if (hostMap) {
+    hostMap.set(snap.slotKey, { scopeKey: snap.scopeKey, orderKey: newOrderKey, anims: nextAnims });
+  }
+
+  for (let i = 0; i < pending.length; i++) {
+    const { el, dx, dy, duration: animDur, easing, rankDelta, isResumed } = pending[i];
+    try {
+      el.animate(
+        [
+          { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` },
+          { transform: 'translate3d(0px, 0px, 0)' },
+        ],
+        { duration: animDur, easing }
+      );
+      if (rankDelta !== 0 && !isResumed && options.highlight !== false) {
+        if (el.tagName === 'TR') {
+          el.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration: 480, easing: 'ease-out' });
+        } else {
+          const glow =
+            rankDelta > 0
+              ? 'inset 0 0 0 1.5px rgba(16, 185, 129, 0.55), 0 4px 12px rgba(16, 185, 129, 0.14)'
+              : 'inset 0 0 0 1.5px rgba(244, 63, 94, 0.42)';
+          el.animate(
+            [{ boxShadow: glow }, { boxShadow: 'inset 0 0 0 0px transparent' }],
+            { duration: 640, easing: 'ease-out' }
+          );
+        }
+      }
+    } catch (err) {}
+  }
+
+  for (let i = 0; i < entering.length; i++) {
+    try {
+      entering[i].animate(
+        [
+          { opacity: 0, transform: 'translate3d(0px, 6px, 0)' },
+          { opacity: 1, transform: 'translate3d(0px, 0px, 0)' },
+        ],
+        { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+    } catch (err) {}
+  }
+}
+
+function animateRankReorder(containerEl, scopeKey, renderFn, options = {}) {
+  if (!containerEl) {
+    if (typeof renderFn === 'function') renderFn();
+    return;
+  }
+  const slotKey = options.slotKey || 'default';
+  const snap = captureRankSnapshot(containerEl, slotKey, scopeKey, options.listSelector || null);
+  if (typeof renderFn === 'function') renderFn();
+  playRankSnapshot(snap, options);
+}
+
+if (typeof window !== 'undefined') {
+  window.captureRankSnapshot = captureRankSnapshot;
+  window.playRankSnapshot = playRankSnapshot;
+  window.animateRankReorder = animateRankReorder;
+}
+
 /*************************************************************************
  * 9. PARTİ KONTROLLERİ, BELİRSİZLİK VE İTTİFAK YÖNETİMİ ARAYÜZÜ
  *************************************************************************/
@@ -3348,7 +3782,10 @@ function renderMainMapPartyLegend() {
   }
 
   const isDistLevel = state.mapLevel === 'district';
-  const unitName = isDistLevel ? 'ilçe' : 'il';
+  const isRegLevel = state.mapLevel === 'region';
+  const hasRegFocus = isRegLevel && Boolean(state.mapRegionFocus && state.mapRegionFocus !== 'all');
+  const statsLevel = isRegLevel && !hasRegFocus ? 'region' : isDistLevel ? 'district' : 'province';
+  const unitName = statsLevel === 'district' ? 'ilçe' : statsLevel === 'region' ? 'bölge' : 'il';
 
   const quickPillsHtml = activeList.map((p) => {
     const active = p.id === activePid;
@@ -3371,7 +3808,7 @@ function renderMainMapPartyLegend() {
   legendEl.classList.remove('hidden');
 
   if (isDeltaMode) {
-    const stats = computeMainMapPartyDeltaStats(sim, activePid, isDistLevel);
+    const stats = computeMainMapPartyDeltaStats(sim, activePid, statsLevel);
     const scale = buildPartyDeltaColorScale(stats.minVal, stats.maxVal);
     const fmtSigned = (v) => {
       const n = Number(v || 0);
@@ -3424,7 +3861,7 @@ function renderMainMapPartyLegend() {
     return;
   }
 
-  const stats = computeMainMapPartyStats(sim, activePid, isDistLevel);
+  const stats = computeMainMapPartyStats(sim, activePid, statsLevel);
   const scale = buildPartyColorScale(party.color, stats.minVal, stats.maxVal);
   const midVal = (stats.minVal + stats.maxVal) / 2;
 
@@ -3481,8 +3918,11 @@ function renderMainMapAllianceLegend() {
   }
 
   const isDistLevel = state.mapLevel === 'district';
-  const unitName = isDistLevel ? 'ilçe' : 'il';
-  const stats = computeMainMapAllianceStats(sim, isDistLevel, state.mapAllianceFocusId);
+  const isRegLevel = state.mapLevel === 'region';
+  const hasRegFocus = isRegLevel && Boolean(state.mapRegionFocus && state.mapRegionFocus !== 'all');
+  const statsLevel = isRegLevel && !hasRegFocus ? 'region' : isDistLevel ? 'district' : 'province';
+  const unitName = statsLevel === 'district' ? 'ilçe' : statsLevel === 'region' ? 'bölge' : 'il';
+  const stats = computeMainMapAllianceStats(sim, statsLevel, state.mapAllianceFocusId);
   if (state.mapAllianceFocusId !== stats.focusId) {
     state.mapAllianceFocusId = stats.focusId;
   }
@@ -3602,7 +4042,7 @@ function renderMainMapAllianceLegend() {
     legendEl.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="font-extrabold text-amber-950">${isDistLevel ? '973 İlçe' : '81 İl'} İttifak Birincilikleri:</span>
+          <span class="font-extrabold text-amber-950">${statsLevel === 'district' ? '973 İlçe' : statsLevel === 'region' ? '7 Bölge' : '81 İl'} İttifak Birincilikleri:</span>
           ${winChipsHtml}
         </div>
         <span class="text-[10.5px] font-semibold text-amber-900">
@@ -3624,7 +4064,7 @@ function renderMainMapRegionLegend() {
   if (!sim || !legendEl) return;
 
   const isPres = state.electionView === 'presidential' && Boolean(getActivePresData());
-  const active = isPres ? state.presMapMode === 'region' : state.mapMode === 'region';
+  const active = state.mapLevel === 'region';
   if (!active || typeof computeMainMapRegionStats !== 'function') {
     legendEl.classList.add('hidden');
     return;
@@ -3750,20 +4190,20 @@ function renderPresidentialTopCard() {
 
   const barEl = document.getElementById('presBar');
   if (barEl) {
-    barEl.innerHTML = ranked
-      .filter((item) => item.pct > 0.05)
-      .map(
-        (item) => `
-          <div
-            style="width:${item.pct.toFixed(3)}%; background:${item.cand.color}"
-            class="h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden transition-all duration-300 border-r border-white/25 last:border-0"
-            title="${escapeHtml(item.cand.name)}: %${item.pct.toFixed(2)}"
-          >
-            ${item.pct >= 7.0 ? `${escapeHtml(item.cand.name)} %${item.pct.toFixed(1)}` : ''}
-          </div>
-        `
-      )
-      .join('');
+    syncStackedBarSegments(
+      barEl,
+      ranked
+        .filter((item) => item.pct > 0.05)
+        .map((item) => ({
+          id: item.id,
+          pct: item.pct,
+          color: item.cand.color,
+          title: `${item.cand.name}: %${item.pct.toFixed(2)}`,
+          label: item.pct >= 7.0 ? `${item.cand.name} %${item.pct.toFixed(1)}` : '',
+          className:
+            'h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden vote-dist-segment border-r border-white/25',
+        }))
+    );
   }
 
   const ipfEl = document.getElementById('presIpfSummaryBar');
@@ -3776,30 +4216,34 @@ function renderPresidentialTopCard() {
 
   const legEl = document.getElementById('presLegend');
   if (legEl) {
-    legEl.innerHTML = ranked
-      .map((item) => {
-        const dp = item.cand.directPartyId ? PARTY_MAP[item.cand.directPartyId] : null;
-        const tagTxt = dp ? dp.short : 'Partisiz';
-        const isFocused = state.electionView === 'presidential' && state.presMapMode === 'candidate' && state.presMapCandId === item.id;
-        return `
-          <button
-            type="button"
-            data-pres-focus-cand="${escapeHtml(item.id)}"
-            title="${escapeHtml(item.cand.name)} oy dağılımını haritada görmek için tıklayın"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition cursor-pointer ${
-              isFocused
-                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                : 'bg-slate-50/80 text-slate-900 border-slate-200/90 hover:border-violet-400 hover:bg-white'
-            }"
-          >
-            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.cand.color}"></span>
-            <span class="font-extrabold">${escapeHtml(item.cand.name)}</span>
-            <span class="font-black">%${item.pct.toFixed(2)}</span>
-            <span class="text-[10px] ${isFocused ? 'text-slate-300' : 'text-slate-500'}">· ${tagTxt} · ${item.provinceWins} İl</span>
-          </button>
-        `;
-      })
-      .join('');
+    const presLegScope = `presLegend:${presSim.isRunoff ? '2' : '1'}`;
+    animateRankReorder(legEl, presLegScope, () => {
+      legEl.innerHTML = ranked
+        .map((item) => {
+          const dp = item.cand.directPartyId ? PARTY_MAP[item.cand.directPartyId] : null;
+          const tagTxt = dp ? dp.short : 'Partisiz';
+          const isFocused = state.electionView === 'presidential' && state.presMapMode === 'candidate' && state.presMapCandId === item.id;
+          return `
+            <button
+              type="button"
+              data-rank-id="${escapeHtml(item.id)}"
+              data-pres-focus-cand="${escapeHtml(item.id)}"
+              title="${escapeHtml(item.cand.name)} oy dağılımını haritada görmek için tıklayın"
+              class="rank-flip-item inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                isFocused
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-slate-50/80 text-slate-900 border-slate-200/90 hover:border-violet-400 hover:bg-white'
+              }"
+            >
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.cand.color}"></span>
+              <span class="font-extrabold">${escapeHtml(item.cand.name)}</span>
+              <span class="font-black">%${item.pct.toFixed(2)}</span>
+              <span class="text-[10px] ${isFocused ? 'text-slate-300' : 'text-slate-500'}">· ${tagTxt} · ${item.provinceWins} İl</span>
+            </button>
+          `;
+        })
+        .join('');
+    });
   }
 
   // 4 CB KPI Kartı
@@ -3837,18 +4281,23 @@ function renderPresidentialTopCard() {
     document.getElementById('kpiPresGapSub').textContent = '—';
   }
 
-  document.getElementById('kpiPresProvinceWinners').innerHTML = ranked
-    .filter((item) => item.provinceWins > 0)
-    .sort((a, b) => b.provinceWins - a.provinceWins)
-    .map(
-      (item) => `
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
-          <span class="w-2 h-2 rounded-full shrink-0" style="background:${item.cand.color}"></span>
-          <span class="max-w-[85px] truncate" title="${escapeHtml(item.cand.name)}">${escapeHtml(item.cand.name)}:</span><span class="shrink-0">${item.provinceWins}</span>
-        </span>
-      `
-    )
-    .join('');
+  const kpiPresProvEl = document.getElementById('kpiPresProvinceWinners');
+  if (kpiPresProvEl) {
+    animateRankReorder(kpiPresProvEl, `kpiPresProv:${presSim.isRunoff ? '2' : '1'}`, () => {
+      kpiPresProvEl.innerHTML = ranked
+        .filter((item) => item.provinceWins > 0)
+        .sort((a, b) => b.provinceWins - a.provinceWins)
+        .map(
+          (item) => `
+            <span data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${item.cand.color}"></span>
+              <span class="max-w-[85px] truncate" title="${escapeHtml(item.cand.name)}">${escapeHtml(item.cand.name)}:</span><span class="shrink-0">${item.provinceWins}</span>
+            </span>
+          `
+        )
+        .join('');
+    });
+  }
 }
 
 function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = null) {
@@ -3905,13 +4354,25 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
   }
 
   const bodyEl = document.getElementById('presRunoffBody');
+  const collapseEl = document.getElementById('presRunoffCollapse');
   const toggleBodyBtn = document.getElementById('togglePresRunoffBodyBtn');
-  if (bodyEl) bodyEl.classList.toggle('hidden', !state.presRunoffOpen);
+  const isRunoffOpen = !!state.presRunoffOpen;
+  if (collapseEl) {
+    collapseEl.classList.toggle('is-open', isRunoffOpen);
+    collapseEl.setAttribute('aria-hidden', isRunoffOpen ? 'false' : 'true');
+  } else if (bodyEl) {
+    bodyEl.classList.toggle('hidden', !isRunoffOpen);
+  }
   if (toggleBodyBtn) {
-    toggleBodyBtn.textContent = state.presRunoffOpen ? '▲ 2. Tur Dağıtım Matrisini Gizle' : '▼ 2. Tur Dağıtım Matrisini Aç';
-    toggleBodyBtn.className = state.presRunoffOpen
-      ? 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
-      : 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-indigo-50 text-indigo-900 border border-indigo-300 transition';
+    toggleBodyBtn.setAttribute('aria-expanded', isRunoffOpen ? 'true' : 'false');
+    const chevEl = toggleBodyBtn.querySelector('[data-collapse-chevron="presRunoff"]');
+    const lblEl = toggleBodyBtn.querySelector('[data-collapse-label="presRunoff"]');
+    if (chevEl) chevEl.classList.toggle('is-open', isRunoffOpen);
+    if (lblEl) lblEl.textContent = isRunoffOpen ? '2. Tur Dağıtım Matrisini Gizle' : '2. Tur Dağıtım Matrisini Aç';
+    else toggleBodyBtn.textContent = isRunoffOpen ? '▲ 2. Tur Dağıtım Matrisini Gizle' : '▼ 2. Tur Dağıtım Matrisini Aç';
+    toggleBodyBtn.className = isRunoffOpen
+      ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
+      : 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-indigo-50 text-indigo-900 border border-indigo-300 transition';
   }
 
   // 1. Turda %50 geçildiyse açıklayıcı üst bilgi şeridi (panel yine tam görünür)
@@ -3980,22 +4441,24 @@ function renderPresidentialRunoffPanel(activeCandId = null, activeInputKind = nu
   // %50 Barajlı 2. Tur Yığılmış Çubuğu
   const barEl = document.getElementById('presRunoffBar');
   if (barEl) {
-    barEl.innerHTML = `
-      <div
-        style="width:${fA.pct.toFixed(3)}%; background:${fA.cand.color}"
-        class="h-full flex items-center justify-start px-2.5 text-[11px] font-black text-white overflow-hidden transition-all duration-200 border-r border-white/30"
-        title="${escapeHtml(fA.cand.name)}: %${fA.pct.toFixed(2)}"
-      >
-        ${fA.pct >= 14 ? `${escapeHtml(fA.cand.name)} %${fA.pct.toFixed(2)}` : `%${fA.pct.toFixed(1)}`}
-      </div>
-      <div
-        style="width:${fB.pct.toFixed(3)}%; background:${fB.cand.color}"
-        class="h-full flex items-center justify-end px-2.5 text-[11px] font-black text-white overflow-hidden transition-all duration-200"
-        title="${escapeHtml(fB.cand.name)}: %${fB.pct.toFixed(2)}"
-      >
-        ${fB.pct >= 14 ? `%${fB.pct.toFixed(2)} ${escapeHtml(fB.cand.name)}` : `%${fB.pct.toFixed(1)}`}
-      </div>
-    `;
+    syncStackedBarSegments(barEl, [
+      {
+        id: fA.id,
+        pct: fA.pct,
+        color: fA.cand.color,
+        title: `${fA.cand.name}: %${fA.pct.toFixed(2)}`,
+        label: fA.pct >= 14 ? `${fA.cand.name} %${fA.pct.toFixed(2)}` : fA.pct >= 3.5 ? `%${fA.pct.toFixed(1)}` : '',
+        className: `h-full flex items-center justify-start ${fA.pct >= 5 ? 'px-2.5' : 'px-0'} text-[11px] font-black text-white overflow-hidden vote-dist-segment border-r border-white/30`,
+      },
+      {
+        id: fB.id,
+        pct: fB.pct,
+        color: fB.cand.color,
+        title: `${fB.cand.name}: %${fB.pct.toFixed(2)}`,
+        label: fB.pct >= 14 ? `%${fB.pct.toFixed(2)} ${fB.cand.name}` : fB.pct >= 3.5 ? `%${fB.pct.toFixed(1)}` : '',
+        className: `h-full flex items-center justify-end ${fB.pct >= 5 ? 'px-2.5' : 'px-0'} text-[11px] font-black text-white overflow-hidden vote-dist-segment`,
+      },
+    ]);
   }
 
   if (!state.presRunoffOpen) return;
@@ -4167,19 +4630,31 @@ function presTransferLiveRowSum(rowId) {
 }
 
 function renderPresidentialStudio(activeTransferKey = null) {
+  const bodyEl = document.getElementById('presStudioBody');
+  const collapseEl = document.getElementById('presStudioCollapse');
+  const toggleBtn = document.getElementById('togglePresStudioBtn');
+  const isStudioOpen = !!state.presStudioOpen;
+  if (collapseEl) {
+    collapseEl.classList.toggle('is-open', isStudioOpen);
+    collapseEl.setAttribute('aria-hidden', isStudioOpen ? 'false' : 'true');
+  } else if (bodyEl) {
+    bodyEl.classList.toggle('hidden', !isStudioOpen);
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', isStudioOpen ? 'true' : 'false');
+    const chevEl = toggleBtn.querySelector('[data-collapse-chevron="presStudio"]');
+    const lblEl = toggleBtn.querySelector('[data-collapse-label="presStudio"]');
+    if (chevEl) chevEl.classList.toggle('is-open', isStudioOpen);
+    if (lblEl) lblEl.textContent = isStudioOpen ? 'Matrisi Gizle' : 'Aday & Dağıtım Matrisini Aç';
+    else toggleBtn.textContent = isStudioOpen ? '▲ Matrisi Gizle' : '▼ Aday & Dağıtım Matrisini Aç';
+    toggleBtn.className = isStudioOpen
+      ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
+      : 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-violet-700 hover:bg-violet-800 text-white border border-violet-700 transition shadow-xs';
+  }
+
   const presSim = state.presSim;
   if (!presSim) return;
-
-  const bodyEl = document.getElementById('presStudioBody');
-  const toggleBtn = document.getElementById('togglePresStudioBtn');
-  if (bodyEl) bodyEl.classList.toggle('hidden', !state.presStudioOpen);
-  if (toggleBtn) {
-    toggleBtn.textContent = state.presStudioOpen ? '▲ Matrisi Gizle' : '▼ Aday & Dağıtım Matrisini Aç';
-    toggleBtn.className = state.presStudioOpen
-      ? 'px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition'
-      : 'px-2.5 py-1 rounded-lg font-bold bg-violet-700 hover:bg-violet-800 text-white border border-violet-700 transition shadow-xs';
-  }
-  if (!state.presStudioOpen) return;
+  if (!isStudioOpen) return;
 
   // 1) Aday Kartları
   const cardsEl = document.getElementById('presCandidatesGrid');
@@ -4573,7 +5048,7 @@ function renderMainMapPresLegend() {
   });
 
   const isSingle = state.presMapMode === 'candidate';
-  const isPresSpecial = state.presMapMode === 'region' || state.presMapMode === 'turnout';
+  const isPresSpecial = state.presMapMode === 'turnout';
   const activeCid = presSim.candById[state.presMapCandId] ? state.presMapCandId : presSim.candIds[0];
   if (state.presMapCandId !== activeCid) state.presMapCandId = activeCid;
   const activeCand = presSim.candById[activeCid];
@@ -4593,7 +5068,10 @@ function renderMainMapPresLegend() {
   }
 
   const isDistLevel = state.mapLevel === 'district';
-  const unitName = isDistLevel ? 'ilçe' : 'il';
+  const isRegLevel = state.mapLevel === 'region';
+  const hasRegFocus = isRegLevel && Boolean(state.mapRegionFocus && state.mapRegionFocus !== 'all');
+  const statsLevel = isRegLevel && !hasRegFocus ? 'region' : isDistLevel ? 'district' : 'province';
+  const unitName = statsLevel === 'district' ? 'ilçe' : statsLevel === 'region' ? 'bölge' : 'il';
   const pillsHtml = [
     `<button
       type="button"
@@ -4628,7 +5106,7 @@ function renderMainMapPresLegend() {
   legendEl.classList.remove('hidden');
 
   if (isSingle && activeCand) {
-    const stats = computeMainMapPresStats(presSim, activeCid, isDistLevel);
+    const stats = computeMainMapPresStats(presSim, activeCid, statsLevel);
     const scale = buildPartyColorScale(activeCand.color, stats.minVal, stats.maxVal);
     const midVal = (stats.minVal + stats.maxVal) / 2;
 
@@ -4672,7 +5150,18 @@ function renderMainMapPresLegend() {
       </div>
     `;
   } else {
-    const winCounts = isDistLevel ? presSim.districtSummary.winnersCount : presSim.provinceWinnersCount;
+    let winCounts;
+    if (statsLevel === 'district') {
+      winCounts = presSim.districtSummary.winnersCount;
+    } else if (statsLevel === 'region') {
+      winCounts = {};
+      const rStats = computeMainMapRegionStats(state.sim, presSim, true);
+      for (const rSt of rStats.list) {
+        if (rSt.winnerId) winCounts[rSt.winnerId] = (winCounts[rSt.winnerId] || 0) + 1;
+      }
+    } else {
+      winCounts = presSim.provinceWinnersCount;
+    }
     const winChips = presSim.candidates
       .filter((c) => (winCounts[c.id] || 0) > 0)
       .sort((a, b) => (winCounts[b.id] || 0) - (winCounts[a.id] || 0))
@@ -4689,7 +5178,7 @@ function renderMainMapPresLegend() {
     legendEl.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="font-extrabold text-violet-950">${isDistLevel ? '973 İlçe' : '81 İl'} CB Birincilikleri:</span>
+          <span class="font-extrabold text-violet-950">${statsLevel === 'district' ? '973 İlçe' : statsLevel === 'region' ? '7 Bölge' : '81 İl'} CB Birincilikleri:</span>
           ${winChips}
         </div>
         <span class="text-[10.5px] font-semibold text-violet-900">
@@ -4786,8 +5275,10 @@ function renderSummaryCards() {
   const isDistLevel = state.mapLevel === 'district';
   const zoomedPid = !isDistLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
   const zoomedProvObj = zoomedPid ? PROVINCE_MAP[zoomedPid] : null;
-  const isActiveRegionMode = isPresView ? state.presMapMode === 'region' : state.mapMode === 'region';
+  const isActiveRegionMode = state.mapLevel === 'region';
   const focusedGeoReg = isActiveRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : null;
+  const levelLabel = isDistLevel ? '973 İlçe' : isActiveRegionMode ? '7 Bölge' : '81 İl';
+  const levelUnitLoc = isDistLevel ? '973 ilçedeki' : isActiveRegionMode ? '7 bölgedeki' : '81 ildeki';
   const exitZoomBtn = document.getElementById('mapExitProvinceZoomBtn');
   if (exitZoomBtn) {
     const showExitBtn = Boolean(zoomedProvObj || focusedGeoReg);
@@ -4803,7 +5294,8 @@ function renderSummaryCards() {
   const isMapPartyMode = state.mapMode === 'party';
   const isMapPartyDeltaMode = state.mapMode === 'partyDelta';
   const isMapAllianceMode = state.mapMode === 'alliance';
-  const isMapRegionMode = state.mapMode === 'region';
+  const isMapTurnoutMode = state.mapMode === 'turnout';
+  const isMapFlippedMode = state.mapMode === 'flipped';
   const activeMapParty = PARTY_MAP[state.mapPartyId] || PARTIES[0];
   const focusedAllianceObj =
     isMapAllianceMode && state.mapAllianceFocusId && state.mapAllianceFocusId !== 'all'
@@ -4815,35 +5307,44 @@ function renderSummaryCards() {
     const pSim = getActivePresData();
     const roundLbl = pSim.isRunoff ? '2. Tur' : '1. Tur';
     const isSinglePres = state.presMapMode === 'candidate';
-    const isPresRegionMode = state.presMapMode === 'region';
+    const isPresTurnout = state.presMapMode === 'turnout';
     const actCand = pSim.candById[state.presMapCandId] || pSim.candidates[0];
     if (mapTitleEl) {
       if (zoomedProvObj) {
         const dCnt = pSim.districtDemos?.[zoomedPid]?.districts?.length || 0;
         mapTitleEl.textContent = isSinglePres && actCand
           ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · CB ${roundLbl} · ${actCand.name}`
-          : `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe) · CB ${roundLbl}`;
-      } else if (isPresRegionMode) {
-        mapTitleEl.textContent = focusedGeoReg
-          ? `${focusedGeoReg} Bölgesi (${PROVINCES.filter((p) => (p.region || 'Marmara') === focusedGeoReg).length} İl) · CB ${roundLbl}`
-          : `7 Coğrafi Bölge · CB ${roundLbl} · Birleşik Bölgesel Bakış`;
+          : isPresTurnout
+            ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · CB ${roundLbl} · Katılım`
+            : `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe) · CB ${roundLbl}`;
+      } else if (focusedGeoReg) {
+        const regCnt = PROVINCES.filter((p) => (p.region || 'Marmara') === focusedGeoReg).length;
+        mapTitleEl.textContent = isSinglePres && actCand
+          ? `${focusedGeoReg} Bölgesi (${regCnt} İl) · CB ${roundLbl} · ${actCand.name}`
+          : isPresTurnout
+            ? `${focusedGeoReg} Bölgesi (${regCnt} İl) · CB ${roundLbl} · Katılım`
+            : `${focusedGeoReg} Bölgesi (${regCnt} İl) · CB ${roundLbl}`;
       } else {
         mapTitleEl.textContent = isSinglePres && actCand
-          ? `${isDistLevel ? '973 İlçe' : '81 İl'} · CB ${roundLbl} · ${actCand.name} Oy Dağılımı`
-          : `${isDistLevel ? '973 İlçe' : '81 İl'} · Cumhurbaşkanlığı ${roundLbl} Haritası`;
+          ? `${levelLabel} · CB ${roundLbl} · ${actCand.name} Oy Dağılımı`
+          : isPresTurnout
+            ? `${levelLabel} · CB ${roundLbl} · Seçime Katılım`
+            : `${levelLabel} · Cumhurbaşkanlığı ${roundLbl} Haritası`;
       }
     }
     if (mapSubEl) {
       if (zoomedProvObj) {
         mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçe üzerine gelerek oy oranlarını görün, başka bir ile tıklayarak o ile geçin.`;
-      } else if (isPresRegionMode) {
-        mapSubEl.textContent = focusedGeoReg
-          ? `${focusedGeoReg} bölgesindeki iller CB ${roundLbl} sonuçlarıyla gösteriliyor; ilçeleri görmek için bir ile tıklayın.`
-          : `7 coğrafi bölgedeki iller birleşik gösterilir; bir bölgeye tıklayarak o bölgenin illerini ve CB ${roundLbl} sonucunu görün.`;
+      } else if (focusedGeoReg) {
+        mapSubEl.textContent = `${focusedGeoReg} bölgesindeki iller aktif CB ${roundLbl} görünümüyle gösteriliyor; ilçeleri görmek için bir ile tıklayın.`;
+      } else if (isPresTurnout) {
+        mapSubEl.textContent = `Cumhurbaşkanlığı ${roundLbl} sonuçlarına göre ${levelUnitLoc} seçime katılım oranı (açıktan koyuya).`;
+      } else if (isSinglePres && actCand) {
+        mapSubEl.textContent = `${actCand.name} adayının ${levelUnitLoc} CB ${roundLbl} oy yoğunluğu (açıktan koyuya).`;
+      } else if (isActiveRegionMode) {
+        mapSubEl.textContent = `7 coğrafi bölgedeki iller birleşik gösterilir; bir bölgeye tıklayarak illeri açın veya üstten başka harita modu seçin.`;
       } else {
-        mapSubEl.textContent = isSinglePres && actCand
-          ? `${actCand.name} adayının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} CB ${roundLbl} oy yoğunluğu (açıktan koyuya).`
-          : `Cumhurbaşkanlığı ${roundLbl} sonuçlarına göre ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} 1. adaylar; tıklayarak o ile yakınlaşıp ilçelerini görün.`;
+        mapSubEl.textContent = `Cumhurbaşkanlığı ${roundLbl} sonuçlarına göre ${levelUnitLoc} 1. adaylar; tıklayarak o ile yakınlaşıp ilçelerini görün.`;
       }
     }
     const pLeg = document.getElementById('mapPartyLegendBar');
@@ -4864,31 +5365,44 @@ function renderSummaryCards() {
           mapTitleEl.textContent = focusedAllianceObj
             ? `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · ${focusedAllianceObj.name}`
             : `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · İttifak Görünümü`;
-        } else if (isMapRegionMode) {
-          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · Bölgesel Bakış (${zoomedProvObj.region || 'Marmara'})`;
+        } else if (isMapTurnoutMode) {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · Seçime Katılım`;
+        } else if (isActiveRegionMode) {
+          mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} (${dCnt} İlçe) · 7 Bölge (${zoomedProvObj.region || 'Marmara'})`;
         } else {
           mapTitleEl.textContent = `${zoomedProvObj.plate} ${zoomedProvObj.name} İlçe Haritası (${dCnt} İlçe)`;
         }
+      } else if (focusedGeoReg) {
+        const regCnt = PROVINCES.filter((p) => (p.region || 'Marmara') === focusedGeoReg).length;
+        if (isMapPartyDeltaMode) {
+          mapTitleEl.textContent = `${focusedGeoReg} (${regCnt} İl) · ${activeMapParty.short} Oy Değişimi`;
+        } else if (isMapPartyMode) {
+          mapTitleEl.textContent = `${focusedGeoReg} (${regCnt} İl) · ${activeMapParty.short} Oy Dağılımı`;
+        } else if (isMapAllianceMode) {
+          mapTitleEl.textContent = focusedAllianceObj
+            ? `${focusedGeoReg} (${regCnt} İl) · ${focusedAllianceObj.name}`
+            : `${focusedGeoReg} (${regCnt} İl) · İttifak Görünümü`;
+        } else if (isMapTurnoutMode) {
+          mapTitleEl.textContent = `${focusedGeoReg} (${regCnt} İl) · Seçime Katılım`;
+        } else if (isMapFlippedMode) {
+          mapTitleEl.textContent = `${focusedGeoReg} (${regCnt} İl) · El Değiştirenler`;
+        } else {
+          mapTitleEl.textContent = `${focusedGeoReg} Bölgesi (${regCnt} İl) · 7 Bölge`;
+        }
       } else if (isMapPartyDeltaMode) {
-        mapTitleEl.textContent = isDistLevel
-          ? `973 İlçe · ${activeMapParty.short} Oy Değişimi (2023 Bazına Göre)`
-          : `81 İl · ${activeMapParty.short} Oy Değişimi (2023 Bazına Göre)`;
+        mapTitleEl.textContent = `${levelLabel} · ${activeMapParty.short} Oy Değişimi (2023 Bazına Göre)`;
       } else if (isMapPartyMode) {
-        mapTitleEl.textContent = isDistLevel
-          ? `973 İlçe · ${activeMapParty.short} Oy Dağılımı`
-          : `81 İl · ${activeMapParty.short} Oy Dağılımı`;
+        mapTitleEl.textContent = `${levelLabel} · ${activeMapParty.short} Oy Dağılımı`;
       } else if (isMapAllianceMode) {
         mapTitleEl.textContent = focusedAllianceObj
-          ? isDistLevel
-            ? `973 İlçe · ${focusedAllianceObj.name} Oy Dağılımı`
-            : `81 İl · ${focusedAllianceObj.name} Oy Dağılımı`
-          : isDistLevel
-            ? '973 İlçe · İttifak Bazlı Seçim Haritası'
-            : '81 İl · İttifak Bazlı Seçim Haritası';
-      } else if (isMapRegionMode) {
-        mapTitleEl.textContent = focusedGeoReg
-          ? `${focusedGeoReg} Bölgesi (${PROVINCES.filter((p) => (p.region || 'Marmara') === focusedGeoReg).length} İl) · Bölgesel Bakış`
-          : '7 Coğrafi Bölge · Birleşik Bölgesel Bakış';
+          ? `${levelLabel} · ${focusedAllianceObj.name} Oy Dağılımı`
+          : `${levelLabel} · İttifak Bazlı Seçim Haritası`;
+      } else if (isMapTurnoutMode) {
+        mapTitleEl.textContent = `${levelLabel} · Seçime Katılım`;
+      } else if (isMapFlippedMode && isActiveRegionMode) {
+        mapTitleEl.textContent = '7 Bölge · El Değiştiren Bölgeler';
+      } else if (isActiveRegionMode) {
+        mapTitleEl.textContent = '7 Bölge · Birleşik Bölgesel Bakış';
       } else {
         mapTitleEl.textContent = isDistLevel
           ? 'Türkiye Geneli İlçe Seçim Haritası (973 İlçe)'
@@ -4898,22 +5412,20 @@ function renderSummaryCards() {
     if (mapSubEl) {
       if (zoomedProvObj) {
         mapSubEl.textContent = `Haritada yalnızca ${zoomedProvObj.name} ilçeleri gösteriliyor. İlçeye tıklayarak detay tablosunda seçebilir, başka ile tıklayarak geçiş yapabilirsiniz.`;
+      } else if (focusedGeoReg) {
+        mapSubEl.textContent = `${focusedGeoReg} bölgesindeki iller aktif görünümle gösteriliyor; bir ilin ilçelerini görmek için o ile tıklayın.`;
       } else if (isMapPartyDeltaMode) {
-        mapSubEl.textContent = isDistLevel
-          ? `${activeMapParty.name} partisinin 973 ilçedeki oy değişimi (kırmızı: düşüş, yeşil: artış).`
-          : `${activeMapParty.name} partisinin 81 ildeki oy değişimi (kırmızı: düşüş, yeşil: artış).`;
+        mapSubEl.textContent = `${activeMapParty.name} partisinin ${levelUnitLoc} oy değişimi (kırmızı: düşüş, yeşil: artış).`;
       } else if (isMapPartyMode) {
-        mapSubEl.textContent = isDistLevel
-          ? `${activeMapParty.name} partisinin 973 ilçedeki oy yoğunluğu (açıktan koyuya). Bir ilçeye tıklayarak il detayını açabilirsiniz.`
-          : `${activeMapParty.name} partisinin 81 ildeki oy yoğunluğu ve kazandığı milletvekilleri (açıktan koyuya).`;
+        mapSubEl.textContent = `${activeMapParty.name} partisinin ${levelUnitLoc} oy yoğunluğu (açıktan koyuya).`;
       } else if (isMapAllianceMode) {
         mapSubEl.textContent = focusedAllianceObj
-          ? `${focusedAllianceObj.name} ittifakının ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} toplam oy yoğunluğu (açıktan koyuya).`
-          : `İttifakların ve bağımsız partilerin ${isDistLevel ? '973 ilçedeki' : '81 ildeki'} toplam oyuna göre 1. olan bloklar ve ittifak bazlı vekiller.`;
-      } else if (isMapRegionMode) {
-        mapSubEl.textContent = focusedGeoReg
-          ? `${focusedGeoReg} bölgesindeki iller kendi sonuçlarıyla gösteriliyor; bir ilin ilçelerini görmek için o ile tıklayın.`
-          : `Aynı bölgedeki iller birleşik gösterilir; bir bölgeye tıklayarak o bölgenin illerini ve seçim sonucunu açın.`;
+          ? `${focusedAllianceObj.name} ittifakının ${levelUnitLoc} toplam oy yoğunluğu (açıktan koyuya).`
+          : `İttifakların ve bağımsız partilerin ${levelUnitLoc} toplam oyuna göre 1. olan bloklar ve ittifak bazlı vekiller.`;
+      } else if (isMapTurnoutMode) {
+        mapSubEl.textContent = `${levelUnitLoc} seçime katılım oranı (oy kullanan / kayıtlı seçmen, açıktan koyuya).`;
+      } else if (isActiveRegionMode) {
+        mapSubEl.textContent = `Aynı bölgedeki iller birleşik gösterilir; bir bölgeye tıklayarak illeri açın veya üstten başka harita modu seçin.`;
       } else {
         mapSubEl.textContent = isDistLevel
           ? '973 ilçenin tamamını ülke genelinde görün; fare tekerleğiyle yakınlaştırın, bir ilçeye tıklayarak o ile yakınlaşın.'
@@ -4929,7 +5441,7 @@ function renderSummaryCards() {
 
   const dotSel = document.getElementById('seatDotSizeSelect');
   if (dotSel) {
-    const disableDots = isDistLevel || isPresView || Boolean(zoomedPid);
+    const disableDots = isDistLevel || isActiveRegionMode || isPresView || Boolean(zoomedPid);
     dotSel.disabled = disableDots;
     dotSel.classList.toggle('opacity-50', disableDots);
     dotSel.classList.toggle('cursor-not-allowed', disableDots);
@@ -5069,53 +5581,60 @@ function renderSummaryCards() {
     (a, b) => (sim.seatsTotal[b.id] || 0) - (sim.seatsTotal[a.id] || 0)
   );
 
-  document.getElementById('parliamentBar').innerHTML = seatParties
-    .filter((p) => (sim.seatsTotal[p.id] || 0) > 0)
-    .map((p) => {
-      const mv = sim.seatsTotal[p.id];
-      const wPct = (mv / 600) * 100;
-      return `
-        <div
-          style="width:${wPct.toFixed(3)}%; background:${p.color}"
-          class="h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden transition-all duration-300 border-r border-white/25 last:border-0"
-          title="${escapeHtml(p.name)}: ${mv} MV (%${(sim.weightedNational[p.id] || 0).toFixed(2)})"
-        >
-          ${wPct >= 5.2 ? `${escapeHtml(p.short)} ${mv}` : ''}
-        </div>
-      `;
-    })
-    .join('');
+  syncStackedBarSegments(
+    document.getElementById('parliamentBar'),
+    seatParties
+      .filter((p) => (sim.seatsTotal[p.id] || 0) > 0)
+      .map((p) => {
+        const mv = sim.seatsTotal[p.id];
+        const wPct = (mv / 600) * 100;
+        return {
+          id: p.id,
+          pct: wPct,
+          color: p.color,
+          title: `${p.name}: ${mv} MV (%${(sim.weightedNational[p.id] || 0).toFixed(2)})`,
+          label: wPct >= 5.2 ? `${p.short} ${mv}` : '',
+          className:
+            'h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden vote-dist-segment border-r border-white/25',
+        };
+      })
+  );
 
-  document.getElementById('parliamentLegend').innerHTML = seatParties
-    .map((p) => {
-      const mv = sim.seatsTotal[p.id] || 0;
-      const diff = mv - (baseSeats[p.id] || 0);
-      const diffHtml =
-        diff !== 0
-          ? `<span class="text-[10.5px] font-bold ${diff > 0 ? 'text-emerald-600' : 'text-rose-600'}">(${diff > 0 ? '+' : ''}${diff})</span>`
-          : '';
-      const mbSub =
-        isMilliBakiye && (sim.nationalRemainderSeats[p.id] || 0) > 0
-          ? `<span class="text-[10px] text-indigo-700 font-semibold">[${sim.stage1SeatsByParty[p.id]}+${sim.nationalRemainderSeats[p.id]}MB]</span>`
-          : '';
-      const natPct = sim.weightedNational[p.id] || 0;
-      const isPassivePartner = !isPartyActive(p.id) && mv > 0;
-      const olTag = isPassivePartner
-        ? `<span class="text-[9px] font-bold px-1 rounded bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200" title="Ortak liste kontenjanından seçilen vekil">OL</span>`
-        : '';
-      return `
-        <div class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50/80 border border-slate-200/90">
-          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-          <span class="font-extrabold text-slate-900">${escapeHtml(p.short)}</span>
-          <span class="font-black text-slate-950">${mv}</span>
-          ${diffHtml}
-          ${olTag}
-          <span class="text-[10.5px] font-semibold text-slate-500">· %${natPct.toFixed(1)}</span>
-          ${mbSub}
-        </div>
-      `;
-    })
-    .join('');
+  const parlLegEl = document.getElementById('parliamentLegend');
+  if (parlLegEl) {
+    animateRankReorder(parlLegEl, 'parliamentLegend', () => {
+      parlLegEl.innerHTML = seatParties
+        .map((p) => {
+          const mv = sim.seatsTotal[p.id] || 0;
+          const diff = mv - (baseSeats[p.id] || 0);
+          const diffHtml =
+            diff !== 0
+              ? `<span class="text-[10.5px] font-bold ${diff > 0 ? 'text-emerald-600' : 'text-rose-600'}">(${diff > 0 ? '+' : ''}${diff})</span>`
+              : '';
+          const mbSub =
+            isMilliBakiye && (sim.nationalRemainderSeats[p.id] || 0) > 0
+              ? `<span class="text-[10px] text-indigo-700 font-semibold">[${sim.stage1SeatsByParty[p.id]}+${sim.nationalRemainderSeats[p.id]}MB]</span>`
+              : '';
+          const natPct = sim.weightedNational[p.id] || 0;
+          const isPassivePartner = !isPartyActive(p.id) && mv > 0;
+          const olTag = isPassivePartner
+            ? `<span class="text-[9px] font-bold px-1 rounded bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200" title="Ortak liste kontenjanından seçilen vekil">OL</span>`
+            : '';
+          return `
+            <div data-rank-id="${escapeHtml(p.id)}" class="rank-flip-item inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50/80 border border-slate-200/90">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+              <span class="font-extrabold text-slate-900">${escapeHtml(p.short)}</span>
+              <span class="font-black text-slate-950">${mv}</span>
+              ${diffHtml}
+              ${olTag}
+              <span class="text-[10.5px] font-semibold text-slate-500">· %${natPct.toFixed(1)}</span>
+              ${mbSub}
+            </div>
+          `;
+        })
+        .join('');
+    });
+  }
 
   // Sağ KPI Kartları
   const leader = seatParties[0];
@@ -5149,19 +5668,24 @@ function renderSummaryCards() {
   document.getElementById('kpiRepresentedValue').textContent = `%${representedPct.toFixed(1)}`;
   document.getElementById('kpiRepresentedSub').textContent = `Baraj altı / Diğer: %${unrepresentedPct.toFixed(1)}`;
 
-  document.getElementById('kpiProvinceWinners').innerHTML = getActiveParties().filter(
-    (p) => (sim.provinceWinnersCount[p.id] || 0) > 0
-  )
-    .sort((a, b) => sim.provinceWinnersCount[b.id] - sim.provinceWinnersCount[a.id])
-    .map(
-      (p) => `
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
-          <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
-          <span>${p.short}: ${sim.provinceWinnersCount[p.id]}</span>
-        </span>
-      `
-    )
-    .join('');
+  const kpiProvWinEl = document.getElementById('kpiProvinceWinners');
+  if (kpiProvWinEl) {
+    animateRankReorder(kpiProvWinEl, 'kpiProvinceWinners', () => {
+      kpiProvWinEl.innerHTML = getActiveParties().filter(
+        (p) => (sim.provinceWinnersCount[p.id] || 0) > 0
+      )
+        .sort((a, b) => sim.provinceWinnersCount[b.id] - sim.provinceWinnersCount[a.id])
+        .map(
+          (p) => `
+            <span data-rank-id="${escapeHtml(p.id)}" class="rank-flip-item inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800">
+              <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+              <span>${p.short}: ${sim.provinceWinnersCount[p.id]}</span>
+            </span>
+          `
+        )
+        .join('');
+    });
+  }
 
   renderNationalVotesCard();
   renderMilliBakiyeInspector();
@@ -5201,80 +5725,85 @@ function renderNationalVotesCard() {
     totalBadgeEl.textContent = `${modeNote} · ~${validM.toFixed(1)}M geçerli oy`;
   }
 
-  barEl.innerHTML = sorted
-    .filter((item) => item.pct > 0.05)
-    .map(({ p, pct }) => `
-      <div
-        style="width:${pct.toFixed(3)}%; background:${p.color}"
-        class="h-full flex items-center justify-center text-[9.5px] font-black text-white overflow-hidden transition-all duration-300 border-r border-white/25 last:border-0"
-        title="${p.name}: %${pct.toFixed(2)}"
-      >
-        ${pct >= 6.0 ? `${p.short} %${pct.toFixed(1)}` : ''}
-      </div>
-    `)
-    .join('');
+  syncStackedBarSegments(
+    barEl,
+    sorted
+      .filter((item) => item.pct > 0.05)
+      .map(({ p, pct }) => ({
+        id: p.id,
+        pct,
+        color: p.color,
+        title: `${p.name}: %${pct.toFixed(2)}`,
+        label: pct >= 6.0 ? `${p.short} %${pct.toFixed(1)}` : '',
+        className:
+          'h-full flex items-center justify-center text-[9.5px] font-black text-white overflow-hidden vote-dist-segment border-r border-white/25',
+      }))
+  );
 
   const njlPartnerInfo =
     sim.njlActivePartnerInfo ||
     (typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo() : {});
-  gridEl.innerHTML = sorted
-    .map(({ p, pct, seatPct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold }) => {
-      const bSign = diffBase > 0.005 ? '+' : '';
-      const bCls =
-        diffBase > 0.005 ? 'text-emerald-600' : diffBase < -0.005 ? 'text-rose-600' : 'text-slate-400';
+  animateRankReorder(gridEl, 'nationalVoteGrid', () => {
+    gridEl.innerHTML = sorted
+      .map(({ p, pct, seatPct, targetPct, basePct, diffBase, diffTarget, seats, belowThreshold }) => {
+        const bSign = diffBase > 0.005 ? '+' : '';
+        const bCls =
+          diffBase > 0.005 ? 'text-emerald-600' : diffBase < -0.005 ? 'text-rose-600' : 'text-slate-400';
 
-      const njlInfo = njlPartnerInfo[p.id];
-      const njlMain = njlInfo ? njlInfo.mainPartyId : null;
-      const showTargetDelta = Math.abs(diffTarget) >= 0.05;
-      const showRegionalActual = !njlInfo && Math.abs(seatPct - pct) >= 0.01;
-      const tSign = diffTarget > 0 ? '+' : '';
-      const targetLine = njlInfo && PARTY_MAP[njlMain]
-        ? `<div class="text-[9.5px] font-bold text-fuchsia-800 truncate" title="${escapeHtml(njlInfo.listName)} · Ana Parti: ${escapeHtml(PARTY_MAP[njlMain].name)}">→ ${escapeHtml(njlInfo.listName)} (${escapeHtml(PARTY_MAP[njlMain].short)})</div>`
-        : showRegionalActual
-          ? `<div class="text-[9.5px] font-bold text-teal-800 truncate" title="Bölgesel birleştirme sonrası fiili ülke oyu (baraj bu orana göre uygulanır)">Fiili: %${seatPct.toFixed(2)}</div>`
-          : showTargetDelta
-            ? `<div class="text-[9.5px] font-semibold text-indigo-700 truncate" title="Hedef: %${targetPct.toFixed(2)} (Fark: ${tSign}${diffTarget.toFixed(2)})">Hdf %${targetPct.toFixed(1)} (${tSign}${diffTarget.toFixed(1)})</div>`
-            : `<div class="text-[9.5px] text-slate-400 truncate">Baz: %${basePct.toFixed(1)}</div>`;
+        const njlInfo = njlPartnerInfo[p.id];
+        const njlMain = njlInfo ? njlInfo.mainPartyId : null;
+        const showTargetDelta = Math.abs(diffTarget) >= 0.05;
+        const showRegionalActual = !njlInfo && Math.abs(seatPct - pct) >= 0.01;
+        const tSign = diffTarget > 0 ? '+' : '';
+        const targetLine = njlInfo && PARTY_MAP[njlMain]
+          ? `<div class="text-[9.5px] font-bold text-fuchsia-800 truncate" title="${escapeHtml(njlInfo.listName)} · Ana Parti: ${escapeHtml(PARTY_MAP[njlMain].name)}">→ ${escapeHtml(njlInfo.listName)} (${escapeHtml(PARTY_MAP[njlMain].short)})</div>`
+          : showRegionalActual
+            ? `<div class="text-[9.5px] font-bold text-teal-800 truncate" title="Bölgesel birleştirme sonrası fiili ülke oyu (baraj bu orana göre uygulanır)">Fiili: %${seatPct.toFixed(2)}</div>`
+            : showTargetDelta
+              ? `<div class="text-[9.5px] font-semibold text-indigo-700 truncate" title="Hedef: %${targetPct.toFixed(2)} (Fark: ${tSign}${diffTarget.toFixed(2)})">Hdf %${targetPct.toFixed(1)} (${tSign}${diffTarget.toFixed(1)})</div>`
+              : `<div class="text-[9.5px] text-slate-400 truncate">Baz: %${basePct.toFixed(1)}</div>`;
 
-      const statusPill = njlMain && seats > 0
-        ? `<span class="text-[9.5px] font-extrabold text-fuchsia-800">${seats} MV (OL)</span>`
-        : belowThreshold
-          ? `<span class="text-[9px] font-bold px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200">Baraj Altı</span>`
-          : seats > 0
-            ? `<span class="text-[9.5px] font-bold text-slate-600">${seats} MV</span>`
-            : `<span class="text-[9.5px] text-slate-400">0 MV</span>`;
+        const statusPill = njlMain && seats > 0
+          ? `<span class="text-[9.5px] font-extrabold text-fuchsia-800">${seats} MV (OL)</span>`
+          : belowThreshold
+            ? `<span class="text-[9px] font-bold px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200">Baraj Altı</span>`
+            : seats > 0
+              ? `<span class="text-[9.5px] font-bold text-slate-600">${seats} MV</span>`
+              : `<span class="text-[9px] text-slate-400">0 MV</span>`;
 
-      const isFocusedOnMap =
-        state.electionView === 'parliament' &&
-        (state.mapMode === 'party' || state.mapMode === 'partyDelta') &&
-        state.mapPartyId === p.id;
-      return `
-        <div
-          data-national-party-card="${p.id}"
-          title="${escapeHtml(p.name)} oy dağılımını haritada görmek için tıklayın"
-          class="p-2 rounded-[10px] border cursor-pointer transition hover:border-slate-400 hover:shadow-xs ${
-            isFocusedOnMap
-              ? 'ring-2 ring-slate-900 border-slate-900 bg-white'
-              : belowThreshold
-                ? 'border-rose-200/90 bg-rose-50/25'
-                : 'border-slate-200/90 bg-slate-50/60 hover:bg-white'
-          } flex flex-col justify-between gap-0.5">
-          <div class="flex items-center justify-between gap-1">
-            <span class="inline-flex items-center gap-1 min-w-0">
-              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-              <span class="text-[11px] font-extrabold text-slate-900 truncate">${p.short}</span>
-            </span>
-            ${statusPill}
+        const isFocusedOnMap =
+          state.electionView === 'parliament' &&
+          (state.mapMode === 'party' || state.mapMode === 'partyDelta') &&
+          state.mapPartyId === p.id;
+        return `
+          <div
+            data-rank-id="${escapeHtml(p.id)}"
+            data-national-party-card="${p.id}"
+            title="${escapeHtml(p.name)} oy dağılımını haritada görmek için tıklayın"
+            class="rank-flip-item p-2 rounded-[10px] border cursor-pointer transition hover:border-slate-400 hover:shadow-xs ${
+              isFocusedOnMap
+                ? 'ring-2 ring-slate-900 border-slate-900 bg-white'
+                : belowThreshold
+                  ? 'border-rose-200/90 bg-rose-50/25'
+                  : 'border-slate-200/90 bg-slate-50/60 hover:bg-white'
+            } flex flex-col justify-between gap-0.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="inline-flex items-center gap-1 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                <span class="text-[11px] font-extrabold text-slate-900 truncate">${p.short}</span>
+              </span>
+              ${statusPill}
+            </div>
+            <div class="flex items-baseline justify-between gap-1 mt-0.5">
+              <span class="text-sm font-black text-slate-950">%${pct.toFixed(2)}</span>
+              <span class="text-[10px] font-bold ${bCls}" title="2023'e göre fark">${bSign}${diffBase.toFixed(1)}</span>
+            </div>
+            ${targetLine}
           </div>
-          <div class="flex items-baseline justify-between gap-1 mt-0.5">
-            <span class="text-sm font-black text-slate-950">%${pct.toFixed(2)}</span>
-            <span class="text-[10px] font-bold ${bCls}" title="2023'e göre fark">${bSign}${diffBase.toFixed(1)}</span>
-          </div>
-          ${targetLine}
-        </div>
-      `;
-    })
-    .join('');
+        `;
+      })
+      .join('');
+  });
 }
 
 function renderMilliBakiyeInspector() {
@@ -5469,6 +5998,34 @@ function appendSidePanelTurnout(el, info, label) {
   );
 }
 
+function getSimTableAllianceBlocks(sim) {
+  const ctx = typeof getActiveAllianceBlocks === 'function'
+    ? getActiveAllianceBlocks()
+    : { blocks: [], blockById: {}, hasActiveAlliances: false };
+  const njlMap = sim?.njlActivePartnerMap || {};
+  const blocks = (ctx.blocks || []).filter((b) => b.isAlliance || !njlMap[b.partyId]);
+  return {
+    blocks,
+    blockById: Object.fromEntries(blocks.map((b) => [b.id, b])),
+    hasActiveAlliances: Boolean(ctx.hasActiveAlliances),
+  };
+}
+
+function syncSimTableEntitySwitchUi(isPres = false) {
+  const mode = state.tableEntityMode === 'alliance' ? 'alliance' : 'party';
+  ['sidePanelEntitySwitchWrap', 'distTableEntitySwitchWrap', 'provTableEntitySwitchWrap'].forEach((id) => {
+    const wrap = document.getElementById(id);
+    if (wrap) wrap.classList.toggle('hidden', Boolean(isPres));
+  });
+  document.querySelectorAll('.sim-table-entity-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-sim-table-entity') === mode;
+    btn.classList.toggle('bg-white', active);
+    btn.classList.toggle('text-slate-900', active);
+    btn.classList.toggle('shadow-xs', active);
+    btn.classList.toggle('text-slate-600', !active);
+  });
+}
+
 function renderMapSideResultsPanel() {
   const sim = state.sim;
   if (!sim) return;
@@ -5490,6 +6047,9 @@ function renderMapSideResultsPanel() {
   const distSim = sim.districtDemos?.[prov.id] || null;
   const isPres = state.electionView === 'presidential' && Boolean(getActivePresData()?.provinceResults?.[prov.id]);
   const presSim = isPres ? getActivePresData() : null;
+  const isAllianceTbl = !isPres && state.tableEntityMode === 'alliance';
+  syncSimTableEntitySwitchUi(isPres);
+  const simBlocks = isAllianceTbl ? getSimTableAllianceBlocks(sim).blocks : null;
 
   // Geçerli ilçe / bölge seçimlerini doğrula
   const selDistId = state.selectedDistrictId && distSim?.districtResults?.[state.selectedDistrictId]
@@ -5506,7 +6066,7 @@ function renderMapSideResultsPanel() {
   }
 
   // Bölgesel Bakış: Coğrafi bölge odaklı sonuç ve bölgedeki iller listesi
-  const isGeoRegionMode = isPres ? state.presMapMode === 'region' : state.mapMode === 'region';
+  const isGeoRegionMode = state.mapLevel === 'region';
   const focusGeoReg = isGeoRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all'
     ? state.mapRegionFocus
     : null;
@@ -5562,23 +6122,25 @@ function renderMapSideResultsPanel() {
             <th class="py-1 pl-1 text-right">Fark</th>
           </tr>
         `;
-        tbodyEl.innerHTML = (rSt.ranked || [])
-          .map((item) => {
-            const sign = item.diffNat > 0.005 ? '+' : '';
-            const cls = item.diffNat > 0.005 ? 'text-emerald-600' : item.diffNat < -0.005 ? 'text-rose-600' : 'text-slate-400';
-            return `
-              <tr class="hover:bg-white/80">
-                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.cand?.color || '#94a3b8'}"></span>
-                  <span class="truncate max-w-[115px]">${escapeHtml(item.cand?.name || item.id)}</span>
-                </td>
-                <td class="py-1 px-1 text-right text-slate-500">%${(item.natVal || 0).toFixed(1)}</td>
-                <td class="py-1 px-1 text-right font-black text-slate-950">%${(item.val || 0).toFixed(2)}</td>
-                <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${(item.diffNat || 0).toFixed(1)}</td>
-              </tr>
-            `;
-          })
-          .join('');
+        animateRankReorder(tbodyEl, `side:geoReg:${focusGeoReg}:cb:${presSim.isRunoff ? '2' : '1'}`, () => {
+          tbodyEl.innerHTML = (rSt.ranked || [])
+            .map((item) => {
+              const sign = item.diffNat > 0.005 ? '+' : '';
+              const cls = item.diffNat > 0.005 ? 'text-emerald-600' : item.diffNat < -0.005 ? 'text-rose-600' : 'text-slate-400';
+              return `
+                <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item hover:bg-white/80">
+                  <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.cand?.color || '#94a3b8'}"></span>
+                    <span class="truncate max-w-[115px]">${escapeHtml(item.cand?.name || item.id)}</span>
+                  </td>
+                  <td class="py-1 px-1 text-right text-slate-500">%${(item.natVal || 0).toFixed(1)}</td>
+                  <td class="py-1 px-1 text-right font-black text-slate-950">%${(item.val || 0).toFixed(2)}</td>
+                  <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${(item.diffNat || 0).toFixed(1)}</td>
+                </tr>
+              `;
+            })
+            .join('');
+        });
 
         const provBtns = regProvs
           .map((p) => {
@@ -5607,6 +6169,78 @@ function renderMapSideResultsPanel() {
         return;
       }
 
+      if (isAllianceTbl && simBlocks && typeof evaluateRegionAllianceBlocks === 'function') {
+        const allEv = evaluateRegionAllianceBlocks(rSt.simVotes, rSt.baseVotes, rSt.seats, simBlocks);
+        const top1 = allEv.ranked[0];
+        const top2 = allEv.ranked[1];
+        const seatLeader = allEv.ranked.filter((x) => x.seats > 0).sort((a, b) => b.seats - a.seats || b.val - a.val)[0] || null;
+        metaEl.textContent = `${rSt.provCount} İl · ${rSt.totalSeats} MV · ~${Math.round(rSt.validVotes || 0).toLocaleString('tr-TR')} geçerli oy`;
+        statusRowEl.innerHTML = `
+          <span class="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 font-bold">
+            1. İttifak: ${escapeHtml(top1?.block?.short || '—')} (%${(top1?.val || 0).toFixed(2)})
+          </span>
+          ${top2 ? `<span class="text-slate-500 font-semibold">+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)} puan</span>` : ''}
+          ${seatLeader ? `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">MV Lideri: ${escapeHtml(seatLeader.block.short)} (${seatLeader.seats})</span>` : ''}
+        `;
+        theadEl.innerHTML = `
+          <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+            <th class="py-1 pr-1.5">İttifak</th>
+            <th class="py-1 px-1 text-right">2023</th>
+            <th class="py-1 px-1 text-right">Bölge</th>
+            <th class="py-1 px-1 text-right">Fark</th>
+            <th class="py-1 pl-1 text-right">MV</th>
+          </tr>
+        `;
+        animateRankReorder(tbodyEl, `side:geoReg:${focusGeoReg}:mv:alliance`, () => {
+          tbodyEl.innerHTML = allEv.ranked
+            .map((item) => {
+              const b = item.block;
+              const sign = item.diff > 0.005 ? '+' : '';
+              const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+              const memTitle = b.isAlliance ? b.members.map((m) => getPartyMeta(m).short).join(' + ') : '';
+              return `
+                <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item hover:bg-white/80" ${memTitle ? `title="${escapeHtml(memTitle)}"` : ''}>
+                  <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${b.color}"></span>
+                    <span class="truncate max-w-[115px]">${escapeHtml(b.short)}</span>
+                  </td>
+                  <td class="py-1 px-1 text-right text-slate-500">%${(item.base || 0).toFixed(1)}</td>
+                  <td class="py-1 px-1 text-right font-bold text-slate-900">%${(item.val || 0).toFixed(2)}</td>
+                  <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${(item.diff || 0).toFixed(1)}</td>
+                  <td class="py-1 pl-1 text-right whitespace-nowrap">${item.seats > 0 ? `<span class="font-black text-slate-950">${item.seats}</span>` : '<span class="text-slate-300">0</span>'}</td>
+                </tr>
+              `;
+            })
+            .join('');
+        });
+
+        const provBtns = regProvs
+          .map((p) => {
+            const pr = sim.provinceResults?.[p.id];
+            const pEv = pr ? evaluateRegionAllianceBlocks(pr.simVotes, pr.effBase, null, simBlocks) : null;
+            const wCol = pEv?.winner?.block?.color || '#94a3b8';
+            return `
+              <button
+                type="button"
+                data-side-reg-prov="${p.id}"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-300 font-bold text-slate-800 text-[10px] transition"
+                title="${escapeHtml(p.name)} (${p.mv} MV) — İlçelerini görmek için tıklayın"
+              >
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${wCol}"></span>
+                <span>${escapeHtml(p.name)}</span>
+                <span class="text-slate-400 font-semibold">${p.mv}</span>
+              </button>
+            `;
+          })
+          .join('');
+
+        footerEl.innerHTML = `
+          <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Bölgedeki İller (${regProvs.length}) — İlçeler için tıklayın</div>
+          <div class="flex flex-wrap gap-1">${provBtns}</div>
+        `;
+        return;
+      }
+
       const top1 = rSt.ranked?.[0];
       const top2 = rSt.ranked?.[1];
       const p1 = top1?.party || getPartyMeta(top1?.id);
@@ -5627,25 +6261,27 @@ function renderMapSideResultsPanel() {
           <th class="py-1 pl-1 text-right">MV</th>
         </tr>
       `;
-      tbodyEl.innerHTML = (rSt.ranked || [])
-        .map((item) => {
-          const p = item.party || getPartyMeta(item.id);
-          const sign = item.diff > 0.005 ? '+' : '';
-          const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
-          return `
-            <tr class="hover:bg-white/80">
-              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-                <span>${escapeHtml(p.short)}</span>
-              </td>
-              <td class="py-1 px-1 text-right text-slate-500">%${(item.base || 0).toFixed(1)}</td>
-              <td class="py-1 px-1 text-right font-bold text-slate-900">%${(item.val || 0).toFixed(2)}</td>
-              <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${(item.diff || 0).toFixed(1)}</td>
-              <td class="py-1 pl-1 text-right whitespace-nowrap">${item.seats > 0 ? `<span class="font-black text-slate-950">${item.seats}</span>` : '<span class="text-slate-300">0</span>'}</td>
-            </tr>
-          `;
-        })
-        .join('');
+      animateRankReorder(tbodyEl, `side:geoReg:${focusGeoReg}:mv:party`, () => {
+        tbodyEl.innerHTML = (rSt.ranked || [])
+          .map((item) => {
+            const p = item.party || getPartyMeta(item.id);
+            const sign = item.diff > 0.005 ? '+' : '';
+            const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            return `
+              <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item hover:bg-white/80">
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                  <span>${escapeHtml(p.short)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${(item.base || 0).toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-bold text-slate-900">%${(item.val || 0).toFixed(2)}</td>
+                <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${(item.diff || 0).toFixed(1)}</td>
+                <td class="py-1 pl-1 text-right whitespace-nowrap">${item.seats > 0 ? `<span class="font-black text-slate-950">${item.seats}</span>` : '<span class="text-slate-300">0</span>'}</td>
+              </tr>
+            `;
+          })
+          .join('');
+      });
 
       const provBtns = regProvs
         .map((p) => {
@@ -5762,24 +6398,26 @@ function renderMapSideResultsPanel() {
           <th class="py-1 pl-1 text-right">Fark</th>
         </tr>
       `;
-      tbodyEl.innerHTML = dRes.ranked
-        .map((item) => {
-          const c = presSim.candById[item.id];
-          const sign = item.diffProv > 0.005 ? '+' : '';
-          const cls = item.diffProv > 0.005 ? 'text-emerald-600' : item.diffProv < -0.005 ? 'text-rose-600' : 'text-slate-400';
-          return `
-            <tr class="hover:bg-white/80">
-              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
-                <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
-              </td>
-              <td class="py-1 px-1 text-right text-slate-500">%${item.provVal.toFixed(1)}</td>
-              <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
-              <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffProv.toFixed(1)}</td>
-            </tr>
-          `;
-        })
-        .join('');
+      animateRankReorder(tbodyEl, `side:dist:${selDistId}:cb:${presSim.isRunoff ? '2' : '1'}`, () => {
+        tbodyEl.innerHTML = dRes.ranked
+          .map((item) => {
+            const c = presSim.candById[item.id];
+            const sign = item.diffProv > 0.005 ? '+' : '';
+            const cls = item.diffProv > 0.005 ? 'text-emerald-600' : item.diffProv < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            return `
+              <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item hover:bg-white/80">
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+                  <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${item.provVal.toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+                <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffProv.toFixed(1)}</td>
+              </tr>
+            `;
+          })
+          .join('');
+      });
 
       appendSidePanelTurnout(statusRowEl, dRes.turnout, `CB ${roundLbl}`);
       footerEl.innerHTML = `
@@ -5815,24 +6453,26 @@ function renderMapSideResultsPanel() {
           <th class="py-1 pl-1 text-right">Fark</th>
         </tr>
       `;
-      tbodyEl.innerHTML = rRes.ranked
-        .map((item) => {
-          const c = presSim.candById[item.id];
-          const sign = item.diffProv > 0.005 ? '+' : '';
-          const cls = item.diffProv > 0.005 ? 'text-emerald-600' : item.diffProv < -0.005 ? 'text-rose-600' : 'text-slate-400';
-          return `
-            <tr class="hover:bg-white/80">
-              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
-                <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
-              </td>
-              <td class="py-1 px-1 text-right text-slate-500">%${item.provVal.toFixed(1)}</td>
-              <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
-              <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffProv.toFixed(1)}</td>
-            </tr>
-          `;
-        })
-        .join('');
+      animateRankReorder(tbodyEl, `side:reg:${selRegId}:cb:${presSim.isRunoff ? '2' : '1'}`, () => {
+        tbodyEl.innerHTML = rRes.ranked
+          .map((item) => {
+            const c = presSim.candById[item.id];
+            const sign = item.diffProv > 0.005 ? '+' : '';
+            const cls = item.diffProv > 0.005 ? 'text-emerald-600' : item.diffProv < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            return `
+              <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item hover:bg-white/80">
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+                  <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${item.provVal.toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+                <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffProv.toFixed(1)}</td>
+              </tr>
+            `;
+          })
+          .join('');
+      });
 
       appendSidePanelTurnout(statusRowEl, rRes.turnout, `CB ${roundLbl}`);
       footerEl.innerHTML = `
@@ -5866,25 +6506,27 @@ function renderMapSideResultsPanel() {
         <th class="py-1 pl-1 text-right">Fark</th>
       </tr>
     `;
-    tbodyEl.innerHTML = pProvRes.ranked
-      .map((item) => {
-        const c = presSim.candById[item.id];
-        const sign = item.diffNat > 0.005 ? '+' : '';
-        const cls = item.diffNat > 0.005 ? 'text-emerald-600' : item.diffNat < -0.005 ? 'text-rose-600' : 'text-slate-400';
-        const isFoc = state.presMapMode === 'candidate' && state.presMapCandId === item.id;
-        return `
-          <tr class="${isFoc ? 'bg-violet-50' : 'hover:bg-white/80'}">
-            <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
-              <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
-            </td>
-            <td class="py-1 px-1 text-right text-slate-500">%${item.natVal.toFixed(1)}</td>
-            <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
-            <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffNat.toFixed(1)}</td>
-          </tr>
-        `;
-      })
-      .join('');
+    animateRankReorder(tbodyEl, `side:prov:${prov.id}:cb:${presSim.isRunoff ? '2' : '1'}`, () => {
+      tbodyEl.innerHTML = pProvRes.ranked
+        .map((item) => {
+          const c = presSim.candById[item.id];
+          const sign = item.diffNat > 0.005 ? '+' : '';
+          const cls = item.diffNat > 0.005 ? 'text-emerald-600' : item.diffNat < -0.005 ? 'text-rose-600' : 'text-slate-400';
+          const isFoc = state.presMapMode === 'candidate' && state.presMapCandId === item.id;
+          return `
+            <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item ${isFoc ? 'bg-violet-50' : 'hover:bg-white/80'}">
+              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+                <span class="truncate max-w-[115px]">${escapeHtml(c.name)}</span>
+              </td>
+              <td class="py-1 px-1 text-right text-slate-500">%${item.natVal.toFixed(1)}</td>
+              <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+              <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diffNat.toFixed(1)}</td>
+            </tr>
+          `;
+        })
+        .join('');
+    });
 
     appendSidePanelTurnout(statusRowEl, pProvRes.turnout, `CB ${roundLbl}`);
     footerEl.innerHTML = `
@@ -5904,51 +6546,99 @@ function renderMapSideResultsPanel() {
     // MV: İLÇE SONUÇLARI
     const dRes = distSim.districtResults[selDistId];
     const dist = dRes.district;
-    const top1 = dRes.ranked[0];
-    const top2 = dRes.ranked[1];
-    const p1 = getPartyMeta(top1?.id);
     const regTag = DISTRICT_TO_ELECTORAL_REGION?.[selDistId];
 
     badgeEl.textContent = prov.plate;
     titleEl.textContent = `${dist.name} İlçesi`;
     metaEl.textContent = `${prov.name}${regTag ? ` · ${regTag.shortName} (${regTag.mv} MV)` : ''} · ~${presValidVotesText(null, dRes.votes ?? dist.votes)} geçerli oy`;
 
-    statusRowEl.innerHTML = dRes.flipped
-      ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
-           El Değiştirdi: ${escapeHtml(getPartyMeta(dRes.baseWinnerId).short)} → ${escapeHtml(p1.short)}
-         </span>`
-      : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
-           1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
-         </span>`;
+    if (isAllianceTbl && simBlocks && typeof evaluateRegionAllianceBlocks === 'function') {
+      const allEv = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.effBase, null, simBlocks);
+      const top1 = allEv.ranked[0];
+      const top2 = allEv.ranked[1];
+      const b1 = top1?.block;
+      const bBase = allEv.baseWinner?.block;
+      statusRowEl.innerHTML = allEv.flipped
+        ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+             El Değiştirdi: ${escapeHtml(bBase?.short || '—')} → ${escapeHtml(b1?.short || '—')}
+           </span>`
+        : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
+             1. İttifak: ${escapeHtml(b1?.short || '—')} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
+           </span>`;
+      theadEl.innerHTML = `
+        <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+          <th class="py-1 pr-1.5">İttifak</th>
+          <th class="py-1 px-1 text-right">Baz</th>
+          <th class="py-1 px-1 text-right">Sim</th>
+          <th class="py-1 pl-1 text-right">Fark</th>
+        </tr>
+      `;
+      animateRankReorder(tbodyEl, `side:dist:${selDistId}:mv:alliance`, () => {
+        tbodyEl.innerHTML = allEv.ranked
+          .map((item) => {
+            const b = item.block;
+            const sign = item.diff > 0.005 ? '+' : '';
+            const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            const isFoc = state.mapMode === 'alliance' && state.mapAllianceFocusId === item.id;
+            const memTitle = b.isAlliance ? b.members.map((m) => getPartyMeta(m).short).join(' + ') : '';
+            return `
+              <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item ${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}" ${memTitle ? `title="${escapeHtml(memTitle)}"` : ''}>
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${b.color}"></span>
+                  <span class="truncate max-w-[115px]">${escapeHtml(b.short)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+                <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+              </tr>
+            `;
+          })
+          .join('');
+      });
+    } else {
+      const top1 = dRes.ranked[0];
+      const top2 = dRes.ranked[1];
+      const p1 = getPartyMeta(top1?.id);
 
-    theadEl.innerHTML = `
-      <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
-        <th class="py-1 pr-1.5">Parti</th>
-        <th class="py-1 px-1 text-right">Baz</th>
-        <th class="py-1 px-1 text-right">Sim</th>
-        <th class="py-1 pl-1 text-right">Fark</th>
-      </tr>
-    `;
+      statusRowEl.innerHTML = dRes.flipped
+        ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+             El Değiştirdi: ${escapeHtml(getPartyMeta(dRes.baseWinnerId).short)} → ${escapeHtml(p1.short)}
+           </span>`
+        : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
+             1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
+           </span>`;
 
-    tbodyEl.innerHTML = dRes.ranked
-      .map((item) => {
-        const p = getPartyMeta(item.id);
-        const sign = item.diff > 0.005 ? '+' : '';
-        const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
-        const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
-        return `
-          <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
-            <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-              <span>${escapeHtml(p.short)}</span>
-            </td>
-            <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
-            <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
-            <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
-          </tr>
-        `;
-      })
-      .join('');
+      theadEl.innerHTML = `
+        <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+          <th class="py-1 pr-1.5">Parti</th>
+          <th class="py-1 px-1 text-right">Baz</th>
+          <th class="py-1 px-1 text-right">Sim</th>
+          <th class="py-1 pl-1 text-right">Fark</th>
+        </tr>
+      `;
+
+      animateRankReorder(tbodyEl, `side:dist:${selDistId}:mv:party`, () => {
+        tbodyEl.innerHTML = dRes.ranked
+          .map((item) => {
+            const p = getPartyMeta(item.id);
+            const sign = item.diff > 0.005 ? '+' : '';
+            const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
+            return `
+              <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item ${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                  <span>${escapeHtml(p.short)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-black text-slate-950">%${item.val.toFixed(2)}</td>
+                <td class="py-1 pl-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+              </tr>
+            `;
+          })
+          .join('');
+      });
+    }
 
     appendSidePanelTurnout(statusRowEl, mvTurnoutInfo(dRes), 'Meclis');
     footerEl.innerHTML = `
@@ -5966,73 +6656,142 @@ function renderMapSideResultsPanel() {
   if (selRegId && res.regionById?.[selRegId]) {
     // MV: SEÇİM BÖLGESİ SONUÇLARI
     const rRes = res.regionById[selRegId];
-    const top1 = rRes.ranked[0];
-    const top2 = rRes.ranked[1];
-    const p1 = getPartyMeta(top1?.id);
-
     badgeEl.textContent = `${rRes.regionNo}.B`;
     titleEl.textContent = rRes.name;
     metaEl.textContent = `${rRes.mv} Milletvekili · ${rRes.districtIds.length} İlçe · ~${Math.round(rRes.votes).toLocaleString('tr-TR')} geçerli oy`;
 
-    statusRowEl.innerHTML = rRes.flipped
-      ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
-           El Değiştirdi: ${escapeHtml(getPartyMeta(rRes.baseWinnerId).short)} → ${escapeHtml(p1.short)}
-         </span>`
-      : `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-bold">
-           1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
-         </span>`;
+    let chips = '';
+    if (isAllianceTbl && simBlocks && typeof evaluateRegionAllianceBlocks === 'function') {
+      const allEv = evaluateRegionAllianceBlocks(rRes.simVotes, rRes.effBase, rRes.seats, simBlocks);
+      const top1 = allEv.ranked[0];
+      const top2 = allEv.ranked[1];
+      const b1 = top1?.block;
+      const bBase = allEv.baseWinner?.block;
+      statusRowEl.innerHTML = allEv.flipped
+        ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+             El Değiştirdi: ${escapeHtml(bBase?.short || '—')} → ${escapeHtml(b1?.short || '—')}
+           </span>`
+        : `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-bold">
+             1. İttifak: ${escapeHtml(b1?.short || '—')} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
+           </span>`;
+      theadEl.innerHTML = `
+        <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+          <th class="py-1 pr-1.5">İttifak</th>
+          <th class="py-1 px-1 text-right">Baz</th>
+          <th class="py-1 px-1 text-right">Bölge</th>
+          <th class="py-1 px-1 text-right">Fark</th>
+          <th class="py-1 pl-1 text-right">MV</th>
+        </tr>
+      `;
+      animateRankReorder(tbodyEl, `side:reg:${selRegId}:mv:alliance`, () => {
+        tbodyEl.innerHTML = allEv.ranked
+          .map((item) => {
+            const b = item.block;
+            const mv = item.seats || 0;
+            const s3 = rRes.stage3Seats ? b.members.reduce((acc, m) => acc + (rRes.stage3Seats[m] || 0), 0) : 0;
+            const sign = item.diff > 0.005 ? '+' : '';
+            const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            const mvHtml =
+              mv > 0
+                ? isMB && s3 > 0
+                  ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
+                  : `<span class="font-black text-slate-950">${mv}</span>`
+                : '<span class="text-slate-300">0</span>';
+            const isFoc = state.mapMode === 'alliance' && state.mapAllianceFocusId === item.id;
+            const memTitle = b.isAlliance ? b.members.map((m) => getPartyMeta(m).short).join(' + ') : '';
+            return `
+              <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item ${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}" ${memTitle ? `title="${escapeHtml(memTitle)}"` : ''}>
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${b.color}"></span>
+                  <span class="truncate max-w-[115px]">${escapeHtml(b.short)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
+                <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+                <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
+              </tr>
+            `;
+          })
+          .join('');
+      });
+      chips = allEv.ranked
+        .filter((x) => x.seats > 0)
+        .sort((a, b) => b.seats - a.seats || b.val - a.val)
+        .map(
+          (x) => `
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
+              <span class="w-2 h-2 rounded-full" style="background:${x.block.color}"></span>
+              ${escapeHtml(x.block.short)}: ${x.seats}
+            </span>
+          `
+        )
+        .join('');
+    } else {
+      const top1 = rRes.ranked[0];
+      const top2 = rRes.ranked[1];
+      const p1 = getPartyMeta(top1?.id);
 
-    theadEl.innerHTML = `
-      <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
-        <th class="py-1 pr-1.5">Parti</th>
-        <th class="py-1 px-1 text-right">Baz</th>
-        <th class="py-1 px-1 text-right">Bölge</th>
-        <th class="py-1 px-1 text-right">Fark</th>
-        <th class="py-1 pl-1 text-right">MV</th>
-      </tr>
-    `;
+      statusRowEl.innerHTML = rRes.flipped
+        ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+             El Değiştirdi: ${escapeHtml(getPartyMeta(rRes.baseWinnerId).short)} → ${escapeHtml(p1.short)}
+           </span>`
+        : `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-bold">
+             1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
+           </span>`;
 
-    tbodyEl.innerHTML = rRes.ranked
-      .map((item) => {
-        const p = getPartyMeta(item.id);
-        const mv = rRes.seats[item.id] || 0;
-        const s1 = rRes.stage1Seats ? (rRes.stage1Seats[item.id] || 0) : mv;
-        const s3 = rRes.stage3Seats ? (rRes.stage3Seats[item.id] || 0) : 0;
-        const sign = item.diff > 0.005 ? '+' : '';
-        const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
-        const mvHtml =
-          mv > 0
-            ? isMB && s3 > 0
-              ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
-              : `<span class="font-black text-slate-950">${mv}</span>`
-            : '<span class="text-slate-300">0</span>';
-        const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
-        return `
-          <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
-            <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-              <span>${escapeHtml(p.short)}</span>
-            </td>
-            <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
-            <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
-            <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
-            <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
-          </tr>
-        `;
-      })
-      .join('');
+      theadEl.innerHTML = `
+        <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+          <th class="py-1 pr-1.5">Parti</th>
+          <th class="py-1 px-1 text-right">Baz</th>
+          <th class="py-1 px-1 text-right">Bölge</th>
+          <th class="py-1 px-1 text-right">Fark</th>
+          <th class="py-1 pl-1 text-right">MV</th>
+        </tr>
+      `;
 
-    const chips = PARTIES.filter((p) => (rRes.seats[p.id] || 0) > 0)
-      .sort((a, b) => rRes.seats[b.id] - rRes.seats[a.id])
-      .map(
-        (p) => `
-          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
-            <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
-            ${p.short}: ${rRes.seats[p.id]}
-          </span>
-        `
-      )
-      .join('');
+      animateRankReorder(tbodyEl, `side:reg:${selRegId}:mv:party`, () => {
+        tbodyEl.innerHTML = rRes.ranked
+          .map((item) => {
+            const p = getPartyMeta(item.id);
+            const mv = rRes.seats[item.id] || 0;
+            const s3 = rRes.stage3Seats ? (rRes.stage3Seats[item.id] || 0) : 0;
+            const sign = item.diff > 0.005 ? '+' : '';
+            const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+            const mvHtml =
+              mv > 0
+                ? isMB && s3 > 0
+                  ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
+                  : `<span class="font-black text-slate-950">${mv}</span>`
+                : '<span class="text-slate-300">0</span>';
+            const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
+            return `
+              <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item ${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
+                <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                  <span>${escapeHtml(p.short)}</span>
+                </td>
+                <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+                <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
+                <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+                <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
+              </tr>
+            `;
+          })
+          .join('');
+      });
+
+      chips = PARTIES.filter((p) => (rRes.seats[p.id] || 0) > 0)
+        .sort((a, b) => rRes.seats[b.id] - rRes.seats[a.id])
+        .map(
+          (p) => `
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
+              <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+              ${p.short}: ${rRes.seats[p.id]}
+            </span>
+          `
+        )
+        .join('');
+    }
 
     const jlFootNote = rRes.jointListDetails && rRes.jointListDetails.length > 0
       ? `<div class="text-[10px] font-semibold text-fuchsia-900 bg-fuchsia-50 border border-fuchsia-200 rounded px-2 py-1">
@@ -6060,72 +6819,142 @@ function renderMapSideResultsPanel() {
   }
 
   // MV: İL GENELİ SONUÇLARI
-  const top1 = res.ranked[0];
-  const top2 = res.ranked[1];
-  const p1 = getPartyMeta(top1?.id);
-
   badgeEl.textContent = prov.plate;
   titleEl.textContent = prov.name;
   metaEl.textContent = `${prov.mv} MV${regionsList ? ` (${regionsList.length} Bölge)` : ''} · ${prov.region} · ~${presValidVotesText(null, res.votes ?? prov.votes)} geçerli oy`;
 
-  statusRowEl.innerHTML = res.flipped
-    ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
-         El Değiştirdi: ${escapeHtml(getPartyMeta(res.baseWinnerId).short)} → ${escapeHtml(p1.short)}
-       </span>`
-    : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
-         1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
-       </span>`;
+  let chips = '';
+  if (isAllianceTbl && simBlocks && typeof evaluateRegionAllianceBlocks === 'function') {
+    const allEv = evaluateRegionAllianceBlocks(res.simVotes, res.effBase, res.seats, simBlocks);
+    const top1 = allEv.ranked[0];
+    const top2 = allEv.ranked[1];
+    const b1 = top1?.block;
+    const bBase = allEv.baseWinner?.block;
+    statusRowEl.innerHTML = allEv.flipped
+      ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+           El Değiştirdi: ${escapeHtml(bBase?.short || '—')} → ${escapeHtml(b1?.short || '—')}
+         </span>`
+      : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
+           1. İttifak: ${escapeHtml(b1?.short || '—')} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
+         </span>`;
+    theadEl.innerHTML = `
+      <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+        <th class="py-1 pr-1.5">İttifak</th>
+        <th class="py-1 px-1 text-right">2023</th>
+        <th class="py-1 px-1 text-right">Sim</th>
+        <th class="py-1 px-1 text-right">Fark</th>
+        <th class="py-1 pl-1 text-right">MV</th>
+      </tr>
+    `;
+    animateRankReorder(tbodyEl, `side:prov:${prov.id}:mv:alliance`, () => {
+      tbodyEl.innerHTML = allEv.ranked
+        .map((item) => {
+          const b = item.block;
+          const mv = item.seats || 0;
+          const s3 = res.stage3Seats ? b.members.reduce((acc, m) => acc + (res.stage3Seats[m] || 0), 0) : 0;
+          const sign = item.diff > 0.005 ? '+' : '';
+          const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+          const mvHtml =
+            mv > 0
+              ? isMB && s3 > 0
+                ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
+                : `<span class="font-black text-slate-950">${mv}</span>`
+              : '<span class="text-slate-300">0</span>';
+          const isFoc = state.mapMode === 'alliance' && state.mapAllianceFocusId === item.id;
+          const memTitle = b.isAlliance ? b.members.map((m) => getPartyMeta(m).short).join(' + ') : '';
+          return `
+            <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item ${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}" ${memTitle ? `title="${escapeHtml(memTitle)}"` : ''}>
+              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${b.color}"></span>
+                <span class="truncate max-w-[115px]">${escapeHtml(b.short)}</span>
+              </td>
+              <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+              <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
+              <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+              <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
+            </tr>
+          `;
+        })
+        .join('');
+    });
+    chips = allEv.ranked
+      .filter((x) => x.seats > 0)
+      .sort((a, b) => b.seats - a.seats || b.val - a.val)
+      .map(
+        (x) => `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
+            <span class="w-2 h-2 rounded-full" style="background:${x.block.color}"></span>
+            ${escapeHtml(x.block.short)}: ${x.seats}
+          </span>
+        `
+      )
+      .join('');
+  } else {
+    const top1 = res.ranked[0];
+    const top2 = res.ranked[1];
+    const p1 = getPartyMeta(top1?.id);
 
-  theadEl.innerHTML = `
-    <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
-      <th class="py-1 pr-1.5">Parti</th>
-      <th class="py-1 px-1 text-right">2023</th>
-      <th class="py-1 px-1 text-right">Sim</th>
-      <th class="py-1 px-1 text-right">Fark</th>
-      <th class="py-1 pl-1 text-right">MV</th>
-    </tr>
-  `;
+    statusRowEl.innerHTML = res.flipped
+      ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold">
+           El Değiştirdi: ${escapeHtml(getPartyMeta(res.baseWinnerId).short)} → ${escapeHtml(p1.short)}
+         </span>`
+      : `<span class="px-2 py-0.5 rounded-lg bg-white text-slate-700 border border-slate-200 font-bold">
+           1. Parti: ${escapeHtml(p1.short)} (+${((top1?.val || 0) - (top2?.val || 0)).toFixed(2)})
+         </span>`;
 
-  tbodyEl.innerHTML = res.ranked
-    .map((item) => {
-      const p = getPartyMeta(item.id);
-      const mv = res.seats[item.id] || 0;
-      const s3 = res.stage3Seats ? (res.stage3Seats[item.id] || 0) : 0;
-      const sign = item.diff > 0.005 ? '+' : '';
-      const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
-      const mvHtml =
-        mv > 0
-          ? isMB && s3 > 0
-            ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
-            : `<span class="font-black text-slate-950">${mv}</span>`
-          : '<span class="text-slate-300">0</span>';
-      const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
-      return `
-        <tr class="${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
-          <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
-            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
-            <span>${escapeHtml(p.short)}</span>
-          </td>
-          <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
-          <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
-          <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
-          <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
-        </tr>
-      `;
-    })
-    .join('');
+    theadEl.innerHTML = `
+      <tr class="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase">
+        <th class="py-1 pr-1.5">Parti</th>
+        <th class="py-1 px-1 text-right">2023</th>
+        <th class="py-1 px-1 text-right">Sim</th>
+        <th class="py-1 px-1 text-right">Fark</th>
+        <th class="py-1 pl-1 text-right">MV</th>
+      </tr>
+    `;
 
-  const chips = PARTIES.filter((p) => (res.seats[p.id] || 0) > 0)
-    .sort((a, b) => res.seats[b.id] - res.seats[a.id])
-    .map(
-      (p) => `
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
-          <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
-          ${p.short}: ${res.seats[p.id]}
-        </span>
-      `
-    )
-    .join('');
+    animateRankReorder(tbodyEl, `side:prov:${prov.id}:mv:party`, () => {
+      tbodyEl.innerHTML = res.ranked
+        .map((item) => {
+          const p = getPartyMeta(item.id);
+          const mv = res.seats[item.id] || 0;
+          const s3 = res.stage3Seats ? (res.stage3Seats[item.id] || 0) : 0;
+          const sign = item.diff > 0.005 ? '+' : '';
+          const cls = item.diff > 0.005 ? 'text-emerald-600' : item.diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+          const mvHtml =
+            mv > 0
+              ? isMB && s3 > 0
+                ? `<span class="font-black text-slate-950">${mv}</span><span class="text-[9px] text-indigo-700 font-bold ml-0.5">+${s3}</span>`
+                : `<span class="font-black text-slate-950">${mv}</span>`
+              : '<span class="text-slate-300">0</span>';
+          const isFoc = (state.mapMode === 'party' || state.mapMode === 'partyDelta') && state.mapPartyId === item.id;
+          return `
+            <tr data-rank-id="${escapeHtml(item.id)}" class="rank-flip-item ${isFoc ? 'bg-indigo-50/80' : 'hover:bg-white/80'}">
+              <td class="py-1 pr-1.5 font-bold text-slate-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                <span>${escapeHtml(p.short)}</span>
+              </td>
+              <td class="py-1 px-1 text-right text-slate-500">%${item.base.toFixed(1)}</td>
+              <td class="py-1 px-1 text-right font-bold text-slate-900">%${item.val.toFixed(2)}</td>
+              <td class="py-1 px-1 text-right font-semibold ${cls}">${sign}${item.diff.toFixed(1)}</td>
+              <td class="py-1 pl-1 text-right whitespace-nowrap">${mvHtml}</td>
+            </tr>
+          `;
+        })
+        .join('');
+    });
+
+    chips = PARTIES.filter((p) => (res.seats[p.id] || 0) > 0)
+      .sort((a, b) => res.seats[b.id] - res.seats[a.id])
+      .map(
+        (p) => `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-800">
+            <span class="w-2 h-2 rounded-full" style="background:${p.color}"></span>
+            ${p.short}: ${res.seats[p.id]}
+          </span>
+        `
+      )
+      .join('');
+  }
 
   const jlProvNote = res.jointListDetails && res.jointListDetails.length > 0
     ? `<div class="text-[10px] font-semibold text-fuchsia-900 bg-fuchsia-50 border border-fuchsia-200 rounded px-2 py-1">
@@ -6902,6 +7731,7 @@ function renderTableBody() {
   const filter = state.tableFilter;
 
   if (state.electionView === 'presidential' && getActivePresData()) {
+    syncSimTableEntitySwitchUi(true);
     const presSim = getActivePresData();
     const roundLbl = presSim.isRunoff ? '2. Tur' : '1. Tur';
     if (titleEl) titleEl.textContent = `81 İl Cumhurbaşkanlığı ${roundLbl} Sonuç Tablosu`;
@@ -6976,6 +7806,106 @@ function renderTableBody() {
             </td>
             <td class="py-2 px-2 text-right font-semibold text-indigo-700">+${gap.toFixed(1)}</td>
             ${valsHtml}
+          </tr>
+        `;
+      })
+      .join('');
+
+    tbody.querySelectorAll('[data-table-prov]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        const pid = Number(tr.getAttribute('data-table-prov'));
+        selectProvince(pid, null, true);
+        document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    });
+    return;
+  }
+
+  syncSimTableEntitySwitchUi(false);
+  const isAllianceTbl = state.tableEntityMode === 'alliance' && typeof evaluateRegionAllianceBlocks === 'function';
+
+  if (isAllianceTbl) {
+    const simBlocks = getSimTableAllianceBlocks(sim).blocks;
+    const top5BlockCols = evaluateRegionAllianceBlocks(sim.weightedNational, null, null, simBlocks)
+      .ranked.filter((x) => x.id !== 'solo_diger')
+      .slice(0, 5)
+      .map((x) => x.block);
+
+    if (titleEl) titleEl.textContent = '81 İl Karşılaştırmalı Sonuç Tablosu (İttifak)';
+    if (thead) {
+      thead.innerHTML = `
+        <tr>
+          <th class="py-2 px-3">İl</th>
+          <th class="py-2 px-2 text-center">MV</th>
+          <th class="py-2 px-2">1. İttifak</th>
+          ${top5BlockCols.map((b) => `<th class="py-2 px-2 text-right" title="${escapeHtml(b.members.map((m) => getPartyMeta(m).short).join(' + '))}">${escapeHtml(b.short)}</th>`).join('')}
+          <th class="py-2 px-3">Vekil Dağılımı</th>
+        </tr>
+      `;
+    }
+
+    const evByProvId = {};
+    for (const prov of PROVINCES) {
+      const res = sim.provinceResults[prov.id];
+      evByProvId[prov.id] = evaluateRegionAllianceBlocks(res.simVotes, res.effBase, res.seats, simBlocks);
+    }
+
+    const rows = PROVINCES.filter((prov) => {
+      const res = sim.provinceResults[prov.id];
+      const ev = evByProvId[prov.id];
+      if (q && !normalizeTrName(prov.name).includes(q) && !prov.plate.includes(q)) return false;
+      if (filter === 'flipped' && !ev.flipped) return false;
+      if (filter === 'mb' && (!res.mbAssignments || res.mbAssignments.length === 0)) return false;
+      if (filter !== 'all' && filter !== 'flipped' && filter !== 'mb' && prov.region !== filter) return false;
+      return true;
+    });
+
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="${4 + top5BlockCols.length}" class="py-6 text-center text-slate-400">Filtreye uygun il bulunamadı.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((prov) => {
+        const ev = evByProvId[prov.id];
+        const winB = ev.winner?.block;
+        const isSelected = prov.id === state.selectedProvinceId;
+        const valById = Object.fromEntries(ev.ranked.map((x) => [x.id, x.val]));
+
+        const seatsSummary = ev.ranked
+          .filter((x) => x.seats > 0)
+          .sort((a, b) => b.seats - a.seats || b.val - a.val)
+          .map(
+            (x) => `
+              <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                <span class="w-1.5 h-1.5 rounded-full" style="background:${x.block.color}"></span>
+                ${escapeHtml(x.block.short)}:${x.seats}
+              </span>
+            `
+          )
+          .join(' ');
+
+        return `
+          <tr
+            data-table-prov="${prov.id}"
+            class="cursor-pointer transition ${isSelected ? 'bg-slate-900/5 font-semibold' : 'hover:bg-slate-50'}"
+          >
+            <td class="py-2 px-3 whitespace-nowrap">
+              <span class="font-mono text-[10.5px] text-slate-400 mr-1">${prov.plate}</span>
+              <span class="font-bold text-slate-900">${prov.name}</span>
+              ${ev.flipped ? '<span class="ml-1 text-[9.5px] px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">Değişti</span>' : ''}
+            </td>
+            <td class="py-2 px-2 text-center font-bold text-slate-700">${prov.mv}</td>
+            <td class="py-2 px-2 whitespace-nowrap">
+              <span class="inline-flex items-center gap-1 font-bold text-slate-900">
+                <span class="w-2 h-2 rounded-full" style="background:${winB?.color || '#94a3b8'}"></span>
+                ${escapeHtml(winB?.short || '—')}
+              </span>
+            </td>
+            ${top5BlockCols.map((b) => `<td class="py-2 px-2 text-right">${(valById[b.id] || 0).toFixed(1)}</td>`).join('')}
+            <td class="py-2 px-3">
+              <div class="flex flex-wrap gap-1">${seatsSummary}</div>
+            </td>
           </tr>
         `;
       })
@@ -7170,6 +8100,8 @@ function renderDistrictDemoPanel() {
 
   const activePresData = state.electionView === 'presidential' ? getActivePresData() : null;
   const isPresDistView = Boolean(activePresData?.districtDemos?.[pid]);
+  const distSwitchWrap = document.getElementById('distTableEntitySwitchWrap');
+  if (distSwitchWrap) distSwitchWrap.classList.toggle('hidden', isPresDistView);
 
   if (isPresDistView) {
     const presSim = activePresData;
@@ -7303,6 +8235,148 @@ function renderDistrictDemoPanel() {
     return;
   }
 
+  // Özet istatistik şeridi (IPF metni)
+  const ipfDesc = distSim.isPlaceholder && distSim.districtUncertainty === 0
+    ? 'İl Ortalamasına Birebir Eşit (İlçe Belirsizliği: 0)'
+    : distSim.hasMultiMemberVoteGroup
+      ? `2 Aşamalı IPF: ${distSim.ipfStage1Iterations}+${distSim.ipfStage2Iterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`
+      : `İl Uyumlama (IPF): ${distSim.ipfIterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`;
+
+  const isAllianceDistTbl = state.tableEntityMode === 'alliance' && typeof evaluateRegionAllianceBlocks === 'function';
+
+  if (isAllianceDistTbl) {
+    const simBlocks = getSimTableAllianceBlocks(sim).blocks;
+    const top6BlockCols = evaluateRegionAllianceBlocks(distSim.provTargetVotes, null, null, simBlocks)
+      .ranked.filter((x) => x.id !== 'solo_diger')
+      .slice(0, 6)
+      .map((x) => x.block);
+
+    const distHeadRestore = document.getElementById('provinceDistrictsTableHead');
+    if (distHeadRestore) {
+      distHeadRestore.innerHTML = `
+        <tr>
+          <th class="py-1.5 px-2.5">İlçe</th>
+          ${hasRegions ? '<th class="py-1.5 px-2">Bölge</th>' : ''}
+          <th class="py-1.5 px-2 text-right">Geçerli Oy</th>
+          <th class="py-1.5 px-2">1. İttifak</th>
+          ${top6BlockCols.map((b) => `<th class="py-1.5 px-2 text-right" title="${escapeHtml(b.members.map((m) => getPartyMeta(m).short).join(' + '))}">${escapeHtml(b.short)}</th>`).join('')}
+        </tr>
+      `;
+    }
+
+    const evalByDistId = {};
+    const blockWinCounts = {};
+    let flippedCount = 0;
+    for (const dist of distSim.districts) {
+      const r = distSim.districtResults[dist.id];
+      const ev = evaluateRegionAllianceBlocks(r.simVotes, r.effBase, null, simBlocks);
+      evalByDistId[dist.id] = ev;
+      if (ev.winner) blockWinCounts[ev.winner.id] = (blockWinCounts[ev.winner.id] || 0) + 1;
+      if (ev.flipped) flippedCount++;
+    }
+
+    const winnersHtml = simBlocks
+      .filter((b) => (blockWinCounts[b.id] || 0) > 0)
+      .sort((a, b) => (blockWinCounts[b.id] || 0) - (blockWinCounts[a.id] || 0))
+      .map(
+        (b) => `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-amber-200 font-bold text-slate-800">
+            <span class="w-2 h-2 rounded-full" style="background:${b.color}"></span>
+            <span>${escapeHtml(b.short)}: ${blockWinCounts[b.id]}</span>
+          </span>
+        `
+      )
+      .join('');
+
+    document.getElementById('districtDemoStatsBar').innerHTML = `
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="font-bold text-amber-950">İlçe İttifak Birincilikleri:</span>
+        ${winnersHtml}
+        <span class="text-amber-300">|</span>
+        <span>El Değiştiren: <strong>${flippedCount} / ${distSim.districts.length}</strong></span>
+      </div>
+      <span class="font-semibold text-amber-900">${ipfDesc}</span>
+    `;
+
+    const tbody = document.getElementById('provinceDistrictsTableBody');
+    const sortedDistricts = distSim.districts
+      .slice()
+      .sort((a, b) => {
+        if (selRegDistSet) {
+          const inA = selRegDistSet.has(a.id) ? 0 : 1;
+          const inB = selRegDistSet.has(b.id) ? 0 : 1;
+          if (inA !== inB) return inA - inB;
+        }
+        return (b.votes - a.votes) || a.name.localeCompare(b.name, 'tr-TR');
+      });
+
+    const rowsHtml = sortedDistricts
+      .map((dist) => {
+        const r = distSim.districtResults[dist.id];
+        const ev = evalByDistId[dist.id];
+        const winB = ev.winner?.block;
+        const valById = Object.fromEntries(ev.ranked.map((x) => [x.id, x.val]));
+        const isSelected = dist.id === state.selectedDistrictId;
+        const inReg = !selRegDistSet || selRegDistSet.has(dist.id);
+        const regInfo = hasRegions ? DISTRICT_TO_ELECTORAL_REGION?.[dist.id] : null;
+        return `
+          <tr
+            data-dist-row="${dist.id}"
+            class="cursor-pointer transition ${
+              isSelected
+                ? 'bg-amber-100/90 font-semibold'
+                : !inReg
+                  ? 'opacity-45 hover:opacity-100 hover:bg-slate-50'
+                  : selRegDistSet
+                    ? 'bg-indigo-50/35 hover:bg-indigo-50/70'
+                    : 'hover:bg-slate-50'
+            }"
+          >
+            <td class="py-1.5 px-2.5 whitespace-nowrap">
+              <span class="font-bold text-slate-900">${escapeHtml(dist.name)}</span>
+              ${ev.flipped ? '<span class="ml-1 text-[9px] px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold">Değişti</span>' : ''}
+            </td>
+            ${hasRegions ? `<td class="py-1.5 px-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">${regInfo ? escapeHtml(regInfo.shortName) : '—'}</span></td>` : ''}
+            <td class="py-1.5 px-2 text-right text-slate-500">${presValidVotesText(null, r.votes ?? dist.votes)}</td>
+            <td class="py-1.5 px-2 whitespace-nowrap">
+              <span class="inline-flex items-center gap-1 font-bold text-slate-900">
+                <span class="w-2 h-2 rounded-full" style="background:${winB?.color || '#94a3b8'}"></span>
+                ${escapeHtml(winB?.short || '—')}
+              </span>
+            </td>
+            ${top6BlockCols.map((b) => `<td class="py-1.5 px-2 text-right">${(valById[b.id] || 0).toFixed(1)}</td>`).join('')}
+          </tr>
+        `;
+      })
+      .join('');
+
+    const chk = distSim.weightedProvinceCheck;
+    const pt = distSim.provTargetVotes;
+    const chkSum = (b) => b.members.reduce((acc, m) => acc + (chk[m] || 0), 0);
+    const ptSum = (b) => b.members.reduce((acc, m) => acc + (pt[m] || 0), 0);
+    const footerHtml = `
+      <tr class="bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300">
+        <td class="py-1.5 px-2.5" ${hasRegions ? 'colspan="2"' : ''}>${distSim.districts.length} İlçe Ort. (IPF)</td>
+        <td class="py-1.5 px-2 text-right">${distSim.totalVotes.toLocaleString('tr-TR')}</td>
+        <td class="py-1.5 px-2 text-[10px] text-emerald-700">İl Uyumlu ✓</td>
+        ${top6BlockCols.map((b) => `<td class="py-1.5 px-2 text-right">${chkSum(b).toFixed(2)}</td>`).join('')}
+      </tr>
+      <tr class="bg-amber-50/50 text-[10.5px] font-semibold text-amber-950">
+        <td class="py-1 px-2.5" colspan="${hasRegions ? 4 : 3}">${escapeHtml(distSim.provName)} İl Hedefi (Referans)</td>
+        ${top6BlockCols.map((b) => `<td class="py-1 px-2 text-right">${ptSum(b).toFixed(2)}</td>`).join('')}
+      </tr>
+    `;
+
+    tbody.innerHTML = rowsHtml + footerHtml;
+
+    tbody.querySelectorAll('[data-dist-row]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        selectDistrict(tr.getAttribute('data-dist-row'));
+      });
+    });
+    return;
+  }
+
   // Milletvekili görünümü ilçe tablosu başlıkları (en yüksek oy alan 6 aktif parti dinamik)
   const top6DistCols = getActiveParties()
     .filter((p) => p.id !== 'diger')
@@ -7321,13 +8395,6 @@ function renderDistrictDemoPanel() {
       </tr>
     `;
   }
-
-  // Özet istatistik şeridi
-  const ipfDesc = distSim.isPlaceholder && distSim.districtUncertainty === 0
-    ? 'İl Ortalamasına Birebir Eşit (İlçe Belirsizliği: 0)'
-    : distSim.hasMultiMemberVoteGroup
-      ? `2 Aşamalı IPF: ${distSim.ipfStage1Iterations}+${distSim.ipfStage2Iterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`
-      : `İl Uyumlama (IPF): ${distSim.ipfIterations} adım (maks hata %${distSim.ipfMaxErrPct.toFixed(3)})`;
 
   const winnersHtml = getActiveParties().filter((p) => (distSim.districtWinnersCount[p.id] || 0) > 0)
     .sort((a, b) => distSim.districtWinnersCount[b.id] - distSim.districtWinnersCount[a.id])
@@ -7495,11 +8562,21 @@ function renderSimCoalitionBuilder() {
   const toggleBtn = document.getElementById('simCoalitionToggleBtn');
   if (!bodyEl) return;
 
+  const collapseEl = document.getElementById('simCoalitionCollapse');
   const isOpen = state.simCoalitionOpen !== false;
-  bodyEl.classList.toggle('hidden', !isOpen);
+  if (collapseEl) {
+    collapseEl.classList.toggle('is-open', isOpen);
+    collapseEl.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+  } else {
+    bodyEl.classList.toggle('hidden', !isOpen);
+  }
   if (toggleBtn) {
     toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    toggleBtn.textContent = isOpen ? '▲ Daralt' : '▼ Aç';
+    const chevEl = toggleBtn.querySelector('[data-collapse-chevron="coalition"]');
+    const lblEl = toggleBtn.querySelector('[data-collapse-label="coalition"]');
+    if (chevEl) chevEl.classList.toggle('is-open', isOpen);
+    if (lblEl) lblEl.textContent = isOpen ? 'Daralt' : 'Aç';
+    else toggleBtn.textContent = isOpen ? '▲ Daralt' : '▼ Aç';
   }
 
   const sim = state.sim;
@@ -7622,13 +8699,20 @@ function renderSimCoalitionBuilder() {
     })
     .join('');
 
-  const segs = selected
+  const coalitionSegments = selected
     .filter((it) => it.seats > 0)
     .map((it) => {
       const w = (it.seats / 600) * 100;
-      return `<div style="width:${w.toFixed(3)}%;background:${it.color}" class="h-full flex items-center justify-center text-[10px] font-black text-white border-r border-white/25 overflow-hidden" title="${escapeHtml(it.name)}: ${it.seats} MV">${w >= 5.5 ? `${escapeHtml(it.name)} ${it.seats}` : ''}</div>`;
-    })
-    .join('');
+      return {
+        id: it.id,
+        pct: w,
+        color: it.color,
+        title: `${it.name}: ${it.seats} MV`,
+        label: w >= 5.5 ? `${it.name} ${it.seats}` : '',
+        className:
+          'h-full flex items-center justify-center text-[10px] font-black text-white border-r border-white/25 overflow-hidden vote-dist-segment',
+      };
+    });
 
   const chipsHtml = coalitionItems
     .map((it) => {
@@ -7698,57 +8782,77 @@ function renderSimCoalitionBuilder() {
   const seatDeltaText = seatDelta === 0 ? '2023 ile aynı' : `2023 bazına göre ${seatDelta > 0 ? '+' : '−'}${Math.abs(seatDelta)} MV`;
   const seatDeltaCls = seatDelta > 0 ? 'text-emerald-700' : seatDelta < 0 ? 'text-rose-700' : 'text-slate-500';
 
-  bodyEl.innerHTML = `
-    <div class="ui-subcard p-3.5 space-y-2.5 tabular-nums">
-      <div class="flex flex-wrap items-end justify-between gap-2">
-        <div class="flex flex-wrap items-baseline gap-2.5">
-          <span class="text-xl sm:text-2xl font-black text-slate-900 leading-none">${sumSeats} / 600 MV</span>
-          <span class="text-xs font-bold text-slate-600">%${sumPct.toFixed(1)} Ulusal Oy</span>
-          <span class="text-xs font-extrabold ${seatDeltaCls}">${seatDeltaText}</span>
+  if (!document.getElementById('simCoalitionBar')) {
+    bodyEl.innerHTML = `
+      <div class="ui-subcard p-3.5 space-y-2.5 tabular-nums">
+        <div class="flex flex-wrap items-end justify-between gap-2">
+          <div id="simCoalitionHeadStats" class="flex flex-wrap items-baseline gap-2.5"></div>
+          <div id="simCoalitionBadges" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
         </div>
-        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">${badgesHtml}</div>
+
+        <div class="relative pt-4 pb-0.5">
+          <div id="simCoalitionBar" class="w-full h-6 rounded-lg bg-slate-200/80 border border-slate-300/80 overflow-hidden flex"></div>
+          <div class="absolute top-0 bottom-0 w-0.5 bg-slate-900 pointer-events-none" style="left:50.167%">
+            <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-slate-800 bg-white/95 px-1 rounded border border-slate-300">301</span>
+          </div>
+          <div class="absolute top-0 bottom-0 w-0.5 bg-indigo-600 pointer-events-none" style="left:60%">
+            <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-indigo-700 bg-white/95 px-1 rounded border border-indigo-200">360</span>
+          </div>
+          <div class="absolute top-0 bottom-0 w-0.5 bg-emerald-600 pointer-events-none" style="left:66.667%">
+            <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-emerald-700 bg-white/95 px-1 rounded border border-emerald-200">400</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-200/70">
+          <span>Seçili Blok: <strong id="simCoalitionSelectedNames" class="text-slate-900"></strong></span>
+          <span id="simCoalitionProvStats"></span>
+        </div>
       </div>
 
-      <div class="relative pt-4 pb-0.5">
-        <div class="w-full h-6 rounded-lg bg-slate-200/80 border border-slate-300/80 overflow-hidden flex">${segs}</div>
-        <div class="absolute top-0 bottom-0 w-0.5 bg-slate-900 pointer-events-none" style="left:50.167%">
-          <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-slate-800 bg-white/95 px-1 rounded border border-slate-300">301</span>
-        </div>
-        <div class="absolute top-0 bottom-0 w-0.5 bg-indigo-600 pointer-events-none" style="left:60%">
-          <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-indigo-700 bg-white/95 px-1 rounded border border-indigo-200">360</span>
-        </div>
-        <div class="absolute top-0 bottom-0 w-0.5 bg-emerald-600 pointer-events-none" style="left:66.667%">
-          <span class="absolute top-0 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-emerald-700 bg-white/95 px-1 rounded border border-emerald-200">400</span>
-        </div>
-      </div>
+      <div id="simCoalitionChipsGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2 tabular-nums"></div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-200/70">
-        <span>Seçili Blok: <strong class="text-slate-900">${selected.length > 0 ? escapeHtml(selectedNames) : 'Seçim yapılmadı'}</strong></span>
-        <span>81 İlde Blok Çoğunluğu: <strong class="text-slate-900">${provLeadCount}</strong> ilde 1. sıra · <strong class="text-slate-900">${provSeatMajCount}</strong> ilde MV çoğunluğu</span>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2 tabular-nums">
-      ${chipsHtml}
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-      <div class="ui-inner-card p-3 space-y-1.5">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-extrabold text-slate-900">✓ En Az Partili 301+ Kombinasyonları</span>
-          <span class="text-[10px] text-slate-500">Tıklayınca uygular</span>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div class="ui-inner-card p-3 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold text-slate-900">✓ En Az Partili 301+ Kombinasyonları</span>
+            <span class="text-[10px] text-slate-500">Tıklayınca uygular</span>
+          </div>
+          <div id="simCoalitionMin301List" class="space-y-1.5"></div>
         </div>
-        <div class="space-y-1.5">${renderPresetList(min301, 'Meclisteki mevcut partilerle 301+ kombinasyonu oluşmadı.')}</div>
-      </div>
-      <div class="ui-inner-card p-3 space-y-1.5">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-extrabold text-slate-900">⚖️ En Az Partili 360+ Kombinasyonları</span>
-          <span class="text-[10px] text-slate-500">Tıklayınca uygular</span>
+        <div class="ui-inner-card p-3 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold text-slate-900">⚖️ En Az Partili 360+ Kombinasyonları</span>
+            <span class="text-[10px] text-slate-500">Tıklayınca uygular</span>
+          </div>
+          <div id="simCoalitionMin360List" class="space-y-1.5"></div>
         </div>
-        <div class="space-y-1.5">${renderPresetList(min360, 'Meclisteki mevcut partilerle 360+ kombinasyonu oluşmadı.')}</div>
       </div>
-    </div>
-  `;
+    `;
+  }
+
+  const headStatsEl = document.getElementById('simCoalitionHeadStats');
+  if (headStatsEl) {
+    headStatsEl.innerHTML = `
+      <span class="text-xl sm:text-2xl font-black text-slate-900 leading-none">${sumSeats} / 600 MV</span>
+      <span class="text-xs font-bold text-slate-600">%${sumPct.toFixed(1)} Ulusal Oy</span>
+      <span class="text-xs font-extrabold ${seatDeltaCls}">${seatDeltaText}</span>
+    `;
+  }
+  const badgesEl = document.getElementById('simCoalitionBadges');
+  if (badgesEl) badgesEl.innerHTML = badgesHtml;
+  syncStackedBarSegments(document.getElementById('simCoalitionBar'), coalitionSegments);
+  const selNamesEl = document.getElementById('simCoalitionSelectedNames');
+  if (selNamesEl) selNamesEl.textContent = selected.length > 0 ? selectedNames : 'Seçim yapılmadı';
+  const provStatsEl = document.getElementById('simCoalitionProvStats');
+  if (provStatsEl) {
+    provStatsEl.innerHTML = `81 İlde Blok Çoğunluğu: <strong class="text-slate-900">${provLeadCount}</strong> ilde 1. sıra · <strong class="text-slate-900">${provSeatMajCount}</strong> ilde MV çoğunluğu`;
+  }
+  const chipsEl = document.getElementById('simCoalitionChipsGrid');
+  if (chipsEl) chipsEl.innerHTML = chipsHtml;
+  const list301El = document.getElementById('simCoalitionMin301List');
+  if (list301El) list301El.innerHTML = renderPresetList(min301, 'Meclisteki mevcut partilerle 301+ kombinasyonu oluşmadı.');
+  const list360El = document.getElementById('simCoalitionMin360List');
+  if (list360El) list360El.innerHTML = renderPresetList(min360, 'Meclisteki mevcut partilerle 360+ kombinasyonu oluşmadı.');
 }
 
 function formatSignedPctPt(v, decimals = 1) {
@@ -7769,32 +8873,124 @@ function getSwingStudioTierMeta(tierId) {
   return { label: 'Kırsal', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
 }
 
+const SWING_REGION_SHORT_LABELS = {
+  'Marmara': 'Marmara',
+  'Ege': 'Ege',
+  'Akdeniz': 'Akdeniz',
+  'İç Anadolu': 'İç An.',
+  'Karadeniz': 'Karad.',
+  'Doğu Anadolu': 'Doğu',
+  'Güneydoğu Anadolu': 'G.Doğu',
+};
+
+const SWING_TIER_SHORT_LABELS = {
+  metropol: 'Metropol',
+  ortaSehir: 'Orta Şehir',
+  kirsal: 'Kırsal',
+};
+
+function getSwingRuleList() {
+  return Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
+}
+
+function isSwingRuleActive(rule, regions, tiers) {
+  if (!rule || rule.enabled === false) return false;
+  if (Math.abs(Number(rule.delta) || 0) <= 1e-6) return false;
+  const regOk = Array.isArray(rule.regions) && rule.regions.some((r) => regions.includes(r));
+  const tierOk = Array.isArray(rule.tiers) && rule.tiers.some((t) => tiers.some((x) => x.id === t));
+  return regOk && tierOk;
+}
+
+function computeSwingRuleScopeCounts(rule) {
+  const regSet = new Set(Array.isArray(rule?.regions) ? rule.regions : []);
+  const tierSet = new Set(Array.isArray(rule?.tiers) ? rule.tiers : []);
+  if (regSet.size === 0 || tierSet.size === 0) return { provs: 0, dists: 0 };
+
+  const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
+  let provs = 0;
+  let dists = 0;
+  for (const prov of PROVINCES) {
+    if (!regSet.has(prov.region || 'Marmara')) continue;
+    const pData = allDistData && allDistData[prov.id];
+    const pDists = pData && Array.isArray(pData.districts) ? pData.districts : null;
+    if (!pDists) continue;
+    let matchedInProv = 0;
+    for (const dist of pDists) {
+      const tid = typeof getDistrictDemographicTierId === 'function'
+        ? getDistrictDemographicTierId(dist)
+        : 'kirsal';
+      if (tierSet.has(tid)) matchedInProv += 1;
+    }
+    if (matchedInProv > 0) {
+      provs += 1;
+      dists += matchedInProv;
+    }
+  }
+  return { provs, dists };
+}
+
 function renderSimSwingStudioShell() {
-  const bodyEl = document.getElementById('simSwingBattlesBody');
-  const toggleBtn = document.getElementById('simSwingBattlesToggleBtn');
-  const pillEl = document.getElementById('simSwingBattlesSummaryPill');
+  const bodyEl = document.getElementById('simSwingStudioBody');
+  const toggleBtn = document.getElementById('simSwingStudioToggleBtn');
+  const pillEl = document.getElementById('simSwingStudioSummaryPill');
   if (!bodyEl || !toggleBtn) return;
 
   const isOpen = state.simSwingStudioOpen !== false;
-  bodyEl.classList.toggle('hidden', !isOpen);
+  bodyEl.classList.toggle('is-open', isOpen);
+  bodyEl.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+  toggleBtn.classList.toggle('is-open', isOpen);
   toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-  toggleBtn.textContent = isOpen ? '▲ Daralt' : '▼ Genişlet';
 
   if (pillEl) {
-    const regSwings = state.simRegionSwings || {};
-    const demoSwings = state.simDemoSwings || {};
-    const activeWaves =
-      Object.values(regSwings).filter((v) => Math.abs(Number(v) || 0) > 1e-6).length +
-      Object.values(demoSwings).filter((v) => Math.abs(Number(v) || 0) > 1e-6).length;
+    const regions = typeof SIM_GEO_REGIONS !== 'undefined'
+      ? SIM_GEO_REGIONS
+      : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
+    const tiers = typeof SIM_DEMO_TIERS !== 'undefined'
+      ? SIM_DEMO_TIERS
+      : [
+          { id: 'metropol', label: 'Metropol', desc: '120.000+ oy' },
+          { id: 'ortaSehir', label: 'Orta Şehir', desc: '30.000 – 119.999 oy' },
+          { id: 'kirsal', label: 'Kırsal', desc: '30.000 altı oy' },
+        ];
+    const rules = getSwingRuleList();
+    const activeCount = rules.filter((r) => isSwingRuleActive(r, regions, tiers)).length;
+    const simSummary = state.simHasRun && state.sim?.swingStudioSummary ? state.sim.swingStudioSummary : null;
+    if (simSummary && simSummary.active) {
+      pillEl.textContent = `${simSummary.ruleCount} kural · ${simSummary.affectedDistricts} ilçe`;
+    } else if (activeCount > 0) {
+      pillEl.textContent = `${activeCount} aktif`;
+    } else {
+      pillEl.textContent = `${rules.length} kural`;
+    }
+  }
+}
+
+function renderSimSeatBattlesShell() {
+  const bodyEl = document.getElementById('simSeatBattlesBody');
+  const toggleBtn = document.getElementById('simSeatBattlesToggleBtn');
+  const pillEl = document.getElementById('simSeatBattlesSummaryPill');
+  if (!bodyEl || !toggleBtn) return;
+
+  const collapseEl = document.getElementById('simSeatBattlesCollapse');
+  const isOpen = state.simSeatBattlesOpen !== false;
+  if (collapseEl) {
+    collapseEl.classList.toggle('is-open', isOpen);
+    collapseEl.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+  } else {
+    bodyEl.classList.toggle('hidden', !isOpen);
+  }
+  toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  const chevEl = toggleBtn.querySelector('[data-collapse-chevron="seatBattles"]');
+  const lblEl = toggleBtn.querySelector('[data-collapse-label="seatBattles"]');
+  if (chevEl) chevEl.classList.toggle('is-open', isOpen);
+  if (lblEl) lblEl.textContent = isOpen ? 'Daralt' : 'Genişlet';
+  else toggleBtn.textContent = isOpen ? '▲ Daralt' : '▼ Genişlet';
+
+  if (pillEl) {
     const sb = state.simHasRun && state.sim?.seatBattles ? state.sim.seatBattles : null;
     if (sb && sb.closestUnit) {
       const cu = sb.closestUnit;
-      const party = PARTY_MAP[state.simSwingPartyId];
-      const waveTxt = activeWaves > 0 ? ` · ${party ? party.short : ''} ${activeWaves} dalga` : '';
-      pillEl.textContent = `En Yakın: ${cu.shortName} (${cu.swapPct.toFixed(2).replace('.', ',')} %p · ${formatIntTr(cu.swapVotes)} oy) · <1,5p: ${sb.battlegroundCount} çevre${waveTxt}`;
-    } else if (activeWaves > 0) {
-      const party = PARTY_MAP[state.simSwingPartyId];
-      pillEl.textContent = `${party ? party.short : 'Parti'} · ${activeWaves} aktif bölge/demografi dalgası (Simüle et)`;
+      pillEl.textContent = `En Yakın: ${cu.shortName} (${cu.swapPct.toFixed(2).replace('.', ',')} %p · ${formatIntTr(cu.swapVotes)} oy) · <1,5p: ${sb.battlegroundCount} çevre`;
     } else {
       pillEl.textContent = '87 Çevre · 81 İl · 973 İlçe';
     }
@@ -7806,28 +9002,20 @@ function syncSimSwingControlsInPlace() {
   if (!container) return false;
   if (container.getAttribute('data-swing-controls-built') !== '1') return false;
 
-  const regSwings = state.simRegionSwings || {};
-  const demoSwings = state.simDemoSwings || {};
+  const rules = getSwingRuleList();
+  const ruleMap = Object.fromEntries(rules.map((r) => [r.id, r]));
 
-  container.querySelectorAll('[data-sim-reg-swing]').forEach((inp) => {
-    const reg = inp.getAttribute('data-sim-reg-swing');
-    const val = Number(regSwings[reg]) || 0;
+  container.querySelectorAll('[data-sr-delta]').forEach((inp) => {
+    const rid = inp.getAttribute('data-sr-delta');
+    const rule = ruleMap[rid];
+    const val = Number(rule?.delta) || 0;
     if (document.activeElement !== inp) inp.value = String(val);
-    const badge = container.querySelector(`[data-sim-reg-val="${CSS.escape(reg)}"]`);
+    const badge = container.querySelector(`[data-sr-delta-val="${CSS.escape(rid)}"]`);
     if (badge) {
       badge.textContent = formatSignedPctPt(val, 1);
-      badge.className = `text-[11px] font-black tabular-nums ${val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500'}`;
-    }
-  });
-
-  container.querySelectorAll('[data-sim-demo-swing]').forEach((inp) => {
-    const tid = inp.getAttribute('data-sim-demo-swing');
-    const val = Number(demoSwings[tid]) || 0;
-    if (document.activeElement !== inp) inp.value = String(val);
-    const badge = container.querySelector(`[data-sim-demo-val="${CSS.escape(tid)}"]`);
-    if (badge) {
-      badge.textContent = formatSignedPctPt(val, 1);
-      badge.className = `text-[11px] font-black tabular-nums ${val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500'}`;
+      badge.className = `text-[10.5px] font-black tabular-nums shrink-0 min-w-[44px] text-right ${
+        val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500'
+      }`;
     }
   });
 
@@ -7844,10 +9032,6 @@ function renderSimSwingStudioControls() {
   const njlPartnerMap =
     typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
   const swingParties = activeParties.filter((p) => !njlPartnerMap[p.id]);
-  if (!swingParties.some((p) => p.id === state.simSwingPartyId)) {
-    state.simSwingPartyId = (swingParties.find((p) => p.id !== 'diger') || swingParties[0])?.id || 'chp';
-  }
-  const selParty = PARTY_MAP[state.simSwingPartyId] || swingParties[0] || PARTIES[0];
 
   const regions = typeof SIM_GEO_REGIONS !== 'undefined'
     ? SIM_GEO_REGIONS
@@ -7855,147 +9039,207 @@ function renderSimSwingStudioControls() {
   const tiers = typeof SIM_DEMO_TIERS !== 'undefined'
     ? SIM_DEMO_TIERS
     : [
-        { id: 'metropol', label: 'Metropol Merkez İlçeler', desc: '120.000+ oy · 129 ilçe' },
-        { id: 'ortaSehir', label: 'Orta Ölçekli Şehirler', desc: '30.000 – 119.999 oy · 220 ilçe' },
-        { id: 'kirsal', label: 'Kırsal & Küçük İlçeler', desc: '30.000 altı oy · 624 ilçe' },
+        { id: 'metropol', label: 'Metropol', desc: '120.000+ oy' },
+        { id: 'ortaSehir', label: 'Orta Şehir', desc: '30.000 – 119.999 oy' },
+        { id: 'kirsal', label: 'Kırsal', desc: '30.000 altı oy' },
       ];
 
-  const regSwings = state.simRegionSwings || {};
-  const demoSwings = state.simDemoSwings || {};
-  const simSummary = state.simHasRun && state.sim?.swingStudioSummary ? state.sim.swingStudioSummary : null;
-  const regSimMap = simSummary ? Object.fromEntries((simSummary.byRegion || []).map((r) => [r.region, r])) : {};
-  const tierSimMap = simSummary ? Object.fromEntries((simSummary.byTier || []).map((t) => [t.id, t])) : {};
-
-  // İl/ilçe sayım meta verisi
-  const regCounts = Object.fromEntries(regions.map((r) => [r, { provs: 0, dists: 0 }]));
-  const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
-  for (const prov of PROVINCES) {
-    const r = prov.region || 'Marmara';
-    if (!regCounts[r]) regCounts[r] = { provs: 0, dists: 0 };
-    regCounts[r].provs += 1;
-    const dLen = allDistData && allDistData[prov.id]?.districts ? allDistData[prov.id].districts.length : 0;
-    regCounts[r].dists += dLen;
-  }
-
-  const partyOptionsHtml = swingParties
-    .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === selParty.id ? 'selected' : ''}>${escapeHtml(p.short)} — ${escapeHtml(p.name)}</option>`)
-    .join('');
-
-  const regRowsHtml = regions
-    .map((reg) => {
-      const val = Number(regSwings[reg]) || 0;
-      const rc = regCounts[reg] || { provs: 0, dists: 0 };
-      const rs = regSimMap[reg];
-      const valCls = val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500';
-      const simNote = rs && simSummary?.targetPartyId === selParty.id
-        ? `<span class="text-[10px] text-slate-500 tabular-nums">Sim: %${rs.postPct.toFixed(1).replace('.', ',')}</span>`
-        : '';
-      return `
-        <div class="p-2 rounded-lg bg-slate-50/90 border border-slate-200/80 space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0 flex items-baseline gap-1.5">
-              <span class="text-xs font-extrabold text-slate-800 truncate">${escapeHtml(reg)}</span>
-              <span class="text-[10px] text-slate-400 tabular-nums">${rc.provs} il · ${rc.dists} ilçe</span>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              ${simNote}
-              <span data-sim-reg-val="${escapeHtml(reg)}" class="text-[11px] font-black tabular-nums ${valCls}">${formatSignedPctPt(val, 1)}</span>
-            </div>
-          </div>
-          <input type="range" min="-15" max="15" step="0.5" value="${val}" data-sim-reg-swing="${escapeHtml(reg)}" class="w-full h-1.5 accent-rose-600 cursor-pointer" aria-label="${escapeHtml(reg)} oy kayması" />
-        </div>
-      `;
-    })
-    .join('');
-
-  const tierRowsHtml = tiers
-    .map((t) => {
-      const val = Number(demoSwings[t.id]) || 0;
-      const ts = tierSimMap[t.id];
-      const valCls = val > 0.05 ? 'text-emerald-700' : val < -0.05 ? 'text-rose-700' : 'text-slate-500';
-      const simNote = ts && simSummary?.targetPartyId === selParty.id
-        ? `<span class="text-[10px] text-slate-500 tabular-nums">Sim: %${ts.postPct.toFixed(1).replace('.', ',')}</span>`
-        : '';
-      return `
-        <div class="p-2 rounded-lg bg-slate-50/90 border border-slate-200/80 space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <div class="text-xs font-extrabold text-slate-800">${escapeHtml(t.label)}</div>
-              <div class="text-[10px] text-slate-500">${escapeHtml(t.desc)}</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              ${simNote}
-              <span data-sim-demo-val="${escapeHtml(t.id)}" class="text-[11px] font-black tabular-nums ${valCls}">${formatSignedPctPt(val, 1)}</span>
-            </div>
-          </div>
-          <input type="range" min="-15" max="15" step="0.5" value="${val}" data-sim-demo-swing="${escapeHtml(t.id)}" class="w-full h-1.5 accent-indigo-600 cursor-pointer" aria-label="${escapeHtml(t.label)} oy kayması" />
-        </div>
-      `;
-    })
-    .join('');
-
-  let swingStatusHtml = '';
-  if (simSummary && simSummary.active && simSummary.targetPartyId) {
-    const sp = PARTY_MAP[simSummary.targetPartyId];
-    swingStatusHtml = `
-      <div class="px-2.5 py-2 rounded-lg bg-emerald-50/80 border border-emerald-200/90 text-[11px] text-emerald-950 flex flex-wrap items-center justify-between gap-1.5 tabular-nums">
-        <span><strong>${escapeHtml(sp ? sp.short : simSummary.targetPartyId)}</strong> dalgası <strong>${simSummary.affectedDistricts}</strong> ilçede (${simSummary.affectedProvinces} il) aktif</span>
-        <span class="font-extrabold">Ulusal Etki: ${formatSignedPctPt(simSummary.deltaNationalPct, 2)}</span>
-      </div>
-    `;
-  } else {
-    swingStatusHtml = `
-      <div class="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[10.5px] text-slate-600">
-        Kaydırma çubukları 973 ilçeye yerel şok uygular; ağırlıklı toplam 81 il, 87 seçim çevresi ve TBMM'ye yansır.
-      </div>
-    `;
-  }
-
+  const rules = getSwingRuleList();
   container.setAttribute('data-swing-controls-built', '1');
-  container.innerHTML = `
-    <div class="ui-subcard p-3 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="w-3 h-3 rounded-full shrink-0 border border-black/10" style="background:${selParty.color}"></span>
-          <label for="simSwingPartySelect" class="text-xs font-extrabold text-slate-900 shrink-0">Dalga Partisi:</label>
-          <select id="simSwingPartySelect" class="text-xs font-bold bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-900 max-w-[200px]">
-            ${partyOptionsHtml}
-          </select>
-        </div>
-        <div class="flex flex-wrap items-center gap-1 text-[10.5px]">
-          <button type="button" data-sim-swing-preset="coastal" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 font-bold text-slate-700 transition">Kıyı +3p</button>
-          <button type="button" data-sim-swing-preset="metropol" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 font-bold text-slate-700 transition">Metropol +4p</button>
-          <button type="button" data-sim-swing-preset="anatolia" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 font-bold text-slate-700 transition">Anadolu +3p</button>
-        </div>
-      </div>
 
-      ${swingStatusHtml}
-
-      <div class="space-y-1.5">
-        <div class="flex items-center justify-between text-[11px] font-extrabold text-slate-700">
-          <span>7 Coğrafi Bölge Kayması (%p)</span>
-          <span class="text-[10px] font-semibold text-slate-400">−15 / +15 %p</span>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-1.5">
-          ${regRowsHtml}
-        </div>
+  if (rules.length === 0) {
+    container.innerHTML = `
+      <div class="p-2.5 rounded-[10px] bg-white/80 border border-dashed border-slate-300 text-[10.5px] text-slate-600 leading-snug">
+        Henüz kural yok. <strong>+ Kural</strong> ile bir parti, bölge ve kademe seçerek yerel oy kayması ekleyin.
       </div>
+    `;
+    return;
+  }
 
-      <div class="space-y-1.5 pt-2 border-t border-slate-200/80">
-        <div class="flex items-center justify-between text-[11px] font-extrabold text-slate-700">
-          <span>İlçe Kentleşme &amp; Demografi Kademeleri (973 İlçe)</span>
-          <span class="text-[10px] font-semibold text-slate-400">−15 / +15 %p</span>
+  const simSummary = state.simHasRun && state.sim?.swingStudioSummary ? state.sim.swingStudioSummary : null;
+  const simByRuleMap = simSummary && Array.isArray(simSummary.byRule)
+    ? Object.fromEntries(simSummary.byRule.map((x) => [x.id, x]))
+    : {};
+
+  let summaryStripHtml = '';
+  if (simSummary && simSummary.active && Array.isArray(simSummary.byParty) && simSummary.byParty.length > 0) {
+    const badges = simSummary.byParty
+      .map((bp) => {
+        const pm = PARTY_MAP[bp.partyId];
+        const cls = bp.deltaPct > 0.005 ? 'text-emerald-800 bg-emerald-50 border-emerald-200' : bp.deltaPct < -0.005 ? 'text-rose-800 bg-rose-50 border-rose-200' : 'text-slate-700 bg-white border-slate-200';
+        const preBalTxt = Number.isFinite(bp.preBalanceDeltaPct)
+          ? ` title="Dengeleme öncesi: ${formatSignedPctPt(bp.preBalanceDeltaPct, 2)} · Dengeleme sonrası: ${formatSignedPctPt(bp.deltaPct, 2)}"`
+          : '';
+        return `
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-extrabold tabular-nums ${cls}"${preBalTxt}>
+            <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${pm?.color || '#64748b'}"></span>
+            <span>${escapeHtml(pm?.short || bp.partyId)} ${formatSignedPctPt(bp.deltaPct, 2)}</span>
+          </span>
+        `;
+      })
+      .join('');
+    summaryStripHtml = `
+      <div class="p-2 rounded-lg bg-emerald-50/70 border border-emerald-200/80 space-y-1">
+        <div class="text-[9.5px] font-extrabold text-emerald-950 flex items-center justify-between gap-1">
+          <span>${simSummary.balancedAfterRules ? 'Dengeleme Sonrası Ulusal Etki' : 'Son Simülasyon Ulusal Etki'}</span>
+          <span class="tabular-nums">${simSummary.affectedProvinces} il · ${simSummary.affectedDistricts} ilçe</span>
         </div>
-        <div class="space-y-1.5">
-          ${tierRowsHtml}
-        </div>
+        <div class="flex flex-wrap gap-1">${badges}</div>
       </div>
-    </div>
-  `;
+    `;
+  }
+
+  const cardsHtml = rules
+    .map((rule) => {
+      const enabled = rule.enabled !== false;
+      const effPartyId = njlPartnerMap[rule.partyId] || rule.partyId;
+      const party = PARTY_MAP[effPartyId] || PARTY_MAP[rule.partyId] || swingParties[0] || PARTIES[0];
+      const delta = Number(rule.delta) || 0;
+      const valCls = delta > 0.05 ? 'text-emerald-700' : delta < -0.05 ? 'text-rose-700' : 'text-slate-500';
+      const selectedRegs = new Set(Array.isArray(rule.regions) ? rule.regions.filter((r) => regions.includes(r)) : []);
+      const selectedTiers = new Set(Array.isArray(rule.tiers) ? rule.tiers.filter((t) => tiers.some((x) => x.id === t)) : []);
+      const allRegsOn = selectedRegs.size === regions.length;
+      const allTiersOn = selectedTiers.size === tiers.length;
+      const scope = computeSwingRuleScopeCounts(rule);
+      const simRule = simByRuleMap[rule.id];
+
+      const hasValidSelected = swingParties.some((p) => p.id === rule.partyId);
+      const partyOptionsHtml = (hasValidSelected
+        ? swingParties
+        : [{ id: rule.partyId, short: party?.short || rule.partyId, name: party?.name || rule.partyId, missing: true }, ...swingParties]
+      )
+        .map((p) => {
+          const suffix = p.missing ? ' (ortak/pasif)' : '';
+          return `<option value="${escapeHtml(p.id)}" ${p.id === rule.partyId ? 'selected' : ''}>${escapeHtml(p.short)}${suffix}</option>`;
+        })
+        .join('');
+
+      const regionPillsHtml = regions
+        .map((reg) => {
+          const on = selectedRegs.has(reg);
+          const shortLbl = SWING_REGION_SHORT_LABELS[reg] || reg;
+          return `
+            <button
+              type="button"
+              data-sr-toggle-region="${escapeHtml(rule.id)}"
+              data-region="${escapeHtml(reg)}"
+              class="px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                on
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-rose-400'
+              }"
+              title="${escapeHtml(reg)}"
+            >${escapeHtml(shortLbl)}</button>
+          `;
+        })
+        .join('');
+
+      const tierPillsHtml = tiers
+        .map((t) => {
+          const on = selectedTiers.has(t.id);
+          const shortLbl = SWING_TIER_SHORT_LABELS[t.id] || t.label;
+          return `
+            <button
+              type="button"
+              data-sr-toggle-tier="${escapeHtml(rule.id)}"
+              data-tier="${escapeHtml(t.id)}"
+              class="px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                on
+                  ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-400'
+              }"
+              title="${escapeHtml(t.desc || t.label)}"
+            >${escapeHtml(shortLbl)}</button>
+          `;
+        })
+        .join('');
+
+      let footerText = '';
+      if (selectedRegs.size === 0 || selectedTiers.size === 0) {
+        footerText = '<span class="text-amber-700 font-bold">En az 1 bölge ve 1 kademe seçin</span>';
+      } else if (!enabled) {
+        footerText = `<span class="text-slate-400">Pasif · ${scope.provs} il · ${scope.dists} ilçe</span>`;
+      } else if (simRule && Math.abs(delta) > 1e-6) {
+        footerText = `<span class="text-emerald-700 font-bold">Uygulandı: ${simRule.affectedProvinces} il · ${simRule.affectedDistricts} ilçe</span>`;
+      } else {
+        footerText = `<span class="text-slate-500">${scope.provs} il · ${scope.dists} ilçe etkilenir</span>`;
+      }
+
+      return `
+        <div class="ui-inner-card p-2.5 space-y-2 ${enabled ? '' : 'opacity-65'}">
+          <div class="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              data-sr-enabled="${escapeHtml(rule.id)}"
+              ${enabled ? 'checked' : ''}
+              class="rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0"
+              title="Kuralı etkinleştir / devre dışı bırak"
+              aria-label="Kural aktif"
+            />
+            <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-black/10" style="background:${party?.color || '#64748b'}"></span>
+            <select
+              data-sr-party="${escapeHtml(rule.id)}"
+              class="flex-1 min-w-0 text-[11px] font-bold bg-white border border-slate-300 rounded-md px-1.5 py-0.5 text-slate-900"
+              aria-label="Hedef parti"
+            >
+              ${partyOptionsHtml}
+            </select>
+            <button
+              type="button"
+              data-sr-remove="${escapeHtml(rule.id)}"
+              class="w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0 text-[11px]"
+              title="Kuralı sil"
+              aria-label="Kuralı sil"
+            >✕</button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input
+              type="range"
+              min="-15"
+              max="15"
+              step="0.5"
+              value="${delta}"
+              data-sr-delta="${escapeHtml(rule.id)}"
+              class="flex-1 min-w-0 h-1.5 accent-rose-600 cursor-pointer"
+              aria-label="Oy kayması (%p)"
+            />
+            <span data-sr-delta-val="${escapeHtml(rule.id)}" class="text-[10.5px] font-black tabular-nums shrink-0 min-w-[44px] text-right ${valCls}">${formatSignedPctPt(delta, 1)}</span>
+          </div>
+
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[9.5px] font-bold text-slate-500">
+              <span>Bölgeler (${selectedRegs.size}/${regions.length})</span>
+              <button type="button" data-sr-all-regions="${escapeHtml(rule.id)}" class="text-rose-700 hover:underline font-extrabold">${allRegsOn ? 'Hiç' : 'Tümü'}</button>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              ${regionPillsHtml}
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[9.5px] font-bold text-slate-500">
+              <span>Kademe (${selectedTiers.size}/${tiers.length})</span>
+              <button type="button" data-sr-all-tiers="${escapeHtml(rule.id)}" class="text-indigo-700 hover:underline font-extrabold">${allTiersOn ? 'Hiç' : 'Tümü'}</button>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              ${tierPillsHtml}
+            </div>
+          </div>
+
+          <div class="pt-1 border-t border-slate-100 text-[9.5px] tabular-nums flex items-center justify-between gap-1">
+            ${footerText}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.innerHTML = `${summaryStripHtml}${cardsHtml}`;
 }
 
 function renderSimSeatBattles() {
-  renderSimSwingStudioShell();
+  renderSimSeatBattlesShell();
   const container = document.getElementById('simSeatBattlesContainer');
   if (!container) return;
 
@@ -8263,7 +9507,7 @@ function renderSimSeatBattles() {
           }
 
           return `
-            <div class="ui-inner-card p-3 transition ${isExpanded ? 'ring-1 ring-indigo-300 bg-indigo-50/15' : ''}">
+            <div data-rank-id="${escapeHtml(b.unitId)}" class="rank-flip-item ui-inner-card p-3 transition ${isExpanded ? 'ring-1 ring-indigo-300 bg-indigo-50/15' : ''}">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-black tabular-nums">${String(b.plate).padStart(2, '0')}</span>
@@ -8336,6 +9580,9 @@ function renderSimSeatBattles() {
     `
     : '';
 
+  const battleScopeKey = `seatBattles:${partyFilter}:${regionFilter}:${closeOnly ? '1' : '0'}:${sortBy}:${state.simBattleShowAll ? 'all' : '18'}:${searchLower}`;
+  const battleSnap = captureRankSnapshot(container, 'seatBattles', battleScopeKey, '#simSeatBattlesList');
+
   container.innerHTML = `
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 tabular-nums">
       <div class="ui-subcard p-2.5">
@@ -8385,9 +9632,12 @@ function renderSimSeatBattles() {
     ${sb.isStage1Note ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] font-semibold text-amber-900">Not: Milli Bakiye seçili olduğu için bu tablo 1. Aşama D'Hondt çevre marjlarını gösterir; kesin koltuklar ulusal bakiye ile tamamlanır.</div>` : ''}
 
     <div class="space-y-2">
-      ${rowsHtml}
+      <div id="simSeatBattlesList" class="space-y-2">
+        ${rowsHtml}
+      </div>
       ${showMoreBtnHtml}
     </div>
   `;
+  playRankSnapshot(battleSnap);
 }
 
