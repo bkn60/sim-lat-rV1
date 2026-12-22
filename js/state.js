@@ -23,9 +23,11 @@ const SIM_GEO_REGION_COLORS = {
   'Güneydoğu Anadolu': '#f472b6',
 };
 const SIM_DEMO_TIERS = [
-  { id: 'metropol', label: 'Metropol Merkez İlçeler', desc: '120.000+ oy · 129 ilçe', minVotes: 120000 },
-  { id: 'ortaSehir', label: 'Orta Ölçekli Şehirler', desc: '30.000 – 119.999 oy · 220 ilçe', minVotes: 30000 },
-  { id: 'kirsal', label: 'Kırsal & Küçük İlçeler', desc: '30.000 altı oy · 624 ilçe', minVotes: 0 },
+  { id: 'metropol', label: 'Metropol', desc: '13 büyükşehir çekirdek metropol ilçeleri · 80 ilçe · ~%43 seçmen' },
+  { id: 'sehir', label: 'Şehir', desc: 'İl merkezleri, büyük sanayi/turizm ve yoğun kentsel ilçeler · 103 ilçe · ~%26 seçmen' },
+  { id: 'kucukSehir', label: 'Küçük Şehir', desc: 'Küçük il merkezleri, kompakt ilçe/kıyı/ada merkezleri · 147 ilçe · ~%14,2 seçmen' },
+  { id: 'karma', label: 'Karma', desc: 'Kent–kır geçiş, büyükşehir çeper ve metropole komşu kırsal ilçeler · 268 ilçe · ~%11,4 seçmen' },
+  { id: 'kirsal', label: 'Kırsal', desc: 'Metropollerle sınırı olmayan düşük yoğunluklu kırsal ilçeler · 375 ilçe · ~%5,5 seçmen' },
 ];
 
 function createDefaultRegionSwings() {
@@ -33,7 +35,7 @@ function createDefaultRegionSwings() {
 }
 
 function createDefaultDemoSwings() {
-  return { metropol: 0, ortaSehir: 0, kirsal: 0 };
+  return { metropol: 0, sehir: 0, kucukSehir: 0, karma: 0, kirsal: 0 };
 }
 
 const state = {
@@ -48,6 +50,7 @@ const state = {
   presNonVoterTransfers: { __none: 100 }, // Katılmayanlar satırı: candId/__none -> %
   presRunoffOpen: false,      // CB 2. tur dağıtım matrisi isteğe bağlı açılır/kapanır
   presMapMode: 'winner',      // 'winner' | 'candidate' | 'region' | 'turnout'
+  presMapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity' (CB Kazanan alt görünümleri)
   presMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
   presDistMapMode: 'winner',  // 'winner' | 'candidate'
   presDistMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
@@ -61,7 +64,7 @@ const state = {
   addPartySearch: '',
   targetVotes: { ...PRESETS.base2023 },
   digerManual: false,
-  selectedProvinceId: 34, // Varsayılan: İstanbul
+  selectedProvinceId: null, // Varsayılan: Türkiye Geneli (il seçilince dolar)
   seatSystem: 'dhondt',   // 'dhondt' | 'milliBakiye'
   thresholdEnabled: true, // Seçim barajı açık/kapalı
   thresholdPct: 7,        // Seçim barajı (%)
@@ -69,7 +72,7 @@ const state = {
   turnoutParty: Object.fromEntries(['akp', 'chp', 'mhp', 'iyi', 'dem', 'yrp', 'zp', 'tip', 'bbp', 'diger'].map((id) => [id, 100])),
   turnoutNonVoters: 0,
   alliances: [],          // [{ id, name, color, members: ['akp', 'mhp', ...] }]
-  allianceMode: 'allianceSeats', // 'thresholdOnly' (2023) | 'allianceSeats' (2018 ortak havuz)
+  allianceMode: 'thresholdOnly', // 'thresholdOnly' (2023) | 'allianceSeats' (2018 ortak havuz)
   nextAllianceSeq: 1,
   baseMerges: {},         // Taban Birleştirme (Ulusal): { [passivePid]: activeTargetPid } (oluşturulan partiler hariç)
   baseMergeUiTab: 'national', // 'national' | 'regional'
@@ -80,6 +83,7 @@ const state = {
   regionalJointLists: [], // Bölgesel Ortak Liste: [{ id, name, members: [pid...], regions: [unitId...], perRegion: { [unitId]: { mainPartyId, slots: [pid...] } } }]
   nextRegionalJointListSeq: 1,
   jointListUiTab: 'national', // 'national' | 'regional'
+  jointListSeatView: 'separate', // 'separate' (Ayrı: üye partilere dağıtılmış) | 'merged' (Birleşik: ana partide toplanmış)
   // Oy katmanları: her katmanın kendi oy grupları ve geçiş ayarları vardır; katman sonuçları ağırlıklarına
   // (weight, otomatik oranlanır) göre birleştirilir, belirsizlik birleşik sonuca uygulanır.
   // groups: [{ id, name, color, members: [yeni/bu seçim], baseMembers: [baz/önceki seçim] }]
@@ -110,6 +114,7 @@ const state = {
   simSeed: 20230514,      // Deterministik PRNG tohumu
   drawCount: 0,
   mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'region' | 'turnout'
+  mapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity' (Kazanan modu alt görünümleri)
   mapPartyId: 'akp',      // Tek parti / oy değişimi ana haritada seçili parti
   mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
   mapRegionFocus: 'all',  // 'all' | coğrafi bölge adı (Bölgesel Bakış odak filtresi)
@@ -121,6 +126,7 @@ const state = {
   tableSearch: '',
   tableFilter: 'all',
   tableEntityMode: 'party', // 'party' | 'alliance'
+  parliamentDiagramMode: 'party', // 'party' | 'alliance' (TBMM yarım daire diyagramı)
   baseSeats: null,
   sim: null,
   simHasRun: false, // Simüle Et'e en az bir kez basıldı mı
@@ -136,7 +142,16 @@ const state = {
     baseMerge: false,
     jointLists: false,
   },
-  simSwingRules: [],          // [{ id, partyId, regions: [...], tiers: [...], delta: 0, enabled: true }]
+  simSwingRules: [],          // [{ id, partyId, scope?: 'regionDemo' | 'province' | 'district', regions: [...], tiers: [...], provinceId?: number|null, districtId?: string|null, excludedProvinceIds?: number[], includedProvinceIds?: number[], excludedDistrictIds?: string[], includedDistrictIds?: string[], delta: 0, enabled: true }]
+  simDemoTierOverrides: {},   // { [districtId]: 'metropol' | 'sehir' | 'kucukSehir' | 'karma' | 'kirsal' }
+  demoTierModalOpen: false,
+  demoTierModalView: 'list',  // 'list' | 'map'
+  demoTierFilterTier: 'all',  // 'all' | 'metropol' | 'sehir' | 'kucukSehir' | 'karma' | 'kirsal'
+  demoTierFilterRegion: 'all',
+  demoTierFilterProvince: 'all',
+  demoTierSearch: '',
+  demoTierModifiedOnly: false,
+  demoTierMapBrush: 'cycle',  // 'cycle' | 'metropol' | 'sehir' | 'kucukSehir' | 'karma' | 'kirsal' | 'reset'
   nextSimSwingRuleSeq: 1,
   simSwingPartyId: 'chp',     // (geriye uyumluluk)
   simRegionSwings: createDefaultRegionSwings(), // (geriye uyumluluk)
@@ -467,4 +482,130 @@ function computeEffectiveNationalBase(activeIdsInput = null) {
     nat[pid] = totalVotes > 0 ? (sums[pid] / totalVotes) * 100 : 0;
   }
   return nat;
+}
+
+function hasJointListSeats(sim = state.sim) {
+  return Boolean(
+    sim &&
+    sim.jointListElectedSummary &&
+    Object.keys(sim.jointListElectedSummary).length > 0
+  );
+}
+
+function isJointListMergedView(sim = state.sim) {
+  return state.jointListSeatView === 'merged' && hasJointListSeats(sim);
+}
+
+function getEffectiveSeatsTotal(sim = state.sim) {
+  if (!sim) return {};
+  if (state.jointListSeatView === 'merged' && sim.rawSeatsTotal) {
+    return sim.rawSeatsTotal;
+  }
+  return sim.seatsTotal || {};
+}
+
+function getEffectiveUnitSeats(res) {
+  if (!res) return {};
+  if (state.jointListSeatView === 'merged' && res.rawSeats) {
+    return res.rawSeats;
+  }
+  return res.seats || {};
+}
+
+function getEffectiveUnitStageSeats(res) {
+  if (!res) return { stage1Seats: {}, stage3Seats: {} };
+  const effSeats = getEffectiveUnitSeats(res);
+  const rawS1 = res.stage1Seats || null;
+  const rawS3 = res.stage3Seats || null;
+
+  if (
+    state.jointListSeatView !== 'merged' ||
+    !res.jointListDetails ||
+    res.jointListDetails.length === 0
+  ) {
+    return {
+      stage1Seats: rawS1 ? { ...rawS1 } : { ...effSeats },
+      stage3Seats: rawS3 ? { ...rawS3 } : {},
+    };
+  }
+
+  const s1 = rawS1 ? { ...rawS1 } : { ...effSeats };
+  const s3 = rawS3 ? { ...rawS3 } : {};
+
+  // engine.js zeroes mainPid's stage1/stage3 and assigns slots[0..wonTotal-1]
+  // (idx < wonDirect -> stage1, else stage3). Reverse per joint list entry.
+  for (const d of res.jointListDetails) {
+    const mainPid = d.mainPartyId;
+    const wonTotal = Number(d.wonTotal || 0);
+    if (!mainPid || wonTotal <= 0) continue;
+    const wonDirect = d.wonDirect !== undefined && d.wonDirect !== null ? Number(d.wonDirect) : wonTotal;
+
+    let added1 = 0;
+    let added3 = 0;
+    if (Array.isArray(d.slots) && d.slots.length > 0) {
+      for (let idx = 0; idx < wonTotal && idx < d.slots.length; idx++) {
+        const spid = d.slots[idx]?.partyId;
+        if (!spid) continue;
+        if (idx < wonDirect) {
+          if (rawS1) s1[spid] = Math.max(0, (s1[spid] || 0) - 1);
+          added1 += 1;
+        } else {
+          if (rawS3) s3[spid] = Math.max(0, (s3[spid] || 0) - 1);
+          added3 += 1;
+        }
+      }
+    } else if (d.electedByParty) {
+      for (const [spid, cntRaw] of Object.entries(d.electedByParty)) {
+        const cnt = Number(cntRaw || 0);
+        if (cnt <= 0) continue;
+        const take1 = rawS1 ? Math.min(cnt, s1[spid] || 0) : cnt;
+        if (rawS1) s1[spid] = Math.max(0, (s1[spid] || 0) - take1);
+        added1 += take1;
+        const rem = cnt - take1;
+        if (rawS3 && rem > 0) {
+          const take3 = Math.min(rem, s3[spid] || 0);
+          s3[spid] = Math.max(0, (s3[spid] || 0) - take3);
+          added3 += take3;
+        }
+      }
+    }
+    if (rawS1) s1[mainPid] = (s1[mainPid] || 0) + added1;
+    if (rawS3) s3[mainPid] = (s3[mainPid] || 0) + added3;
+  }
+
+  return { stage1Seats: s1, stage3Seats: s3 };
+}
+
+function getEffectiveNationalStageSeats(sim = state.sim) {
+  if (!sim) return { stage1: {}, stage3: {} };
+  if (state.jointListSeatView !== 'merged' || !hasJointListSeats(sim)) {
+    return {
+      stage1: sim.stage1SeatsByParty || {},
+      stage3: sim.nationalRemainderSeats || {},
+    };
+  }
+  const stage1 = {};
+  const stage3 = {};
+  const provResults = sim.provinceResults || {};
+  for (const prov of PROVINCES) {
+    const res = provResults[prov.id];
+    if (!res) continue;
+    const { stage1Seats, stage3Seats } = getEffectiveUnitStageSeats(res);
+    for (const [pid, v] of Object.entries(stage1Seats)) {
+      if (v) stage1[pid] = (stage1[pid] || 0) + v;
+    }
+    for (const [pid, v] of Object.entries(stage3Seats)) {
+      if (v) stage3[pid] = (stage3[pid] || 0) + v;
+    }
+  }
+  return { stage1, stage3 };
+}
+
+function getJointListMainPartySet(sim = state.sim) {
+  const out = new Set();
+  if (!sim || !sim.jointListElectedSummary) return out;
+  for (const jl of Object.values(sim.jointListElectedSummary)) {
+    if (jl && jl.mainPartyId && (jl.totalWon || 0) > 0) out.add(jl.mainPartyId);
+  }
+  return out;
 }

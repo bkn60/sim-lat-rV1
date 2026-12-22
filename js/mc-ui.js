@@ -19,12 +19,12 @@ const mcUiState = {
   entityViewMode: 'party', // 'party' | 'alliance'
   regionSearch: '',
   regionFilter: 'all', // 'all' | 'competitive' | region name
-  selectedRegionIdx: 33, // Varsayılan: İstanbul (plaka 34, idx 33)
+  selectedRegionIdx: null, // Varsayılan: Türkiye Geneli (il seçilince dolar)
   selectedRegionPartyIdx: 0,
   selectedRegionBlockIdx: 0,
   distProvFilter: 'all',
   distSearch: '',
-  selectedDistrictIdx: 0,
+  selectedDistrictIdx: null, // Varsayılan: ilçe seçilince dolar
   selectedDistPartyIdx: 0,
   selectedDistBlockIdx: 0,
   mapLevel: 'province',
@@ -890,7 +890,9 @@ function renderMcProvincesTab(results) {
   const cbRound = mcUiState.cbRound === 2 ? 2 : 1;
   const isConst = !isCb && mcUiState.regionScope === 'constituency';
   const list = isConst ? results.constituencies : results.provinces;
-  if (mcUiState.selectedRegionIdx >= list.length) mcUiState.selectedRegionIdx = 0;
+  if (mcUiState.selectedRegionIdx !== null && (mcUiState.selectedRegionIdx < 0 || mcUiState.selectedRegionIdx >= list.length)) {
+    mcUiState.selectedRegionIdx = null;
+  }
 
   const isAllView = !isCb && mcUiState.entityViewMode === 'alliance' && Array.isArray(results.blocks) && results.blocks.length > 0;
   const q = mcUiState.regionSearch.trim().toLocaleLowerCase('tr-TR');
@@ -912,7 +914,7 @@ function renderMcProvincesTab(results) {
     return true;
   });
 
-  const sel = list[mcUiState.selectedRegionIdx] || list[0];
+  const sel = mcUiState.selectedRegionIdx !== null ? (list[mcUiState.selectedRegionIdx] || null) : null;
   const electionSwitcherHtml = hasPres ? `
     <div class="ui-segmented inline-flex text-xs font-bold">
       <button type="button" data-mc-election-focus="mv" class="px-3 py-1 rounded-[7px] ${!isCb ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">🏛️ Milletvekili (MV)</button>
@@ -992,7 +994,7 @@ function renderMcProvincesTab(results) {
               </thead>
               <tbody class="divide-y divide-slate-100">
                 ${filtered.map((item) => {
-                  const active = item.idx === sel.idx;
+                  const active = Boolean(sel && item.idx === sel.idx);
                   const pp = pres.provPres[item.idx];
                   const topIdx = cbRound === 2 ? pp.r2TopWinnerIdx : pp.r1TopWinnerIdx;
                   const topCand = pres.candidates[topIdx];
@@ -1094,7 +1096,7 @@ function renderMcProvincesTab(results) {
             </thead>
             <tbody class="divide-y divide-slate-100">
               ${filtered.map((item) => {
-                const active = item.idx === sel.idx;
+                const active = Boolean(sel && item.idx === sel.idx);
                 const ev = getMcEntityViewForItem(results, item, isConst ? 'constituency' : 'province');
                 const topP = ev.entities[ev.topWinnerIdx];
                 const topProb = ev.firstVoteProb[ev.topWinnerIdx];
@@ -1147,7 +1149,9 @@ function renderMcDistrictsTab(results) {
   const cbRound = mcUiState.cbRound === 2 ? 2 : 1;
   const isAllView = !isCb && mcUiState.entityViewMode === 'alliance' && Array.isArray(results.blocks) && results.blocks.length > 0;
   const list = results.districts;
-  if (mcUiState.selectedDistrictIdx >= list.length) mcUiState.selectedDistrictIdx = 0;
+  if (mcUiState.selectedDistrictIdx !== null && (mcUiState.selectedDistrictIdx < 0 || mcUiState.selectedDistrictIdx >= list.length)) {
+    mcUiState.selectedDistrictIdx = null;
+  }
   const q = mcUiState.distSearch.trim().toLocaleLowerCase('tr-TR');
   const compIndices = isCb
     ? (cbRound === 2 ? results.presidential.competitiveDistrictsR2 : results.presidential.competitiveDistrictsR1)
@@ -1166,7 +1170,7 @@ function renderMcDistrictsTab(results) {
     return true;
   });
 
-  const sel = list[mcUiState.selectedDistrictIdx] || list[0];
+  const sel = mcUiState.selectedDistrictIdx !== null ? (list[mcUiState.selectedDistrictIdx] || null) : null;
   const electionSwitcherHtml = hasPres ? `
     <div class="ui-segmented inline-flex text-xs font-bold">
       <button type="button" data-mc-election-focus="mv" class="px-3 py-1 rounded-[7px] ${!isCb ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">🏛️ Milletvekili (MV)</button>
@@ -1246,7 +1250,7 @@ function renderMcDistrictsTab(results) {
               </thead>
               <tbody class="divide-y divide-slate-100">
                 ${filtered.slice(0, 300).map((d) => {
-                  const active = d.globalIdx === sel.globalIdx;
+                  const active = Boolean(sel && d.globalIdx === sel.globalIdx);
                   const topIdx = cbRound === 2 ? (d.presR2TopWinnerIdx ?? 0) : (d.presR1TopWinnerIdx ?? 0);
                   const topCand = pres.candidates[topIdx];
                   const topProb = cbRound === 2 ? d.presR2FirstProb?.[topIdx] : d.presR1FirstProb?.[topIdx];
@@ -1348,7 +1352,7 @@ function renderMcDistrictsTab(results) {
             </thead>
             <tbody class="divide-y divide-slate-100">
               ${filtered.slice(0, 300).map((d) => {
-                const active = d.globalIdx === sel.globalIdx;
+                const active = Boolean(sel && d.globalIdx === sel.globalIdx);
                 const ev = getMcEntityViewForItem(results, d, 'district');
                 const p23 = ev.entities[ev.win2023Idx];
                 const topP = ev.entities[ev.topWinnerIdx];
@@ -1729,7 +1733,8 @@ function bindMonteCarloTabEvents(body) {
   body.querySelectorAll('[data-mc-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
       mcUiState.regionScope = btn.getAttribute('data-mc-scope');
-      mcUiState.selectedRegionIdx = 0;
+      mcUiState.selectedRegionIdx = null;
+      mcUiState.zoomedProvId = null;
       mcUiState.mapSideKind = 'province';
       renderMcTabsOnly();
       if (typeof updateMcMapPanel === 'function') updateMcMapPanel();

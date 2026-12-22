@@ -1530,7 +1530,7 @@ function aggregateAllianceBreakdowns(regionBreakdowns) {
   return Object.values(byId);
 }
 
-function computeBaselineSeats(thresholdEnabled, seatSystem = 'dhondt', alliances = [], allianceMode = 'allianceSeats') {
+function computeBaselineSeats(thresholdEnabled, seatSystem = 'dhondt', alliances = [], allianceMode = 'thresholdOnly') {
   const activeIds = typeof getActivePartyIds === 'function' ? getActivePartyIds() : PARTIES.map((p) => p.id);
   const baseNational = computeEffectiveNationalBase(activeIds);
   const entityCtx = buildElectionEntities(baseNational, thresholdEnabled, alliances, allianceMode);
@@ -2461,6 +2461,75 @@ function computeLayerProvinceGroupBases(layer, mode = 'calc') {
     }
     const nat = Object.fromEntries(ctx.allGroups.map((g) => [g.id, g.base]));
     return { groups: ctx.allGroups.map((g) => ({ id: g.id, name: g.name, color: g.color, isCustom: g.isCustom })), byProv, nat, dynamic: Boolean(tree) };
+  };
+  return mode === 'calc' ? withCalcProvinceBases(run, true) : run();
+}
+
+/**
+ * Katman kartı ilçe haritası için 973 ilçenin grup bazları (hesap bazı ya da 2023).
+ * İlçeler, bağlı oldukları ilin grup bazlarına (oy ağırlıklı IPF) dengelenir.
+ * Dönüş: { groups, byDist: { [distId]: { [gid]: % } }, nat, dynamic }.
+ */
+function computeLayerDistrictGroupBases(layer, mode = 'calc') {
+  const run = () => {
+    const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
+    if (!allDistData) return { groups: [], byDist: {}, nat: {}, dynamic: false };
+    const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+    const ids = activeParties.map((p) => p.id);
+    const njlActiveMap =
+      typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap(ids) : {};
+    const simActiveParties = activeParties.filter((p) => !njlActiveMap[p.id]);
+    const natBase = computeEffectiveNationalBase(ids);
+    const calcGroups =
+      typeof injectCustomPartiesIntoGroups === 'function' ? injectCustomPartiesIntoGroups(layer.groups || []) : layer.groups || [];
+    const ctx = buildVoteGroups(calcGroups, natBase, simActiveParties, natBase, layer.clusters || []);
+    const tree = buildVoteBaseTree(ctx.allGroups, layer.clusters, ctx.groupLevelBase, state.alliances);
+    const adjDistMap = mode === 'calc' && calcProvinceBaseCache ? calcProvinceBaseCache.dist || null : null;
+
+    const gbOfProv = {};
+    const byProv = {};
+    for (const prov of PROVINCES) {
+      gbOfProv[prov.id] = computeGroupRegionBase(
+        prov.base,
+        computeEffectiveRegionBase(prov.base, ids),
+        ctx.groupLevelInactiveIds,
+        ctx.groupLevelInactiveFrac || null
+      );
+      byProv[prov.id] = Object.fromEntries(ctx.allGroups.map((g) => [g.id, sumWeighted(g.baseWeights, (pid) => gbOfProv[prov.id][pid] || 0)]));
+    }
+    if (tree) {
+      const targets = Object.fromEntries(ctx.allGroups.map((g) => [g.id, g.base]));
+      const dynProv = computeDynamicGroupBases(tree, PROVINCES, (prov) => gbOfProv[prov.id], ctx.groupLevelBase, targets);
+      for (const prov of PROVINCES) Object.assign(byProv[prov.id], dynProv[prov.id]);
+    }
+
+    const byDist = {};
+    for (const prov of PROVINCES) {
+      const pCfg = allDistData[prov.id];
+      const pDists = pCfg && Array.isArray(pCfg.districts) ? pCfg.districts : [];
+      if (pDists.length === 0) continue;
+      const distRows = [];
+      const gbOfDist = {};
+      for (const d of pDists) {
+        const adjD = adjDistMap ? adjDistMap[d.id] : null;
+        const dRawBase = adjD ? (adjD.basePre || adjD.base) : (d.base || {});
+        const dVotes = adjD ? (adjD.votes || 0) : (Number(d.votes) || 0);
+        gbOfDist[d.id] = computeGroupRegionBase(
+          dRawBase,
+          computeEffectiveRegionBase(dRawBase, ids),
+          ctx.groupLevelInactiveIds,
+          ctx.groupLevelInactiveFrac || null
+        );
+        byDist[d.id] = Object.fromEntries(ctx.allGroups.map((g) => [g.id, sumWeighted(g.baseWeights, (pid) => gbOfDist[d.id][pid] || 0)]));
+        distRows.push({ id: d.id, votes: dVotes });
+      }
+      if (tree) {
+        const dynDist = computeDynamicGroupBases(tree, distRows, (rg) => gbOfDist[rg.id], gbOfProv[prov.id], byProv[prov.id]);
+        for (const rg of distRows) Object.assign(byDist[rg.id], dynDist[rg.id]);
+      }
+    }
+    const nat = Object.fromEntries(ctx.allGroups.map((g) => [g.id, g.base]));
+    return { groups: ctx.allGroups.map((g) => ({ id: g.id, name: g.name, color: g.color, isCustom: g.isCustom })), byDist, nat, dynamic: Boolean(tree) };
   };
   return mode === 'calc' ? withCalcProvinceBases(run, true) : run();
 }
@@ -4041,7 +4110,8 @@ function withCalcProvinceBases(fn, groupLevel = false) {
   const settings = getTurnoutSettings();
   const key = JSON.stringify([settings, typeof getCustomParties === 'function' ? getCustomParties() : []]);
   if (!calcProvinceBaseCache || calcProvinceBaseCache.key !== key) {
-    calcProvinceBaseCache = { key, prov: computeTurnoutAdjustedData(settings).prov };
+    const adj = computeTurnoutAdjustedData(settings);
+    calcProvinceBaseCache = { key, prov: adj.prov, dist: adj.dist };
   }
   const saved = [];
   for (const pr of PROVINCES) {
@@ -5241,15 +5311,348 @@ function buildLayerProvinceGroupBreakdown(lr, provId) {
   return out;
 }
 
+const METRO_PROVINCE_IDS = new Set([
+  1, 6, 7, 9, 10, 16, 20, 21, 25, 26, 27, 31, 33, 34, 35, 38,
+  41, 42, 44, 45, 46, 47, 48, 52, 54, 55, 59, 61, 63, 65,
+]);
+
+// 13 büyükşehirin en yoğun çekirdek metropol ilçeleri (80 ilçe · toplam seçmenin ~%43'ü)
+const METRO_CORE_DISTRICT_IDS = new Set([
+  // İstanbul (35 çekirdek; Silivri, Çatalca, Şile, Adalar hariç)
+  '34-kadıköy', '34-beşiktaş', '34-şişli', '34-beyoğlu', '34-fatih', '34-bakırköy', '34-zeytinburnu', '34-bayrampaşa',
+  '34-gaziosmanpaşa', '34-eyüpsultan', '34-kağıthane', '34-sarıyer', '34-üsküdar', '34-ümraniye', '34-ataşehir', '34-maltepe',
+  '34-kartal', '34-pendik', '34-tuzla', '34-sultanbeyli', '34-sancaktepe', '34-çekmeköy', '34-beykoz', '34-bağcılar',
+  '34-bahçelievler', '34-güngören', '34-esenler', '34-küçükçekmece', '34-avcılar', '34-beylikdüzü', '34-esenyurt',
+  '34-başakşehir', '34-sultangazi', '34-büyükçekmece', '34-arnavutköy',
+  // Ankara (8 merkez)
+  '06-çankaya', '06-keçiören', '06-yenimahalle', '06-mamak', '06-etimesgut', '06-sincan', '06-altındağ', '06-pursaklar',
+  // İzmir (10 iç çekirdek; Güzelbahçe -> Küçük Şehir)
+  '35-konak', '35-karşıyaka', '35-bornova', '35-buca', '35-bayraklı', '35-karabağlar', '35-çiğli', '35-balçova',
+  '35-narlıdere', '35-gaziemir',
+  // Bursa, Adana, Antalya, Konya (3'er çekirdek)
+  '16-osmangazi', '16-yıldırım', '16-nilüfer',
+  '01-seyhan', '01-çukurova', '01-yüreğir',
+  '07-muratpaşa', '07-kepez', '07-konyaaltı',
+  '42-selçuklu', '42-meram', '42-karatay',
+  // Mersin (4 çekirdek)
+  '33-toroslar', '33-yenişehir', '33-mezitli', '33-akdeniz',
+  // Gaziantep, Kayseri, Eskişehir, Diyarbakır çekirdek (2'şer)
+  '27-şahinbey', '27-şehitkamil',
+  '38-melikgazi', '38-kocasinan',
+  '26-odunpazarı', '26-tepebaşı',
+  '21-bağlar', '21-kayapınar',
+  // Kocaeli çekirdek (3)
+  '41-izmit', '41-gebze', '41-darıca',
+]);
+
+// Diğer büyükşehir il merkezleri ve yoğun sanayi/kentsel ilçeleri (yeterli ölçekte Şehir, aksi halde Küçük Şehir)
+const METRO_SECONDARY_CORE_IDS = new Set([
+  '01-sarıçam', '09-efeler', '10-altıeylül', '10-karesi', '20-pamukkale', '20-merkezefendi',
+  '21-yenişehir', '25-yakutiye', '25-palandöken', '31-antakya', '31-defne', '31-iskenderun',
+  '38-talas', '41-çayırova', '41-körfez', '41-derince', '41-gölcük', '41-başiskele', '41-kartepe',
+  '44-battalgazi', '44-yeşilyurt', '45-yunusemre', '45-şehzadeler', '46-onikişubat', '46-dulkadiroğlu',
+  '47-artuklu', '48-menteşe', '52-altınordu', '54-adapazarı', '54-serdivan', '54-erenler',
+  '55-ilkadım', '55-atakum', '55-canik', '59-çorlu', '59-çerkezköy', '59-süleymanpaşa',
+  '61-ortahisar', '63-haliliye', '63-eyyübiye', '63-karaköprü', '65-ipekyolu', '65-edremit',
+]);
+
+// Seçmen sayısı görece düşük olsa da ada/turizm/kıyı/tarihi/banliyö kimliğiyle kentsel karakter taşıyan ilçeler
+const URBAN_TOURISM_DISTRICT_IDS = new Set([
+  '34-adalar', '17-bozcaada', '17-gökçeada', '74-amasra', '35-çeşme', '35-foça', '35-urla', '35-seferihisar',
+  '07-kemer', '07-kaş', '48-bodrum', '48-marmaris', '48-datça', '48-fethiye', '09-kuşadası', '09-didim',
+  '10-ayvalık', '78-safranbolu', '59-şarköy', '54-sapanca', '17-gelibolu', '35-dikili', '10-burhaniye',
+  '81-akçakoca', '57-gerze', '53-ardeşen', '08-hopa', '50-ürgüp', '50-avanos', '16-mudanya',
+  '16-gemlik', '16-iznik', '77-termal', '77-çınarcık', '77-çiftlikköy', '77-armutlu', '41-karamürsel',
+]);
+
+// Kompakt ada / kaplıca / tarihi yerleşimler (düşük oyla bile Küçük Şehir karakterinde)
+const COMPACT_ISLAND_OR_RESORT_IDS = new Set(['34-adalar', '17-bozcaada', '74-amasra', '77-termal']);
+
+const VALID_DEMO_TIER_IDS = new Set(['metropol', 'sehir', 'kucukSehir', 'karma', 'kirsal']);
+const _districtSvgAreaCache = Object.create(null);
+let _provVoteTotalsCache = null;
+
+function normalizeDemoTierId(tierId) {
+  if (tierId === 'ortaSehir') return 'sehir';
+  return VALID_DEMO_TIER_IDS.has(tierId) ? tierId : null;
+}
+
+function computeDistrictSvgArea(dist) {
+  const id = dist?.id;
+  if (id && id in _districtSvgAreaCache) return _districtSvgAreaCache[id];
+  const d = dist?.d;
+  let total = 0;
+  if (typeof d === 'string' && d.length > 0) {
+    const subpaths = d.split(/[Mm]/);
+    for (let s = 0; s < subpaths.length; s++) {
+      const sp = subpaths[s];
+      if (!sp) continue;
+      const nums = sp.match(/-?\d*\.?\d+/g);
+      if (!nums || nums.length < 6) continue;
+      let a = 0;
+      const n = Math.floor(nums.length / 2);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        a += Number(nums[2 * i]) * Number(nums[2 * j + 1]) - Number(nums[2 * j]) * Number(nums[2 * i + 1]);
+      }
+      total += Math.abs(a) * 0.5;
+    }
+  }
+  if (id) _districtSvgAreaCache[id] = total;
+  return total;
+}
+
+function getProvinceBaseVoteTotalForDemo(provId) {
+  if (!_provVoteTotalsCache) {
+    _provVoteTotalsCache = Object.create(null);
+    const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
+    if (allDistData && typeof PROVINCES !== 'undefined') {
+      for (const p of PROVINCES) {
+        const pd = allDistData[p.id]?.districts || [];
+        let sum = 0;
+        for (const d of pd) sum += Number(d?.votesBase ?? d?.votes) || 0;
+        _provVoteTotalsCache[p.id] = sum;
+      }
+    }
+  }
+  return _provVoteTotalsCache[Number(provId)] || 0;
+}
+
+function getDistrictDemographicMetrics(dist) {
+  const provId = Number(dist?.provId) || (typeof dist?.id === 'string' ? Number(dist.id.split('-')[0]) : 0);
+  const votes = Number(dist?.votesBase ?? dist?.votes) || 0;
+  const secmen = Number(dist?.secmen) || votes;
+  const area = computeDistrictSvgArea(dist);
+  const density = area > 0 ? Math.round(secmen / area) : 0;
+  const provTotal = getProvinceBaseVoteTotalForDemo(provId);
+  const sharePct = provTotal > 0 ? (votes / provTotal) * 100 : 0;
+  const prov = typeof PROVINCE_MAP !== 'undefined' ? PROVINCE_MAP[provId] : null;
+  const isMetroProv = METRO_PROVINCE_IDS.has(provId);
+  const nameLc = String(dist?.name || '').toLocaleLowerCase('tr-TR');
+  const provNameLc = String(prov?.name || '').toLocaleLowerCase('tr-TR');
+  const isNonMetroCenter = !isMetroProv && Boolean(nameLc) && (nameLc === provNameLc || nameLc === 'merkez');
+  const isCore = Boolean(dist?.id && METRO_CORE_DISTRICT_IDS.has(dist.id));
+  const isSecCore = Boolean(dist?.id && METRO_SECONDARY_CORE_IDS.has(dist.id));
+  const isProvCenter = isNonMetroCenter || isSecCore;
+  const hasUrbanBonus = Boolean(dist?.id && URBAN_TOURISM_DISTRICT_IDS.has(dist.id));
+  const isCompactIsland = Boolean(dist?.id && COMPACT_ISLAND_OR_RESORT_IDS.has(dist.id));
+  return { provId, votes, secmen, area, density, sharePct, isMetroProv, isNonMetroCenter, isProvCenter, isCore, isSecCore, hasUrbanBonus, isCompactIsland };
+}
+
+function getBaseDefaultDistrictDemographicTierInfo(dist) {
+  const m = getDistrictDemographicMetrics(dist);
+  // 1) Metropol (80 ilçe · ~%43 seçmen): 13 büyükşehirin en yoğun çekirdek ilçeleri
+  if (m.isCore) {
+    return {
+      id: 'metropol',
+      reason: 'Büyükşehir çekirdek ilçesi',
+      metrics: m,
+    };
+  }
+
+  // 2) Şehir (103 ilçe · ~%26 seçmen): Diğer büyükşehir merkezleri, büyük il merkezleri ve yoğun sanayi/turizm şehirleri
+  if (
+    (m.isSecCore && (m.votes >= 70000 || m.density >= 350)) ||
+    (m.isNonMetroCenter && m.votes >= 75000) ||
+    (m.votes >= 100000 && m.density >= 95) ||
+    (m.votes >= 75000 && m.density >= 220) ||
+    (m.votes >= 45000 && m.density >= 320)
+  ) {
+    const reason = m.isSecCore
+      ? 'Büyükşehir il merkezi/ilçesi'
+      : m.isNonMetroCenter
+        ? 'Büyük il merkezi'
+        : m.hasUrbanBonus
+          ? 'Büyük turizm/kıyı şehri'
+          : 'Büyük kentsel/sanayi şehri';
+    return { id: 'sehir', reason, metrics: m };
+  }
+
+  // 3) Küçük Şehir (147 ilçe · ~%14,2 seçmen): Küçük il merkezleri, kompakt ilçe/kıyı/ada merkezleri
+  if (
+    m.isSecCore ||
+    m.isNonMetroCenter ||
+    (m.votes >= 40000 && m.density >= 50) ||
+    m.votes >= 70000 ||
+    (m.votes >= 25000 && m.density >= 80) ||
+    m.isCompactIsland ||
+    (m.hasUrbanBonus && m.votes >= 18000 && m.density >= 65) ||
+    (m.votes >= 16000 && m.density >= 140)
+  ) {
+    const reason = (m.isSecCore || m.isNonMetroCenter)
+      ? 'İl merkezi / büyükşehir ilçesi'
+      : m.isCompactIsland
+        ? 'Ada / kompakt turizm merkezi'
+        : m.hasUrbanBonus
+          ? 'Turizm / kıyı merkezi'
+          : 'Kompakt ilçe merkezi';
+    return { id: 'kucukSehir', reason, metrics: m };
+  }
+
+  // 4) Karma (taban 243 ilçe, metropol komşuluğu sonrası 268 ilçe · ~%11,4 seçmen)
+  if (
+    m.votes >= 17000 ||
+    (m.votes >= 11500 && m.density >= 32) ||
+    (m.votes >= 8500 && m.density >= 60) ||
+    (m.hasUrbanBonus && m.votes >= 2000)
+  ) {
+    const reason = m.hasUrbanBonus
+      ? 'Kıyı/turizm geçiş ilçesi'
+      : m.isMetroProv
+        ? 'Büyükşehir çeper/geçiş'
+        : 'Kent–kır geçiş ilçesi';
+    return { id: 'karma', reason, metrics: m };
+  }
+
+  // 5) Kırsal (taban 400 ilçe, metropol komşuluğu sonrası 375 ilçe · ~%5,5 seçmen)
+  return { id: 'kirsal', reason: 'Düşük yoğunluklu kırsal', metrics: m };
+}
+
+let _districtDemoAdjCache = null;
+let _resolvedDefaultDemoTierMapCache = null;
+let _resolvedDefaultDemoTierMapRef = null;
+let _resolvedDefaultDemoTierMapCount = 0;
+
+function formatDemoNeighborLabel(nbrId, distById) {
+  const nbr = distById.get(nbrId);
+  if (!nbr) return nbrId;
+  const prov = typeof PROVINCE_MAP !== 'undefined' ? PROVINCE_MAP[Number(nbr.provId)] : null;
+  return prov?.name ? `${nbr.name} (${prov.name})` : nbr.name;
+}
+
+function buildDistrictDemoAdjacencyAndResolvedMap() {
+  const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
+  if (!allDistData) return null;
+
+  const allDistricts = [];
+  const distById = new Map();
+  for (const provKey of Object.keys(allDistData)) {
+    const pd = allDistData[provKey]?.districts;
+    if (!Array.isArray(pd)) continue;
+    for (const d of pd) {
+      if (!d?.id) continue;
+      const item = d.provId ? d : { ...d, provId: Number(provKey) };
+      allDistricts.push(item);
+      distById.set(item.id, item);
+    }
+  }
+  const distCount = allDistricts.length;
+  if (!distCount) return null;
+
+  if (
+    _resolvedDefaultDemoTierMapCache &&
+    _resolvedDefaultDemoTierMapRef === allDistData &&
+    _resolvedDefaultDemoTierMapCount === distCount
+  ) {
+    return _resolvedDefaultDemoTierMapCache;
+  }
+
+  // Tüm ilçeler arası sınır komşuluğu (il içi ve iller arası, en az 2 ortak poligon köşesi)
+  const vertexToDistIdxs = new Map();
+  const reNum = /-?\d*\.?\d+/g;
+  for (let di = 0; di < distCount; di++) {
+    const dStr = allDistricts[di]?.d;
+    if (typeof dStr !== 'string' || !dStr.length) continue;
+    reNum.lastIndex = 0;
+    let mx, my;
+    while ((mx = reNum.exec(dStr)) !== null && (my = reNum.exec(dStr)) !== null) {
+      const xi = Math.round(Number(mx[0]) * 10) + 10000;
+      const yi = Math.round(Number(my[0]) * 10) + 10000;
+      const key = xi * 65536 + yi;
+      const arr = vertexToDistIdxs.get(key);
+      if (!arr) {
+        vertexToDistIdxs.set(key, [di]);
+      } else if (arr[arr.length - 1] !== di && arr.indexOf(di) === -1) {
+        arr.push(di);
+      }
+    }
+  }
+
+  const pairSharedCount = new Map();
+  for (const arr of vertexToDistIdxs.values()) {
+    const len = arr.length;
+    if (len < 2) continue;
+    for (let i = 0; i < len; i++) {
+      const ai = arr[i];
+      for (let j = i + 1; j < len; j++) {
+        const bi = arr[j];
+        const pairKey = ai < bi ? ai * 2048 + bi : bi * 2048 + ai;
+        pairSharedCount.set(pairKey, (pairSharedCount.get(pairKey) || 0) + 1);
+      }
+    }
+  }
+
+  const adj = new Map(allDistricts.map((d) => [d.id, []]));
+  for (const [pairKey, count] of pairSharedCount.entries()) {
+    if (count < 2) continue;
+    const ai = Math.floor(pairKey / 2048);
+    const bi = pairKey - ai * 2048;
+    const aId = allDistricts[ai].id;
+    const bId = allDistricts[bi].id;
+    adj.get(aId).push(bId);
+    adj.get(bId).push(aId);
+  }
+  _districtDemoAdjCache = adj;
+
+  const resolved = new Map();
+  for (const d of allDistricts) {
+    resolved.set(d.id, getBaseDefaultDistrictDemographicTierInfo(d));
+  }
+
+  // Metropol ilçelerin komşusu olan kırsal ilçeleri karmaya çevir (il içi ve iller arası)
+  const promotions = [];
+  for (const d of allDistricts) {
+    const info = resolved.get(d.id);
+    if (info.id !== 'kirsal') continue;
+    const metroNbrs = (adj.get(d.id) || []).filter((nid) => resolved.get(nid)?.id === 'metropol');
+    if (metroNbrs.length > 0) {
+      promotions.push({ id: d.id, nbrs: metroNbrs });
+    }
+  }
+  for (const p of promotions) {
+    const info = resolved.get(p.id);
+    const labelList = p.nbrs.slice(0, 2).map((nid) => formatDemoNeighborLabel(nid, distById));
+    const suffix = p.nbrs.length > 2 ? ` +${p.nbrs.length - 2}` : '';
+    resolved.set(p.id, {
+      id: 'karma',
+      reason: `Metropol komşusu: ${labelList.join(', ')}${suffix}`,
+      metrics: info.metrics,
+      baseTier: 'kirsal',
+    });
+  }
+
+  if (distCount >= 900) {
+    _resolvedDefaultDemoTierMapCache = resolved;
+    _resolvedDefaultDemoTierMapRef = allDistData;
+    _resolvedDefaultDemoTierMapCount = distCount;
+  }
+  return resolved;
+}
+
+function getDefaultDistrictDemographicTierInfo(dist) {
+  const id = dist?.id;
+  if (id) {
+    const resolved = buildDistrictDemoAdjacencyAndResolvedMap();
+    const hit = resolved?.get(id);
+    if (hit) return hit;
+  }
+  return getBaseDefaultDistrictDemographicTierInfo(dist);
+}
+
+function getDefaultDistrictDemographicTierId(dist) {
+  return getDefaultDistrictDemographicTierInfo(dist).id;
+}
+
 function getDistrictDemographicTierId(dist) {
-  const v = Number(dist?.votesBase ?? dist?.votes) || 0;
-  if (v >= 120000) return 'metropol';
-  if (v >= 30000) return 'ortaSehir';
-  return 'kirsal';
+  const id = dist?.id;
+  const rawOv = id && typeof state !== 'undefined' && state.simDemoTierOverrides ? state.simDemoTierOverrides[id] : null;
+  const ov = normalizeDemoTierId(rawOv);
+  if (ov) return ov;
+  return getDefaultDistrictDemographicTierId(dist);
 }
 
 /**
- * Bölge (7 coğrafi bölge) ve Demografi (3 ilçe seçmen büyüklüğü kademesi) kayma stüdyosu:
+ * Bölge (7 coğrafi bölge) ve Demografi (5 çok kriterli ilçe kademesi) kayma stüdyosu:
  * Aktif kurallar önce dengeleme öncesi ilçe sonuçlarına uygulanır (satır %100'de tutularak),
  * ardından il ham ortalamaları hesaplanır; belirsizlik ve IPF dengelemesi bu sonuçlar üzerinden
  * (81 il → ulusal hedef, 973 ilçe → dengelenmiş il sonucu) çalıştırılır.
@@ -5261,9 +5664,11 @@ function getActiveSimSwingRules(simPartyIds, njlActivePartnerMap) {
   const tiers = typeof SIM_DEMO_TIERS !== 'undefined'
     ? SIM_DEMO_TIERS
     : [
-        { id: 'metropol', label: 'Metropol Merkez İlçeler', desc: '120.000+ oy' },
-        { id: 'ortaSehir', label: 'Orta Ölçekli Şehirler', desc: '30.000 – 119.999 oy' },
-        { id: 'kirsal', label: 'Kırsal & Küçük İlçeler', desc: '30.000 altı oy' },
+        { id: 'metropol', label: 'Metropol', desc: 'Büyükşehir çekirdek & yoğun metropol ilçeleri' },
+        { id: 'sehir', label: 'Şehir', desc: 'İl merkezleri, büyük sanayi/turizm ve yoğun kentsel ilçeler' },
+        { id: 'kucukSehir', label: 'Küçük Şehir', desc: 'Küçük il merkezleri, kompakt ilçe/kıyı/ada merkezleri' },
+        { id: 'karma', label: 'Karma', desc: 'Kent–kır geçiş, büyükşehir çeper ve geniş alanlı ilçeler' },
+        { id: 'kirsal', label: 'Kırsal', desc: 'Düşük yoğunluklu ve küçük seçmenli kırsal ilçeler' },
       ];
 
   const rawRules = Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
@@ -5275,16 +5680,77 @@ function getActiveSimSwingRules(simPartyIds, njlActivePartnerMap) {
     let tPid = r.partyId;
     if (njlActivePartnerMap && njlActivePartnerMap[tPid]) tPid = njlActivePartnerMap[tPid];
     if (!tPid || !simPartyIds.includes(tPid)) continue;
-    const regList = Array.isArray(r.regions) ? r.regions.filter((x) => regions.includes(x)) : [];
-    const tierList = Array.isArray(r.tiers) ? r.tiers.filter((x) => tiers.some((t) => t.id === x)) : [];
-    if (regList.length === 0 || tierList.length === 0) continue;
-    activeRules.push({
-      id: r.id,
-      partyId: tPid,
-      regionSet: new Set(regList),
-      tierSet: new Set(tierList),
-      delta,
-    });
+
+    const rawScope = r.scope;
+    const scope = rawScope === 'province' || rawScope === 'district' ? rawScope : 'regionDemo';
+    if (scope === 'province') {
+      const provinceId = Number(r.provinceId);
+      const validBaseProv = Number.isFinite(provinceId) && provinceId > 0 && (typeof PROVINCE_MAP === 'undefined' || Boolean(PROVINCE_MAP[provinceId]));
+      const exDistList = Array.isArray(r.excludedDistrictIds)
+        ? r.excludedDistrictIds.map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+      const inDistList = Array.isArray(r.includedDistrictIds)
+        ? r.includedDistrictIds.map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+      if (!validBaseProv && inDistList.length === 0) continue;
+      activeRules.push({
+        id: r.id,
+        partyId: tPid,
+        scope: 'province',
+        provinceId: validBaseProv ? provinceId : null,
+        districtId: null,
+        regionSet: null,
+        tierSet: null,
+        excludedProvinceSet: null,
+        includedProvinceSet: null,
+        excludedDistrictSet: new Set(exDistList),
+        includedDistrictSet: new Set(inDistList),
+        delta,
+      });
+    } else if (scope === 'district') {
+      const districtId = typeof r.districtId === 'string' ? r.districtId.trim() : '';
+      if (!districtId) continue;
+      activeRules.push({
+        id: r.id,
+        partyId: tPid,
+        scope: 'district',
+        provinceId: Number(r.provinceId) || null,
+        districtId,
+        regionSet: null,
+        tierSet: null,
+        excludedProvinceSet: null,
+        includedProvinceSet: null,
+        excludedDistrictSet: null,
+        includedDistrictSet: null,
+        delta,
+      });
+    } else {
+      const regList = Array.isArray(r.regions) ? r.regions.filter((x) => regions.includes(x)) : [];
+      const tierList = Array.isArray(r.tiers)
+        ? Array.from(new Set(r.tiers.map((x) => normalizeDemoTierId(x)).filter((x) => x && tiers.some((t) => t.id === x))))
+        : [];
+      const exProvList = Array.isArray(r.excludedProvinceIds)
+        ? r.excludedProvinceIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0)
+        : [];
+      const inProvList = Array.isArray(r.includedProvinceIds)
+        ? r.includedProvinceIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0 && (typeof PROVINCE_MAP === 'undefined' || Boolean(PROVINCE_MAP[x])))
+        : [];
+      if (tierList.length === 0 || (regList.length === 0 && inProvList.length === 0)) continue;
+      activeRules.push({
+        id: r.id,
+        partyId: tPid,
+        scope: 'regionDemo',
+        provinceId: null,
+        districtId: null,
+        regionSet: new Set(regList),
+        tierSet: new Set(tierList),
+        excludedProvinceSet: new Set(exProvList),
+        includedProvinceSet: new Set(inProvList),
+        excludedDistrictSet: null,
+        includedDistrictSet: null,
+        delta,
+      });
+    }
   }
 
   const active = activeRules.length > 0;
@@ -5395,7 +5861,19 @@ function applyRegionalSwingsPreBalance({
         const partyDeltas = {};
         let hasDelta = false;
         for (const rule of activeRules) {
-          if (!rule.regionSet.has(regName) || !rule.tierSet.has(tierId)) continue;
+          if (rule.scope === 'province') {
+            const inExtra = rule.includedDistrictSet && rule.includedDistrictSet.has(dist.id);
+            const inBaseProv = rule.provinceId !== null && Number(prov.id) === rule.provinceId && !(rule.excludedDistrictSet && rule.excludedDistrictSet.has(dist.id));
+            if (!inExtra && !inBaseProv) continue;
+          } else if (rule.scope === 'district') {
+            if (dist.id !== rule.districtId) continue;
+          } else {
+            if (!rule.tierSet.has(tierId)) continue;
+            const pidNum = Number(prov.id);
+            const inExtraProv = rule.includedProvinceSet && rule.includedProvinceSet.has(pidNum);
+            const inBaseRegion = rule.regionSet.has(regName) && !(rule.excludedProvinceSet && rule.excludedProvinceSet.has(pidNum));
+            if (!inExtraProv && !inBaseRegion) continue;
+          }
           partyDeltas[rule.partyId] = (partyDeltas[rule.partyId] || 0) + rule.delta;
           hasDelta = true;
           if (ruleStats[rule.id]) {

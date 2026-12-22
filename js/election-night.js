@@ -81,13 +81,15 @@ const enState = {
   boardTab: 'party', // 'party' | 'alliance'
   mapLevel: 'province', // 'region' | 'province' | 'district'
   zoomedProvinceId: null,
-  selectedProvinceId: 34,
+  selectedProvinceId: null,
   selectedRegionId: null,
   selectedDistrictId: null,
   mvMapMode: 'winner', // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'ballot'
+  mvMapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity'
   mvMapPartyId: 'akp',
   mvMapAllianceFocusId: 'all',
   cbMapMode: 'winner', // 'winner' | 'candidate' | 'ballot'
+  cbMapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity'
   cbMapCandId: null,
   mapRegionFocus: 'all', // 'all' | coğrafi bölge adı (7 Bölge odak filtresi)
   regionSideView: false, // Bölge tıklandığında sağ panelde bölge sonucu gösterilsin mi
@@ -559,7 +561,7 @@ function enGetSourceSignature() {
  * İlk dilimlerde deterministik yerel sapma vardır; sandıklar açıldıkça kümülatif toplam
  * sarsılmadan gerçek sonuca yakınsar ve %100 açıldığında birebir hedefe oturur.
  */
-function buildDistrictBatchCumSums(distId, targetObj, keys, seed, distVotes, regionalTiltByKey, userTiltByKey = null) {
+function buildDistrictBatchCumSums(distId, targetObj, keys, seed, distVotes, regionalTiltByKey, userTiltByKey = null, initialTargetObj = null) {
   const K = keys.length;
   const M = EN_BATCHES;
   const cum = new Float64Array((M + 1) * K);
@@ -574,10 +576,6 @@ function buildDistrictBatchCumSums(distId, targetObj, keys, seed, distVotes, reg
   const normScale = 100 / tSum;
   for (let k = 0; k < K; k++) target[k] *= normScale;
 
-  const rng = enPrng((seed ^ enHashStr(distId)) >>> 0);
-  // Küçük ilçelerde başlangıç değişkenliği biraz daha belirgin, büyük ilçelerde daha dengeli
-  const sizeFactor = Math.max(0.55, Math.min(1.25, 1.15 - Math.log10(Math.max(1000, distVotes)) * 0.1));
-
   let hasUserTilt = false;
   if (userTiltByKey) {
     for (let k = 0; k < K; k++) {
@@ -587,6 +585,158 @@ function buildDistrictBatchCumSums(distId, targetObj, keys, seed, distVotes, reg
       }
     }
   }
+
+  // Belirlenmiş başlangıç dağılımı verilmişse (ör. CB için Meclis il oyunun basit transfer dağılımı):
+  // İlk dilimi (b=0) başlangıç dağılımına sabitle, kalan dilimlerde (b=1..M-1) yumuşak biçimde son sonuca yakınsa.
+  if (initialTargetObj && M >= 2) {
+    const initial = new Float64Array(K);
+    let iSum = 0;
+    for (let k = 0; k < K; k++) {
+      let v = Math.max(0, Number(initialTargetObj[keys[k]]) || 0);
+      if (hasUserTilt && v > 0) {
+        const usrTilt = Math.max(-1.45, Math.min(1.45, userTiltByKey[k] || 0));
+        v *= Math.exp(usrTilt);
+      }
+      initial[k] = v;
+      iSum += v;
+    }
+    if (iSum > 1e-9) {
+      const iScale = 100 / iSum;
+      for (let k = 0; k < K; k++) initial[k] *= iScale;
+    } else {
+      for (let k = 0; k < K; k++) initial[k] = target[k];
+    }
+
+    // Fizibilite sınırı: her b=0..M-1 dilimi >= 0 ve sütun toplamı = M*target[k] olabilmesi için
+    // target[k]=0 ise start[k]=0; ayrıca start[k] <= 0.95 * M * target[k] (su-doldurma / water-filling dağıtım)
+    const cap = new Float64Array(K);
+    const start = new Float64Array(K);
+    const fixed = new Uint8Array(K);
+    for (let k = 0; k < K; k++) {
+      if (target[k] <= 1e-9) {
+        cap[k] = 0;
+        start[k] = 0;
+        fixed[k] = 1;
+      } else {
+        cap[k] = target[k] * M * 0.95;
+        start[k] = initial[k];
+      }
+    }
+    for (let pass = 0; pass < K + 2; pass++) {
+      let freeSum = 0;
+      let fixedSum = 0;
+      for (let k = 0; k < K; k++) {
+        if (fixed[k]) fixedSum += start[k];
+        else freeSum += start[k];
+      }
+      const needed = Math.max(0, 100 - fixedSum);
+      if (freeSum <= 1e-9) {
+        let freeTgtSum = 0;
+        for (let k = 0; k < K; k++) if (!fixed[k]) freeTgtSum += target[k];
+        if (freeTgtSum > 1e-9) {
+          for (let k = 0; k < K; k++) if (!fixed[k]) start[k] = needed * (target[k] / freeTgtSum);
+        }
+        break;
+      }
+      const scale = needed / freeSum;
+      let clampedAny = false;
+      for (let k = 0; k < K; k++) {
+        if (fixed[k]) continue;
+        const nextVal = start[k] * scale;
+        if (nextVal > cap[k]) {
+          start[k] = cap[k];
+          fixed[k] = 1;
+          clampedAny = true;
+        }
+      }
+      if (!clampedAny) {
+        for (let k = 0; k < K; k++) if (!fixed[k]) start[k] *= scale;
+        break;
+      }
+    }
+
+    const mat = new Float64Array(M * K);
+    const remTargetSum = new Float64Array(K);
+    const remAvg = new Float64Array(K);
+    for (let k = 0; k < K; k++) {
+      mat[k] = start[k];
+      remTargetSum[k] = Math.max(0, target[k] * M - start[k]);
+      remAvg[k] = remTargetSum[k] / (M - 1);
+    }
+
+    // b=1..M-1 dilimlerini start'tan remAvg üzerinden yumuşak, monoton geçişle başlat
+    const denomB = Math.max(1, M - 2);
+    const beta = new Float64Array(K);
+    for (let k = 0; k < K; k++) {
+      if (target[k] <= 1e-9 || remAvg[k] <= 1e-9) {
+        beta[k] = 0;
+      } else if (start[k] <= 1e-6) {
+        beta[k] = -1.6;
+      } else {
+        beta[k] = Math.max(-1.6, Math.min(1.6, Math.log(start[k] / remAvg[k])));
+      }
+    }
+    for (let b = 1; b < M; b++) {
+      const rb = 1 - (2 * (b - 1)) / denomB;
+      const off = b * K;
+      for (let k = 0; k < K; k++) {
+        if (target[k] <= 1e-9 || remAvg[k] <= 1e-9) {
+          mat[off + k] = 0;
+        } else {
+          mat[off + k] = remAvg[k] * Math.exp(beta[k] * rb);
+        }
+      }
+    }
+
+    // b=0 sabit kalmak üzere kalan dilimlerde (b=1..M-1) RAS dengelemesi:
+    // Her dilim satırı = 100, her sütunun toplamı = target[k] * M - start[k]
+    for (let iter = 0; iter < 16; iter++) {
+      for (let b = 1; b < M; b++) {
+        let rSum = 0;
+        const off = b * K;
+        for (let k = 0; k < K; k++) rSum += mat[off + k];
+        if (rSum > 1e-9) {
+          const s = 100 / rSum;
+          for (let k = 0; k < K; k++) mat[off + k] *= s;
+        }
+      }
+      for (let k = 0; k < K; k++) {
+        if (remTargetSum[k] <= 1e-9) continue;
+        let cSum = 0;
+        for (let b = 1; b < M; b++) cSum += mat[b * K + k];
+        if (cSum > 1e-9) {
+          const s = remTargetSum[k] / cSum;
+          for (let b = 1; b < M; b++) mat[b * K + k] *= s;
+        }
+      }
+    }
+    for (let b = 1; b < M; b++) {
+      let rSum = 0;
+      const off = b * K;
+      for (let k = 0; k < K; k++) rSum += mat[off + k];
+      if (rSum > 1e-9) {
+        const s = 100 / rSum;
+        for (let k = 0; k < K; k++) mat[off + k] *= s;
+      }
+    }
+
+    for (let b = 0; b < M; b++) {
+      const prevOff = b * K;
+      const curOff = (b + 1) * K;
+      for (let k = 0; k < K; k++) {
+        cum[curOff + k] = cum[prevOff + k] + mat[prevOff + k];
+      }
+    }
+    const lastOff = M * K;
+    for (let k = 0; k < K; k++) {
+      cum[lastOff + k] = target[k] * M;
+    }
+    return cum;
+  }
+
+  const rng = enPrng((seed ^ enHashStr(distId)) >>> 0);
+  // Küçük ilçelerde başlangıç değişkenliği biraz daha belirgin, büyük ilçelerde daha dengeli
+  const sizeFactor = Math.max(0.55, Math.min(1.25, 1.15 - Math.log10(Math.max(1000, distVotes)) * 0.1));
 
   // İlk dilimlerde tekil yönelim: hem ortak erken-sandık eğilimi hem kullanıcı ilk-oy yönü hem ilçe içi rastgele sapma
   const skew = new Float64Array(K);
@@ -899,7 +1049,7 @@ function buildElectionNightBroadcast(options = {}) {
   const simPartyIds = simParties.map((p) => p.id);
 
   const alliances = JSON.parse(JSON.stringify(state.alliances || []));
-  const allianceMode = state.allianceMode || 'allianceSeats';
+  const allianceMode = state.allianceMode || 'thresholdOnly';
   const thresholdEnabled = Boolean(state.thresholdEnabled);
   const thresholdPct = typeof getThresholdPct === 'function' ? getThresholdPct() : 7;
 
@@ -1127,14 +1277,15 @@ function buildElectionNightBroadcast(options = {}) {
   const cbTargetsByDist = {};
   const cbVotesByDist = {};
   const cbProvTargets = {};
-  let presBaseTransfers = null;
+  const cbSimpleProvTargets = {};
+  let resolvePartyToCbVec = null;
 
   if (hasCb && presSim) {
     const r2 = activeRound === 2 && presSim.runoff ? presSim.runoff : null;
     cbIsRunoff = Boolean(r2);
-    presBaseTransfers = cbIsRunoff
-      ? (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.presetRunoff?.transfers : null)
-      : (typeof state !== 'undefined' && state.presidential?.transfers ? state.presidential.transfers : (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.preset2023?.transfers : null));
+    const r1Transfers = (typeof state !== 'undefined' && state.presTransfers)
+      ? state.presTransfers
+      : (typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.preset2023?.transfers : null);
     const activePresObj = r2 || presSim;
     cbCandidates = (activePresObj.candidates || []).map((c) => ({ ...c }));
     cbCandIds = cbCandidates.map((c) => c.id);
@@ -1142,6 +1293,93 @@ function buildElectionNightBroadcast(options = {}) {
     cbActive = cbCandIds.length > 0;
 
     if (cbActive) {
+      const r1CandIdsAll = Array.isArray(presSim.candIds) && presSim.candIds.length > 0
+        ? presSim.candIds
+        : (presSim.candidates || []).map((c) => c.id);
+      const r1CandByIdAll = presSim.candById || Object.fromEntries((presSim.candidates || []).map((c) => [c.id, c]));
+      const fallbackRunoffTr = typeof PRESIDENTIAL_PRESETS !== 'undefined' ? PRESIDENTIAL_PRESETS.presetRunoff?.transfers : null;
+
+      resolvePartyToCbVec = (pid) => {
+        const vec = {};
+        if (cbIsRunoff && r2 && r2.shareToA && r2.shareToB && cbCandIds.length === 2 && r1CandIdsAll.length > 0) {
+          const [idA, idB] = cbCandIds;
+          const r1Vec = {};
+          let r1Sum = 0;
+          const pTr = r1Transfers?.[pid];
+          if (pTr) {
+            for (const r1Cid of r1CandIdsAll) {
+              const w = Math.max(0, Number(pTr[r1Cid]) || 0);
+              r1Vec[r1Cid] = w;
+              r1Sum += w;
+            }
+          }
+          if (r1Sum > 1e-9) {
+            for (const r1Cid of r1CandIdsAll) r1Vec[r1Cid] /= r1Sum;
+          } else {
+            let matchedR1 = null;
+            for (const r1Cid of r1CandIdsAll) {
+              const cObj = r1CandByIdAll[r1Cid];
+              if (cObj?.directPartyId === pid || (cObj?.parties || []).includes(pid)) {
+                matchedR1 = r1Cid;
+                break;
+              }
+            }
+            if (matchedR1) {
+              for (const r1Cid of r1CandIdsAll) r1Vec[r1Cid] = r1Cid === matchedR1 ? 1 : 0;
+            } else {
+              for (const r1Cid of r1CandIdsAll) r1Vec[r1Cid] = 1 / r1CandIdsAll.length;
+            }
+          }
+          let aSum = 0;
+          let bSum = 0;
+          for (const r1Cid of r1CandIdsAll) {
+            const pShare = r1Vec[r1Cid] || 0;
+            aSum += pShare * Math.max(0, Number(r2.shareToA[r1Cid]) || 0);
+            bSum += pShare * Math.max(0, Number(r2.shareToB[r1Cid]) || 0);
+          }
+          const abSum = aSum + bSum;
+          if (abSum > 1e-9) {
+            vec[idA] = aSum / abSum;
+            vec[idB] = bSum / abSum;
+            return vec;
+          }
+        }
+
+        const trSrc = cbIsRunoff ? (fallbackRunoffTr || r1Transfers) : r1Transfers;
+        let vSum = 0;
+        const pTr = trSrc?.[pid];
+        if (pTr) {
+          for (const cid of cbCandIds) {
+            const w = Math.max(0, Number(pTr[cid]) || 0);
+            vec[cid] = w;
+            vSum += w;
+          }
+        }
+        if (vSum > 1e-9) {
+          for (const cid of cbCandIds) vec[cid] /= vSum;
+          return vec;
+        }
+        let matchedCid = null;
+        for (const cid of cbCandIds) {
+          const cObj = cbCandById[cid];
+          if (cObj?.directPartyId === pid || (cObj?.parties || []).includes(pid)) {
+            matchedCid = cid;
+            break;
+          }
+        }
+        if (matchedCid) {
+          for (const cid of cbCandIds) vec[cid] = cid === matchedCid ? 1 : 0;
+        } else {
+          for (const cid of cbCandIds) vec[cid] = 1 / cbCandIds.length;
+        }
+        return vec;
+      };
+
+      const partyToCbVec = {};
+      for (const pid of simPartyIds) {
+        partyToCbVec[pid] = resolvePartyToCbVec(pid);
+      }
+
       const provUnitsForCb = [];
       for (const prov of PROVINCES) {
         const pRes = activePresObj.provinceResults?.[prov.id];
@@ -1161,6 +1399,44 @@ function buildElectionNightBroadcast(options = {}) {
           const v = Number(dr?.turnout?.valid) || dItem.votes;
           cbVotesByDist[dItem.id] = Math.max(1, v);
         }
+
+        // İl bazlı Meclis oyunu belirlenmiş basit transfer dağılımlarıyla CB adaylarına dağıt
+        const provDists = distsByProvId[prov.id] || [];
+        let pMvTotal = 0;
+        const pMvSums = {};
+        for (const pid of simPartyIds) pMvSums[pid] = 0;
+        for (const dItem of provDists) {
+          const mr = mvTargetsByDist[dItem.id];
+          if (!mr) continue;
+          const wv = dItem.votes || 1;
+          pMvTotal += wv;
+          for (const pid of simPartyIds) pMvSums[pid] += Math.max(0, Number(mr[pid]) || 0) * wv;
+        }
+        const provMvPct = {};
+        if (pMvTotal > 0) {
+          for (const pid of simPartyIds) provMvPct[pid] = pMvSums[pid] / pMvTotal;
+        } else {
+          const fallbackProvMv = sim?.provinceResults?.[prov.id]?.simVotes || {};
+          for (const pid of simPartyIds) provMvPct[pid] = Math.max(0, Number(fallbackProvMv[pid]) || 0);
+        }
+
+        const cbSimpleRow = {};
+        for (const cid of cbCandIds) cbSimpleRow[cid] = 0;
+        for (const pid of simPartyIds) {
+          const pv = provMvPct[pid] || 0;
+          if (pv <= 0) continue;
+          const vec = partyToCbVec[pid];
+          for (const cid of cbCandIds) cbSimpleRow[cid] += pv * (vec[cid] || 0);
+        }
+        let sSum = 0;
+        for (const cid of cbCandIds) sSum += cbSimpleRow[cid];
+        if (sSum > 1e-9) {
+          const invS = 100 / sSum;
+          for (const cid of cbCandIds) cbSimpleRow[cid] *= invS;
+        } else {
+          for (const cid of cbCandIds) cbSimpleRow[cid] = 100 / cbCandIds.length;
+        }
+        cbSimpleProvTargets[prov.id] = cbSimpleRow;
       }
       // CB ilçe hedeflerini il hedefine (ve geçerli CB oyu ağırlığına) uydur
       const cbWeightedDists = districts.map((d) => ({ ...d, votes: cbVotesByDist[d.id] || d.votes }));
@@ -1168,37 +1444,6 @@ function buildElectionNightBroadcast(options = {}) {
 
       // Bölgesel Meclis oy şoku varsa transfer matrisi korelasyonuyla CB ilçe hedeflerine yansıt
       if (activeShockRegions.length > 0 && effShockPartyId && cbCandIds.length > 1) {
-        const partyToCbVec = {};
-        for (const pid of simPartyIds) {
-          const vec = {};
-          let vSum = 0;
-          const pTr = presBaseTransfers?.[pid];
-          if (pTr) {
-            for (const cid of cbCandIds) {
-              const w = Math.max(0, Number(pTr[cid]) || 0);
-              vec[cid] = w;
-              vSum += w;
-            }
-          }
-          if (vSum > 1e-9) {
-            for (const cid of cbCandIds) vec[cid] /= vSum;
-          } else {
-            let matchedCid = null;
-            for (const cid of cbCandIds) {
-              const cParties = cbCandById[cid]?.parties || [];
-              if (cParties.includes(pid)) {
-                matchedCid = cid;
-                break;
-              }
-            }
-            if (matchedCid) {
-              for (const cid of cbCandIds) vec[cid] = cid === matchedCid ? 1 : 0;
-            } else {
-              for (const cid of cbCandIds) vec[cid] = 1 / cbCandIds.length;
-            }
-          }
-          partyToCbVec[pid] = vec;
-        }
 
         const touchedProvs = new Set();
         for (const d of districts) {
@@ -1472,7 +1717,16 @@ function buildElectionNightBroadcast(options = {}) {
       mvCumByIdx[i] = buildDistrictBatchCumSums(d.id, mvTargetsByDist[d.id], simPartyIds, broadcastSeed, d.votes, mvEarlyTilt, mvUserEarlyTilt);
     }
     if (cbActive) {
-      cbCumByIdx[i] = buildDistrictBatchCumSums(`cb_${activeRound}_${d.id}`, cbTargetsByDist[d.id], cbCandIds, broadcastSeed ^ 0x51f2, cbVotesByDist[d.id] || d.votes, cbEarlyTilt, cbUserEarlyTilt);
+      cbCumByIdx[i] = buildDistrictBatchCumSums(
+        `cb_${activeRound}_${d.id}`,
+        cbTargetsByDist[d.id],
+        cbCandIds,
+        broadcastSeed ^ 0x51f2,
+        cbVotesByDist[d.id] || d.votes,
+        cbEarlyTilt,
+        cbUserEarlyTilt,
+        cbSimpleProvTargets[d.provId] || null,
+      );
     }
   }
 
@@ -1745,28 +1999,14 @@ function buildElectionNightBroadcast(options = {}) {
       for (const p of parties) {
         const pv = Math.max(0, Number(d.mvEffBase?.[p.id]) || 0);
         if (pv <= 0) continue;
-        const trRow = presBaseTransfers?.[p.id];
-        let assigned = false;
-        if (trRow) {
-          let rowSum = 0;
-          for (let k = 0; k < cbCandK; k++) rowSum += Math.max(0, Number(trRow[cbCandIds[k]]) || 0);
-          if (rowSum > 1e-6) {
-            assigned = true;
-            for (let k = 0; k < cbCandK; k++) {
-              cbB[k] += pv * (Math.max(0, Number(trRow[cbCandIds[k]]) || 0) / rowSum);
-            }
-          }
-        }
-        if (!assigned) {
-          let directIdx = -1;
+        if (resolvePartyToCbVec) {
+          const vec = resolvePartyToCbVec(p.id);
           for (let k = 0; k < cbCandK; k++) {
-            if (cbCandidates[k]?.directPartyId === p.id) { directIdx = k; break; }
+            cbB[k] += pv * (vec[cbCandIds[k]] || 0);
           }
-          if (directIdx >= 0) cbB[directIdx] += pv;
-          else if (cbCandK > 0) {
-            const share = pv / cbCandK;
-            for (let k = 0; k < cbCandK; k++) cbB[k] += share;
-          }
+        } else if (cbCandK > 0) {
+          const share = pv / cbCandK;
+          for (let k = 0; k < cbCandK; k++) cbB[k] += share;
         }
       }
       for (let k = 0; k < cbCandK; k++) cSum += cbB[k];
@@ -3545,6 +3785,7 @@ function startNewElectionNightBroadcast(overrides = {}) {
   enState.continuousPos = 0;
   enState.dataPos = 0;
   enState.zoomedProvinceId = null;
+  enState.selectedProvinceId = null;
   enState.selectedDistrictId = null;
   enState.selectedRegionId = null;
   enState.mvMapPartyId = bc.simPartyIds[0] || 'akp';
@@ -3653,6 +3894,115 @@ function enGetChoroplethScale(hexColor, minVal, maxVal) {
     return buildPartyColorScale(hexColor, minVal, maxVal);
   }
   return { colorFor: () => hexColor || '#64748b', gradientCss: hexColor || '#64748b' };
+}
+
+function enGetWinnerTopPct(res, isRegion = false, isMv = true) {
+  if (!res) return null;
+  if (isRegion) {
+    const rArr = isMv ? res.mvRanked : res.cbRanked;
+    const v = Number(rArr?.[0]?.val ?? res.leader?.val);
+    return Number.isFinite(v) ? v : null;
+  }
+  const top0 = res.ranked?.[0];
+  if (top0 && Number.isFinite(Number(top0.val))) return Number(top0.val);
+  if (res.winnerId && res.simVotes && Number.isFinite(Number(res.simVotes[res.winnerId]))) {
+    return Number(res.simVotes[res.winnerId]);
+  }
+  return null;
+}
+
+function enGetWinnerDefaultOpacity(topPct, isMv, layer) {
+  const fallback = isMv ? 30 : 40;
+  const pct = Number.isFinite(topPct) ? topPct : fallback;
+  const div = isMv ? 100 : 110;
+  if (layer === 'region') {
+    return Math.min(0.96, Math.max(0.72, 0.54 + pct / div));
+  }
+  if (layer === 'focused') {
+    return Math.min(0.96, Math.max(0.58, (isMv ? 0.45 : 0.44) + pct / div));
+  }
+  if (layer === 'district') {
+    return Math.min(0.95, Math.max(0.56, (isMv ? 0.44 : 0.42) + pct / div));
+  }
+  return Math.min(0.95, Math.max(0.55, (isMv ? 0.45 : 0.42) + pct / div));
+}
+
+function enComputeWinnerIntensityStats(bc, frame, isMv, useRegStats, isDistrictLevel, activeRegFocus, zoomedPid) {
+  const data = isMv ? frame?.mv : frame?.cb;
+  if (!bc || !data) return null;
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+  let minLabel = '—';
+  let maxLabel = '—';
+  let minWinnerId = null;
+  let maxWinnerId = null;
+  let totalCount = 0;
+
+  const visit = (val, winnerId, label) => {
+    if (!Number.isFinite(val)) return;
+    totalCount += 1;
+    if (val < minVal) {
+      minVal = val;
+      minLabel = label;
+      minWinnerId = winnerId;
+    }
+    if (val > maxVal) {
+      maxVal = val;
+      maxLabel = label;
+      maxWinnerId = winnerId;
+    }
+  };
+
+  if (zoomedPid && data.distResults && bc.districts) {
+    for (let i = 0; i < bc.districts.length; i++) {
+      const dist = bc.districts[i];
+      if (Number(dist.provId) !== Number(zoomedPid)) continue;
+      const r = data.distResults[i];
+      if (!r || r.openFrac <= 1e-9) continue;
+      visit(enGetWinnerTopPct(r, false, isMv), r.winnerId, dist.name || '');
+    }
+  } else if (useRegStats && frame.regionResults) {
+    for (const reg of EN_GEO_REGIONS) {
+      const rr = frame.regionResults[reg.id];
+      if (!rr || rr.openedVotes <= 1e-9) continue;
+      const rArr = isMv ? rr.mvRanked : rr.cbRanked;
+      const wId = rArr?.[0]?.id || rr.leader?.id || null;
+      visit(enGetWinnerTopPct(rr, true, isMv), wId, reg.short || reg.id);
+    }
+  } else if (isDistrictLevel && data.distResults && bc.districts) {
+    for (let i = 0; i < bc.districts.length; i++) {
+      const dist = bc.districts[i];
+      if (activeRegFocus && (dist.region || 'Marmara') !== activeRegFocus) continue;
+      const r = data.distResults[i];
+      if (!r || r.openFrac <= 1e-9) continue;
+      const pName = dist.provName || '';
+      visit(enGetWinnerTopPct(r, false, isMv), r.winnerId, pName ? `${pName} · ${dist.name}` : (dist.name || ''));
+    }
+  } else if (typeof PROVINCES !== 'undefined') {
+    for (const p of PROVINCES) {
+      if (activeRegFocus && (p.region || 'Marmara') !== activeRegFocus) continue;
+      const r = data.provinceResults?.[p.id];
+      if (!r || r.openedVotes <= 1e-9) continue;
+      visit(enGetWinnerTopPct(r, false, isMv), r.winnerId, p.name || '');
+    }
+  }
+
+  if (totalCount === 0 || !Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+    return null;
+  }
+
+  const lookupMap = isMv ? bc.partyById : bc.cbCandById;
+  const scaleCache = {};
+  const colorFor = (winnerId, val) => {
+    const baseHex = lookupMap?.[winnerId]?.color || '#64748b';
+    const key = winnerId || '_default';
+    if (!scaleCache[key]) {
+      scaleCache[key] = enGetChoroplethScale(baseHex, minVal, maxVal);
+    }
+    return scaleCache[key].colorFor(val);
+  };
+
+  return { minVal, maxVal, minLabel, maxLabel, minWinnerId, maxWinnerId, totalCount, colorFor };
 }
 
 function enGetDeltaChoroplethScale(minVal, maxVal) {
@@ -3936,6 +4286,7 @@ function enZoomMapToGeoRegion(kind, regionName) {
 
 function enSelectGeoRegion(regionName, zoomInto = true) {
   if (!regionName) return;
+  enState.selectedProvinceId = null;
   enState.zoomedProvinceId = null;
   enState.selectedRegionId = null;
   enState.selectedDistrictId = null;
@@ -3955,6 +4306,7 @@ function enSelectGeoRegion(regionName, zoomInto = true) {
 }
 
 function enResetGeoRegionFocus() {
+  enState.selectedProvinceId = null;
   enState.zoomedProvinceId = null;
   enState.selectedRegionId = null;
   enState.selectedDistrictId = null;
@@ -3988,6 +4340,7 @@ function enResetMapZoom(clearFocus = true) {
   const hasGeoRegFocus = anyRegionMode && enState.mapRegionFocus && enState.mapRegionFocus !== 'all';
 
   if (clearFocus) {
+    enState.selectedProvinceId = null;
     enState.zoomedProvinceId = null;
     enState.selectedRegionId = null;
     enState.selectedDistrictId = null;
@@ -3996,6 +4349,8 @@ function enResetMapZoom(clearFocus = true) {
     } else if (!wasZoomedProv && hasGeoRegFocus) {
       enState.mapRegionFocus = 'all';
       enState.tableRegionFilter = 'all';
+      enState.regionSideView = false;
+    } else {
       enState.regionSideView = false;
     }
   }
@@ -4225,6 +4580,14 @@ function enPaintMap(kind, frame) {
   }
 
   const embargoActive = enEvaluateEmbargoStatus(bc, frame).active;
+  const activeWinMode = isMv ? mvMode === 'winner' : cbMode === 'winner';
+  const rawWinStyle = isMv ? enState.mvMapWinnerStyle : enState.cbMapWinnerStyle;
+  const winnerStyle = rawWinStyle === 'solid' || rawWinStyle === 'intensity' ? rawWinStyle : 'default';
+  const isWinnerSolid = activeWinMode && winnerStyle === 'solid';
+  const isWinnerIntensity = activeWinMode && winnerStyle === 'intensity';
+  const winnerIntensityStats = (isWinnerIntensity && !embargoActive)
+    ? enComputeWinnerIntensityStats(bc, frame, isMv, useRegStats, isDistrictLevel, activeRegFocus, zoomedPid)
+    : null;
 
   const colorMvRegion = (r, isOpened, geoReg = null) => {
     if (isRegMode && activeRegFocus && geoReg !== activeRegFocus) return '#1e293b';
@@ -4249,6 +4612,10 @@ function enPaintMap(kind, frame) {
       return best ? best.color : '#64748b';
     }
     if (mvMode === 'flipped' && !r.flipped) return '#334155';
+    if (isWinnerIntensity && winnerIntensityStats) {
+      const topPct = enGetWinnerTopPct(r, false, true);
+      if (Number.isFinite(topPct)) return winnerIntensityStats.colorFor(r.winnerId, topPct);
+    }
     return bc.partyById[r.winnerId]?.color || '#64748b';
   };
 
@@ -4258,6 +4625,10 @@ function enPaintMap(kind, frame) {
     if (cbMode === 'ballot') return enGetBallotColor(r.openPct !== undefined ? r.openPct : r.openFrac * 100);
     if (embargoActive) return '#1e293b';
     if (cbMode === 'candidate') return scale.colorFor(r.simVotes[enState.cbMapCandId] || 0);
+    if (isWinnerIntensity && winnerIntensityStats) {
+      const topPct = enGetWinnerTopPct(r, false, false);
+      if (Number.isFinite(topPct)) return winnerIntensityStats.colorFor(r.winnerId, topPct);
+    }
     return bc.cbCandById[r.winnerId]?.color || '#64748b';
   };
 
@@ -4286,7 +4657,13 @@ function enPaintMap(kind, frame) {
       .attr('fill-opacity', function () {
         const did = this.getAttribute('data-dist-id');
         if (activeRegionDistSet) return activeRegionDistSet.has(did) ? 0.96 : 0.22;
-        return 0.92;
+        if (!activeWinMode || embargoActive) return 0.92;
+        if (isWinnerIntensity) return 0.96;
+        if (isWinnerSolid) return 0.94;
+        const idx = bc.distIndexById[did];
+        const r = idx !== undefined ? data.distResults[idx] : null;
+        if (!r || r.openFrac <= 1e-9) return 0.92;
+        return enGetWinnerDefaultOpacity(enGetWinnerTopPct(r, false, isMv), isMv, 'focused').toFixed(2);
       })
       .attr('stroke', function () {
         const did = this.getAttribute('data-dist-id');
@@ -4376,7 +4753,17 @@ function enPaintMap(kind, frame) {
               op = '0.78';
             } else {
               const leadId = rr.mvRanked?.[0]?.id || rr.leader?.id;
-              fill = bc.partyById[leadId]?.color || '#64748b';
+              if (isWinnerIntensity && winnerIntensityStats) {
+                const topPct = enGetWinnerTopPct(rr, true, true);
+                fill = Number.isFinite(topPct) ? winnerIntensityStats.colorFor(leadId, topPct) : '#64748b';
+                op = '0.96';
+              } else if (isWinnerSolid) {
+                fill = bc.partyById[leadId]?.color || '#64748b';
+                op = '0.94';
+              } else {
+                fill = bc.partyById[leadId]?.color || '#64748b';
+                op = enGetWinnerDefaultOpacity(enGetWinnerTopPct(rr, true, true), true, 'region').toFixed(2);
+              }
             }
           } else {
             if (cbMode === 'candidate' && scale) {
@@ -4384,7 +4771,17 @@ function enPaintMap(kind, frame) {
               op = '0.96';
             } else {
               const leadId = rr.cbRanked?.[0]?.id || rr.leader?.id;
-              fill = bc.cbCandById[leadId]?.color || '#64748b';
+              if (isWinnerIntensity && winnerIntensityStats) {
+                const topPct = enGetWinnerTopPct(rr, true, false);
+                fill = Number.isFinite(topPct) ? winnerIntensityStats.colorFor(leadId, topPct) : '#64748b';
+                op = '0.96';
+              } else if (isWinnerSolid) {
+                fill = bc.cbCandById[leadId]?.color || '#64748b';
+                op = '0.94';
+              } else {
+                fill = bc.cbCandById[leadId]?.color || '#64748b';
+                op = enGetWinnerDefaultOpacity(enGetWinnerTopPct(rr, true, false), false, 'region').toFixed(2);
+              }
             }
           }
         }
@@ -4521,7 +4918,15 @@ function enPaintMap(kind, frame) {
           distReg = bc.districts[idx]?.region || 'Marmara';
           fill = isMv ? colorMvRegion(r, r.openFrac > 1e-9, distReg) : colorCbRegion(r, r.openFrac > 1e-9, distReg);
         }
-        const op = activeRegFocus ? (distReg === activeRegFocus ? '0.96' : '0.2') : '1';
+        let op = activeRegFocus ? (distReg === activeRegFocus ? '0.96' : '0.2') : '1';
+        if (activeWinMode && !embargoActive && idx !== undefined && (!activeRegFocus || distReg === activeRegFocus)) {
+          const r = data.distResults[idx];
+          if (r && r.openFrac > 1e-9) {
+            if (isWinnerIntensity) op = '0.96';
+            else if (isWinnerSolid) op = '0.94';
+            else op = enGetWinnerDefaultOpacity(enGetWinnerTopPct(r, false, isMv), isMv, 'district').toFixed(2);
+          }
+        }
         const isSel = d?.id === selDist;
         const stroke = isSel ? '#facc15' : 'rgba(15,23,42,0.5)';
         const sw = isSel ? '1.8' : '0.45';
@@ -4562,8 +4967,16 @@ function enPaintMap(kind, frame) {
           : (zoomedPid && pid !== zoomedPid)
             ? '0.28'
             : activeRegFocus
-              ? (pReg === activeRegFocus ? '0.96' : '0.22')
-              : (!r || r.openedVotes <= 1e-9) ? '0.85' : '0.94';
+              ? (pReg === activeRegFocus
+                ? (activeWinMode && !embargoActive && r && r.openedVotes > 1e-9
+                  ? (isWinnerIntensity ? '0.96' : isWinnerSolid ? '0.94' : enGetWinnerDefaultOpacity(enGetWinnerTopPct(r, false, isMv), isMv, 'province').toFixed(2))
+                  : '0.96')
+                : '0.22')
+              : (!r || r.openedVotes <= 1e-9)
+                ? '0.85'
+                : (activeWinMode && !embargoActive
+                  ? (isWinnerIntensity ? '0.96' : isWinnerSolid ? '0.94' : enGetWinnerDefaultOpacity(enGetWinnerTopPct(r, false, isMv), isMv, 'province').toFixed(2))
+                  : '0.94');
         const isSel = pid === selProv;
         const stroke = isSel ? '#facc15' : (activeRegFocus && pReg === activeRegFocus ? '#f8fafc' : '#0f172a');
         const sw = isSel ? '2.8' : (activeRegFocus && pReg === activeRegFocus ? '1.6' : '1.2');
@@ -4786,6 +5199,25 @@ function enPaintMap(kind, frame) {
         <span class="text-slate-400 shrink-0">%${enFmtPct(mnVal, 1)}</span>
         <div class="flex-1 h-2 rounded-full border border-slate-700" style="background:${scale?.gradientCss || '#38bdf8'}"></div>
         <span class="text-slate-200 font-bold shrink-0">%${enFmtPct(mxVal, 1)}</span>
+      `;
+    } else if (isWinnerIntensity && winnerIntensityStats) {
+      const lookup = isMv ? bc.partyById : bc.cbCandById;
+      const minObj = winnerIntensityStats.minWinnerId ? lookup?.[winnerIntensityStats.minWinnerId] : null;
+      const maxObj = winnerIntensityStats.maxWinnerId ? lookup?.[winnerIntensityStats.maxWinnerId] : null;
+      const minLbl = isMv ? (minObj?.short || '') : (minObj?.name ? minObj.name.split(' ').slice(-1)[0] : '');
+      const maxLbl = isMv ? (maxObj?.short || '') : (maxObj?.name ? maxObj.name.split(' ').slice(-1)[0] : '');
+      legEl.className = 'flex flex-wrap items-center gap-2 text-[10.5px] tabular-nums pt-0.5';
+      legEl.innerHTML = `
+        <span class="font-bold text-white shrink-0">Kazanan Yoğunluk</span>
+        <span class="inline-flex items-center gap-1 text-slate-300 shrink-0">
+          ${minObj ? `<span class="w-2 h-2 rounded-full" style="background:${minObj.color}"></span>` : ''}
+          <span>%${enFmtPct(winnerIntensityStats.minVal, 1)}${minLbl ? ` ${enEscapeHtml(minLbl)}` : ''}</span>
+        </span>
+        <div class="flex-1 min-w-[80px] h-2 rounded-full border border-slate-700" style="background:linear-gradient(90deg,#f8fafc 0%,#94a3b8 38%,#475569 72%,#0f172a 100%)"></div>
+        <span class="inline-flex items-center gap-1 text-slate-200 font-bold shrink-0">
+          ${maxObj ? `<span class="w-2 h-2 rounded-full" style="background:${maxObj.color}"></span>` : ''}
+          <span>%${enFmtPct(winnerIntensityStats.maxVal, 1)}${maxLbl ? ` ${enEscapeHtml(maxLbl)}` : ''}</span>
+        </span>
       `;
     } else {
       legEl.className = 'hidden flex items-center gap-2 text-[10.5px] tabular-nums pt-0.5';
@@ -5692,6 +6124,11 @@ function ensureElectionNightShell() {
                     </div>
                     <select id="enMvPartySelect" class="hidden px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-white font-bold"></select>
                     <select id="enMvAllianceSelect" class="hidden px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-white font-bold"></select>
+                    <div id="enMvWinnerStyleWrap" class="inline-flex rounded-lg bg-slate-950 border border-slate-700 p-0.5">
+                      <button type="button" data-en-mv-win-style="default" class="en-mv-win-style-btn px-2 py-0.5 rounded font-bold transition">Varsayılan</button>
+                      <button type="button" data-en-mv-win-style="solid" class="en-mv-win-style-btn px-2 py-0.5 rounded font-bold transition">Klasik</button>
+                      <button type="button" data-en-mv-win-style="intensity" class="en-mv-win-style-btn px-2 py-0.5 rounded font-bold transition">Yoğunluk</button>
+                    </div>
                   </div>
                 </div>
                 <div class="relative w-full aspect-[19/10] min-h-[240px] bg-slate-950 rounded-xl overflow-hidden border border-slate-800">
@@ -5717,6 +6154,11 @@ function ensureElectionNightShell() {
                       <button type="button" data-en-cb-mode="ballot" class="en-cb-mode-btn px-2 py-0.5 rounded font-bold transition">Açılan Sandık</button>
                     </div>
                     <select id="enCbCandSelect" class="hidden px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-white font-bold"></select>
+                    <div id="enCbWinnerStyleWrap" class="inline-flex rounded-lg bg-slate-950 border border-slate-700 p-0.5">
+                      <button type="button" data-en-cb-win-style="default" class="en-cb-win-style-btn px-2 py-0.5 rounded font-bold transition">Varsayılan</button>
+                      <button type="button" data-en-cb-win-style="solid" class="en-cb-win-style-btn px-2 py-0.5 rounded font-bold transition">Klasik</button>
+                      <button type="button" data-en-cb-win-style="intensity" class="en-cb-win-style-btn px-2 py-0.5 rounded font-bold transition">Yoğunluk</button>
+                    </div>
                   </div>
                 </div>
                 <div class="relative w-full aspect-[19/10] min-h-[240px] bg-slate-950 rounded-xl overflow-hidden border border-slate-800">
@@ -6496,6 +6938,7 @@ function bindElectionNightEvents() {
       if (nextLevel !== 'region' && nextLevel !== 'province' && nextLevel !== 'district') return;
       enState.mapLevel = nextLevel;
       if (nextLevel === 'region') {
+        enState.selectedProvinceId = null;
         enState.zoomedProvinceId = null;
         enState.selectedRegionId = null;
         enState.selectedDistrictId = null;
@@ -6567,6 +7010,15 @@ function bindElectionNightEvents() {
     enState.mvMapAllianceFocusId = e.target.value;
     renderElectionNightFrame();
   });
+  document.querySelectorAll('.en-mv-win-style-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextStyle = btn.getAttribute('data-en-mv-win-style');
+      if (nextStyle !== 'default' && nextStyle !== 'solid' && nextStyle !== 'intensity') return;
+      enState.mvMapMode = 'winner';
+      enState.mvMapWinnerStyle = nextStyle;
+      renderElectionNightFrame();
+    });
+  });
 
   document.querySelectorAll('.en-cb-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -6586,6 +7038,15 @@ function bindElectionNightEvents() {
   document.getElementById('enCbCandSelect')?.addEventListener('change', (e) => {
     enState.cbMapCandId = e.target.value;
     renderElectionNightFrame();
+  });
+  document.querySelectorAll('.en-cb-win-style-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextStyle = btn.getAttribute('data-en-cb-win-style');
+      if (nextStyle !== 'default' && nextStyle !== 'solid' && nextStyle !== 'intensity') return;
+      enState.cbMapMode = 'winner';
+      enState.cbMapWinnerStyle = nextStyle;
+      renderElectionNightFrame();
+    });
   });
 
   document.getElementById('enMvZoomInBtn')?.addEventListener('click', () => enZoomMapBy('mv', 1.4));
@@ -8038,6 +8499,16 @@ function renderElectionNightFrame() {
         if (aSel.value !== enState.mvMapAllianceFocusId) aSel.value = enState.mvMapAllianceFocusId;
       }
     }
+    const mvStyleWrap = document.getElementById('enMvWinnerStyleWrap');
+    if (mvStyleWrap) mvStyleWrap.classList.toggle('hidden', enState.mvMapMode !== 'winner');
+    const mvCurStyle =
+      enState.mvMapWinnerStyle === 'solid' || enState.mvMapWinnerStyle === 'intensity'
+        ? enState.mvMapWinnerStyle
+        : 'default';
+    document.querySelectorAll('.en-mv-win-style-btn').forEach((btn) => {
+      const active = btn.getAttribute('data-en-mv-win-style') === mvCurStyle;
+      btn.className = `en-mv-win-style-btn px-2 py-0.5 rounded font-bold transition ${active ? 'bg-rose-600 text-white' : 'text-slate-300 hover:text-white'}`;
+    });
     enPaintMap('mv', frame);
   }
 
@@ -8059,6 +8530,16 @@ function renderElectionNightFrame() {
         if (cSel.value !== enState.cbMapCandId) cSel.value = enState.cbMapCandId;
       }
     }
+    const cbStyleWrap = document.getElementById('enCbWinnerStyleWrap');
+    if (cbStyleWrap) cbStyleWrap.classList.toggle('hidden', enState.cbMapMode !== 'winner');
+    const cbCurStyle =
+      enState.cbMapWinnerStyle === 'solid' || enState.cbMapWinnerStyle === 'intensity'
+        ? enState.cbMapWinnerStyle
+        : 'default';
+    document.querySelectorAll('.en-cb-win-style-btn').forEach((btn) => {
+      const active = btn.getAttribute('data-en-cb-win-style') === cbCurStyle;
+      btn.className = `en-cb-win-style-btn px-2 py-0.5 rounded font-bold transition ${active ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'}`;
+    });
     enPaintMap('cb', frame);
   }
 
@@ -8896,12 +9377,13 @@ function renderEnInspectorPanel(bc, frame) {
   const panel = document.getElementById('enInspectorPanel');
   if (!panel) return;
   const embargo = enEvaluateEmbargoStatus(bc, frame);
-  const pid = Number(enState.selectedProvinceId) || 34;
-  const prov = PROVINCE_MAP[pid] || PROVINCES[0];
-  const regs = typeof getProvinceElectoralRegions === 'function' ? getProvinceElectoralRegions(pid) : null;
-  const regObj = bc.hasMv && enState.selectedRegionId && regs ? regs.find((r) => r.id === enState.selectedRegionId) : null;
-  const dIdx = enState.selectedDistrictId ? bc.distIndexById[enState.selectedDistrictId] : undefined;
-  const distMeta = dIdx !== undefined && bc.districts[dIdx].provId === pid ? bc.districts[dIdx] : null;
+  const rawPid = enState.selectedProvinceId !== null && enState.selectedProvinceId !== undefined ? Number(enState.selectedProvinceId) : null;
+  const pid = rawPid && PROVINCE_MAP[rawPid] ? rawPid : null;
+  const prov = pid ? PROVINCE_MAP[pid] : null;
+  const regs = pid && typeof getProvinceElectoralRegions === 'function' ? getProvinceElectoralRegions(pid) : null;
+  const regObj = pid && bc.hasMv && enState.selectedRegionId && regs ? regs.find((r) => r.id === enState.selectedRegionId) : null;
+  const dIdx = pid && enState.selectedDistrictId ? bc.distIndexById[enState.selectedDistrictId] : undefined;
+  const distMeta = pid && dIdx !== undefined && bc.districts[dIdx].provId === pid ? bc.districts[dIdx] : null;
   const isAllMode = Boolean(bc.hasMv && enState.tableEntityMode === 'alliance');
   const allCtx = isAllMode ? enBuildAllianceBlocks(bc) : null;
 
@@ -9042,6 +9524,186 @@ function renderEnInspectorPanel(bc, frame) {
         if (pidBtn) enSelectProvince(pidBtn, true);
       });
     });
+    panel.querySelectorAll('.en-table-entity-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        enState.tableEntityMode = btn.getAttribute('data-en-table-entity') === 'alliance' ? 'alliance' : 'party';
+        renderElectionNightFrame();
+      });
+    });
+    return;
+  }
+
+  // Hiçbir il seçili değilse: Türkiye Geneli özet sonuçlarını göster
+  if (!pid || !prov) {
+    const openPct = Number((bc.hasMv ? frame.mv?.nationalOpenPct : frame.cb?.nationalOpenPct) ?? frame.overallOpenPct ?? 0);
+    const openVotes = bc.hasMv ? (frame.mv?.natOpenedVotes || 0) : (frame.cb?.natOpenedVotes || 0);
+    const scopeSub = embargo.active
+      ? `81 İl · ${bc.hasMv ? '600 MV · ' : ''}Seçim Yasağı Aktif`
+      : `81 İl · ${bc.hasMv ? '600 MV · ' : ''}${enFmtInt(openVotes)} açılan oy`;
+
+    let natBaseVotes = bc.sim?.effectiveNationalBase || null;
+    if (!natBaseVotes && bc.hasMv && bc.sim?.provinceResults) {
+      const sums = {};
+      let totW = 0;
+      for (const pItem of PROVINCES) {
+        const eb = bc.sim.provinceResults[pItem.id]?.effBase;
+        const w = bc.sim.provinceResults[pItem.id]?.votes || pItem.votes || 0;
+        if (!eb || w <= 0) continue;
+        totW += w;
+        for (const k of Object.keys(eb)) {
+          sums[k] = (sums[k] || 0) + (eb[k] || 0) * w;
+        }
+      }
+      if (totW > 0) {
+        natBaseVotes = {};
+        for (const k of Object.keys(sums)) natBaseVotes[k] = sums[k] / totW;
+      }
+    }
+
+    let mvRows = [];
+    let cbRows = [];
+    let natAllEv = null;
+    if (bc.hasMv && frame.mv) {
+      if (isAllMode && allCtx) {
+        natAllEv = enEvalAllianceBlocks(frame.mv.natVotes, natBaseVotes, frame.mv.seatsTotal, allCtx.blocks);
+        mvRows = natAllEv.ranked.map((item) => ({
+          id: item.id,
+          name: item.block.short,
+          color: item.block.color,
+          base: natBaseVotes ? item.base : null,
+          val: item.val,
+          seats: item.seats,
+          title: item.block.isAlliance ? item.block.members.map((m) => bc.partyById[m]?.short || m).join(' + ') : '',
+        }));
+      } else {
+        mvRows = bc.parties
+          .filter((p) => !bc.njlPartnerMap[p.id])
+          .map((p) => ({
+            id: p.id,
+            name: p.short,
+            color: p.color,
+            base: natBaseVotes ? (natBaseVotes[p.id] || 0) : null,
+            val: frame.mv.natVotes?.[p.id] || 0,
+            seats: frame.mv.seatsTotal?.[p.id] || 0,
+            title: '',
+          }))
+          .sort((a, b) => b.val - a.val || b.seats - a.seats);
+      }
+    }
+    if (bc.hasCb && frame.cb) {
+      cbRows = (frame.cb.nationalRanked || []).map((x) => ({
+        id: x.id || x.cand?.id || x.cand?.name,
+        name: x.cand?.name || x.id,
+        color: x.cand?.color || '#94a3b8',
+        val: x.val,
+      }));
+    }
+
+    let scopeCallHtml = '';
+    if (!embargo.active && openPct > 1e-5) {
+      if (bc.hasMv && mvRows[0]) {
+        scopeCallHtml = `<div class="rounded-lg bg-sky-500/10 border border-sky-500/30 px-2.5 py-1 text-[10.5px] font-bold text-sky-200">✓ Türkiye Geneli 1. ${isAllMode ? 'İttifak' : 'Parti'}: ${enEscapeHtml(mvRows[0].name)} (%${enFmtPct(mvRows[0].val, 2)})</div>`;
+      } else if (bc.hasCb && cbRows[0]) {
+        scopeCallHtml = `<div class="rounded-lg bg-violet-500/10 border border-violet-500/30 px-2.5 py-1 text-[10.5px] font-bold text-violet-200">✓ Türkiye Geneli 1. Aday: ${enEscapeHtml(cbRows[0].name)} (%${enFmtPct(cbRows[0].val, 2)})</div>`;
+      }
+    }
+
+    const inspMvSnap = typeof captureRankSnapshot === 'function'
+      ? captureRankSnapshot(panel, 'enInspNatMv', `enInsp:nat:mv:${bc.id}:${isAllMode ? 'all' : 'pty'}`, '#enInspMvBody')
+      : null;
+    const inspCbSnap = typeof captureRankSnapshot === 'function'
+      ? captureRankSnapshot(panel, 'enInspNatCb', `enInsp:nat:cb:${bc.id}:${bc.cbIsRunoff ? '2' : '1'}`, '#enInspCbBody')
+      : null;
+
+    const mvTableHtml = mvRows.length > 0 ? `
+      <div class="space-y-1">
+        <div class="flex items-center justify-between gap-1">
+          <div class="text-[10.5px] font-extrabold text-slate-300 uppercase tracking-wide">🏛️ Türkiye TBMM</div>
+          ${renderEnEntitySwitchMarkup(true)}
+        </div>
+        <table class="w-full text-[11px] tabular-nums border-collapse">
+          <thead>
+            <tr class="text-[9.5px] text-slate-400 border-b border-slate-800 uppercase">
+              <th class="py-1 text-left">${isAllMode ? 'İttifak' : 'Parti'}</th>
+              ${mvRows[0].base !== null ? '<th class="py-1 text-right">2023</th>' : ''}
+              <th class="py-1 text-right">Oy</th>
+              ${mvRows[0].base !== null ? '<th class="py-1 text-right">Δ %p</th>' : ''}
+              <th class="py-1 text-right">MV</th>
+            </tr>
+          </thead>
+          <tbody id="enInspMvBody" class="divide-y divide-slate-800/70">
+            ${mvRows.slice(0, 10).map((r) => {
+              const diff = r.base !== null ? r.val - r.base : 0;
+              const diffTxt = r.base === null ? '' : `${diff >= 0 ? '+' : ''}${enFmtPct(diff, 1)}`;
+              const diffCls = diff > 0.05 ? 'text-emerald-400' : diff < -0.05 ? 'text-rose-400' : 'text-slate-500';
+              return `
+              <tr data-rank-id="${enEscapeHtml(r.id || r.name)}" class="rank-flip-item" ${r.title ? `title="${enEscapeHtml(r.title)}"` : ''}>
+                <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
+                ${r.base !== null ? `<td class="py-1 text-right text-slate-400">%${enFmtPct(r.base, 1)}</td>` : ''}
+                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+                ${r.base !== null ? `<td class="py-1 text-right font-bold ${diffCls}">${diffTxt}</td>` : ''}
+                <td class="py-1 text-right font-black text-amber-300">${r.seats > 0 ? r.seats : '—'}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    ` : '';
+
+    const cbTableHtml = cbRows.length > 0 ? `
+      <div class="space-y-1">
+        <div class="text-[10.5px] font-extrabold text-slate-300 uppercase tracking-wide">🗳️ Türkiye Cumhurbaşkanlığı</div>
+        <table class="w-full text-[11px] tabular-nums border-collapse">
+          <thead>
+            <tr class="text-[9.5px] text-slate-400 border-b border-slate-800 uppercase">
+              <th class="py-1 text-left">Aday</th>
+              <th class="py-1 text-right">Oy Oranı</th>
+            </tr>
+          </thead>
+          <tbody id="enInspCbBody" class="divide-y divide-slate-800/70">
+            ${cbRows.map((r) => `
+              <tr data-rank-id="${enEscapeHtml(r.id || r.name)}" class="rank-flip-item">
+                <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
+                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    ` : '';
+
+    panel.innerHTML = `
+      <div class="flex items-start justify-between gap-2 pb-2 border-b border-slate-800">
+        <div class="min-w-0">
+          <div class="text-sm font-extrabold text-white truncate">🇹🇷 Türkiye Geneli</div>
+          <div class="text-[11px] ${embargo.active ? 'text-amber-300' : 'text-slate-400'} tabular-nums">${enEscapeHtml(scopeSub)}</div>
+        </div>
+        <span class="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-extrabold text-slate-300 border border-slate-700 shrink-0">TR</span>
+      </div>
+      ${scopeCallHtml}
+      <div class="space-y-1 tabular-nums">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="text-slate-400 font-semibold">Açılan Sandık</span>
+          <span class="font-extrabold text-emerald-400">%${enFmtPct(openPct, 1)}</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+          <div style="width:${Math.min(100, openPct).toFixed(1)}%" class="h-full bg-emerald-500 transition-all duration-150"></div>
+        </div>
+      </div>
+      ${embargo.active
+        ? '<div class="rounded-lg bg-slate-900/80 border border-amber-500/30 p-3 text-xs text-amber-200 text-center">🔒 Seçim yayın yasağı kalkana kadar ülke geneli oy ve sandalye verileri gizlenir.</div>'
+        : openPct <= 1e-5
+          ? '<div class="text-xs text-slate-400 py-4 text-center">Henüz açılan sandık yok.</div>'
+          : `<div class="grid grid-cols-1 ${bc.hasMv && bc.hasCb ? 'md:grid-cols-2' : ''} gap-3">${mvTableHtml}${cbTableHtml}</div>`
+      }
+      <div class="pt-1 text-[10.5px] text-slate-400 border-t border-slate-800/80">
+        Bir ilin veya ilçenin sonuçlarını görmek için haritadan veya alttaki tablodan bir ile tıklayın.
+      </div>
+    `;
+    if (typeof playRankSnapshot === 'function') {
+      playRankSnapshot(inspMvSnap);
+      playRankSnapshot(inspCbSnap);
+    }
     panel.querySelectorAll('.en-table-entity-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         enState.tableEntityMode = btn.getAttribute('data-en-table-entity') === 'alliance' ? 'alliance' : 'party';
@@ -9326,7 +9988,7 @@ function renderEnInspectorPanel(bc, frame) {
         ? '<button type="button" id="enInspectorBackProvBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← İl Geneli</button>'
         : focusGeoReg
           ? `<button type="button" id="enInspectorBackGeoRegBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← ${enEscapeHtml(focusGeoReg)}</button>`
-          : ''}
+          : '<button type="button" id="enInspectorBackTurkeyBtn" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10.5px] font-bold text-slate-200 border border-slate-700 shrink-0">← Tüm Türkiye</button>'}
     </div>
 
     ${distNavHtml}
@@ -9361,6 +10023,9 @@ function renderEnInspectorPanel(bc, frame) {
   });
   panel.querySelector('#enInspectorBackGeoRegBtn')?.addEventListener('click', () => {
     if (focusGeoReg) enSelectGeoRegion(focusGeoReg, true);
+  });
+  panel.querySelector('#enInspectorBackTurkeyBtn')?.addEventListener('click', () => {
+    enResetMapZoom(true);
   });
   panel.querySelector('#enInspDistSelect')?.addEventListener('change', (e) => {
     const val = e.target.value;

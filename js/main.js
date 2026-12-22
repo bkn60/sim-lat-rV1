@@ -133,6 +133,7 @@ function selectDistrict(distId) {
 
 function selectMainGeoRegion(regionName, zoomInto = true) {
   if (!regionName) return;
+  state.selectedProvinceId = null;
   state.zoomedProvinceId = null;
   state.selectedDistrictId = null;
   state.selectedRegionId = null;
@@ -149,6 +150,7 @@ function selectMainGeoRegion(regionName, zoomInto = true) {
 }
 
 function resetMainGeoRegionFocus() {
+  state.selectedProvinceId = null;
   state.zoomedProvinceId = null;
   state.selectedDistrictId = null;
   state.selectedRegionId = null;
@@ -170,6 +172,7 @@ function setMapLevel(level) {
   if (prevLevel === level && !state.zoomedProvinceId && !(level === 'region' && state.mapRegionFocus && state.mapRegionFocus !== 'all')) return;
   state.mapLevel = level;
   if (level === 'region') {
+    state.selectedProvinceId = null;
     state.zoomedProvinceId = null;
     state.selectedDistrictId = null;
     state.selectedRegionId = null;
@@ -1642,7 +1645,9 @@ function applyPreset(presetName) {
     state.mcUncertaintyDistrict = 0;
     state.mcIpfEnabled = true;
     state.alliances = [];
-    state.allianceMode = 'allianceSeats';
+    state.allianceMode = 'thresholdOnly';
+    state.mapWinnerStyle = 'default';
+    state.presMapWinnerStyle = 'default';
     state.nextAllianceSeq = 1;
     state.baseMerges = {};
     state.baseMergeUiTab = 'national';
@@ -1653,16 +1658,18 @@ function applyPreset(presetName) {
     state.regionalJointLists = [];
     state.nextRegionalJointListSeq = 1;
     state.jointListUiTab = 'national';
+    state.jointListSeatView = 'separate';
     state.voteLayers = [
       { id: 'vl_1', name: 'Katman 1', weight: 100, swingSharpRatio: 50, swingSharpRatioGroups: 50, swingSharpRatioClusters: 50, swingSharpRatioSections: 50, groups: [], clusters: [] },
     ];
     state.nextVoteLayerSeq = 2;
     state.nextVoteGroupSeq = 1;
     state.simSwingRules = [];
+    state.simDemoTierOverrides = {};
     state.nextSimSwingRuleSeq = 1;
     state.simSwingPartyId = 'chp';
     state.simRegionSwings = typeof createDefaultRegionSwings === 'function' ? createDefaultRegionSwings() : {};
-    state.simDemoSwings = typeof createDefaultDemoSwings === 'function' ? createDefaultDemoSwings() : { metropol: 0, ortaSehir: 0, kirsal: 0 };
+    state.simDemoSwings = typeof createDefaultDemoSwings === 'function' ? createDefaultDemoSwings() : { metropol: 0, sehir: 0, kucukSehir: 0, karma: 0, kirsal: 0 };
     state.simBattlePartyFilter = 'all';
     state.simBattleRegionFilter = 'all';
     state.simBattleCloseOnly = false;
@@ -1776,7 +1783,7 @@ const SIM_STATE_KEYS = [
   'turnoutParty', 'turnoutNonVoters', 'alliances', 'allianceMode', 'voteLayers',
   'uncertaintyNational', 'uncertaintyProvince', 'uncertaintyDistrict',
   'ipfEnabled', 'simSeed', 'drawCount', 'presCandidates', 'presTransfers', 'presRunoffShares', 'presRunoffNone', 'presNonVoterTransfers',
-  'simSwingRules', 'simSwingPartyId', 'simRegionSwings', 'simDemoSwings',
+  'simSwingRules', 'simDemoTierOverrides', 'simSwingPartyId', 'simRegionSwings', 'simDemoSwings',
 ];
 let simStateSnapshot = null; // son hesaplamadaki ayarlar
 let simRenderMode = 'live'; // 'live' | 'sim'
@@ -1823,7 +1830,8 @@ function withLiveState(fn, args) {
   }
 }
 
-function updateSimStatusUI() {
+function updateSimStatusUI(opts = null) {
+  const skipSwingRebuild = Boolean(opts?.skipSwingRebuild);
   const pending = !state.simHasRun;
   const stale = state.simHasRun && state.simDirty;
   document.body.classList.toggle('sim-pending', pending);
@@ -1845,15 +1853,20 @@ function updateSimStatusUI() {
   document.querySelectorAll('[data-run-sim]').forEach((btn) => {
     btn.classList.toggle('sim-run-attention', pending || stale);
   });
-  if (pending && typeof renderSimCoalitionBuilder === 'function') {
+  if (typeof syncSeatSystemUI === 'function') {
+    syncSeatSystemUI();
+  }
+  if (pending && !skipSwingRebuild && typeof renderSimCoalitionBuilder === 'function') {
     renderSimCoalitionBuilder();
   }
   if (pending) {
-    if (typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
-    if (typeof renderSimSeatBattles === 'function') renderSimSeatBattles();
+    if (!skipSwingRebuild && typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
+    if (!skipSwingRebuild && typeof renderSimSeatBattles === 'function') renderSimSeatBattles();
   } else {
-    if (typeof renderSimSwingStudioShell === 'function') renderSimSwingStudioShell();
-    if (typeof renderSimSeatBattlesShell === 'function') renderSimSeatBattlesShell();
+    if (typeof renderSimSwingStudioShell === 'function') {
+      renderSimSwingStudioShell(skipSwingRebuild ? { skipTierStrip: true } : undefined);
+    }
+    if (!skipSwingRebuild && typeof renderSimSeatBattlesShell === 'function') renderSimSeatBattlesShell();
   }
 }
 
@@ -1954,11 +1967,13 @@ function paintEmptyMap() {
 function markSimDirty(activeInputPartyId = null, opts = null) {
   syncDigerRemainder();
   state.simDirty = true;
-  updatePartyControlsUI(activeInputPartyId);
+  if (!opts || !opts.skipPartyControls) {
+    updatePartyControlsUI(activeInputPartyId);
+  }
   if (!opts || !opts.skipSwingRebuild) {
     if (typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
   }
-  updateSimStatusUI();
+  updateSimStatusUI(opts);
   if (state.appView === 'monteCarlo' && typeof renderMonteCarloView === 'function') {
     renderMonteCarloView();
   }
@@ -2177,7 +2192,7 @@ function bindAllEvents() {
   }
   if (exitProvZoomBtn) {
     exitProvZoomBtn.addEventListener('click', () => {
-      if (state.zoomedProvinceId !== null) {
+      if (state.zoomedProvinceId !== null || state.selectedProvinceId !== null) {
         resetMainMapZoom(true);
       } else if (state.mapRegionFocus && state.mapRegionFocus !== 'all') {
         resetMainGeoRegionFocus();
@@ -2186,6 +2201,7 @@ function bindAllEvents() {
   }
   if (focusSelProvBtn) {
     focusSelProvBtn.addEventListener('click', () => {
+      if (!state.selectedProvinceId) return;
       selectProvince(state.selectedProvinceId, null, true);
       document.getElementById('mapContainer')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
@@ -2216,21 +2232,23 @@ function bindAllEvents() {
     });
   }
 
-  // Harita yan paneli: İl Geneli'ne / Bölge'ye dön, bölge içi iller ve çoklu seçim bölgesi butonları
+  // Harita yan paneli: İl Geneli'ne / Bölge'ye / Tüm Türkiye'ye dön
   const sideBackBtn = document.getElementById('sidePanelBackToProvinceBtn');
   if (sideBackBtn) {
     sideBackBtn.addEventListener('click', () => {
       const isRegMode = state.mapLevel === 'region';
       if (state.regionSideView) {
         resetMainGeoRegionFocus();
-      } else if (!state.selectedDistrictId && !state.selectedRegionId && isRegMode && state.mapRegionFocus && state.mapRegionFocus !== 'all') {
+      } else if (state.selectedDistrictId || state.selectedRegionId) {
+        clearDistrictAndRegionSelection();
+      } else if (isRegMode && state.mapRegionFocus && state.mapRegionFocus !== 'all') {
         if (state.zoomedProvinceId) {
           resetMainMapZoom(true);
         } else {
           selectMainGeoRegion(state.mapRegionFocus, true);
         }
-      } else {
-        clearDistrictAndRegionSelection();
+      } else if (state.selectedProvinceId !== null) {
+        resetMainMapZoom(true);
       }
     });
   }
@@ -2483,6 +2501,42 @@ function bindAllEvents() {
     });
   });
 
+  document.querySelectorAll('.winner-style-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextStyle = btn.getAttribute('data-winner-style');
+      if (nextStyle !== 'default' && nextStyle !== 'solid' && nextStyle !== 'intensity') return;
+      state.mapMode = 'winner';
+      state.mapWinnerStyle = nextStyle;
+      renderSummaryCards();
+      updateMapVisuals();
+      renderProvinceDetail();
+    });
+  });
+
+  document.querySelectorAll('.hc-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.getAttribute('data-hc-mode');
+      if (nextMode !== 'party' && nextMode !== 'alliance') return;
+      state.parliamentDiagramMode = nextMode;
+      renderParliamentHemicycle(state.sim);
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('.jl-seat-view-btn');
+    if (!btn) return;
+    const nextView = btn.getAttribute('data-jl-seat-view');
+    if (nextView !== 'separate' && nextView !== 'merged') return;
+    if (state.jointListSeatView === nextView) return;
+    state.jointListSeatView = nextView;
+    renderSummaryCards();
+    updateMapVisuals();
+    renderMapSideResultsPanel();
+    renderProvinceDetail();
+    renderTableBody();
+    if (typeof renderAllianceManager === 'function') renderAllianceManager();
+  });
+
   // Tek parti oy dağılımı seçicileri ve hızlı parti rozetleri
   const mapPartySel = document.getElementById('mapPartySelect');
   if (mapPartySel) {
@@ -2615,8 +2669,15 @@ function bindAllEvents() {
       {
         id,
         partyId: defaultParty,
+        scope: 'regionDemo',
         regions: ['Marmara'],
-        tiers: ['metropol', 'ortaSehir', 'kirsal'],
+        tiers: ['metropol', 'sehir', 'kucukSehir', 'karma', 'kirsal'],
+        provinceId: null,
+        districtId: null,
+        excludedProvinceIds: [],
+        includedProvinceIds: [],
+        excludedDistrictIds: [],
+        includedDistrictIds: [],
         delta: 2.0,
         enabled: true,
       },
@@ -2630,6 +2691,211 @@ function bindAllEvents() {
     runSimulationAndRender();
     showToast('Bölge ve demografi kuralları 973 ilçeden TBMM sonuçlarına uygulandı.');
   });
+
+  // İlçe Demografi Kategorileri (Metropol / Şehir / Küçük Şehir / Karma / Kırsal) modal etkileşimleri
+  const openDemoTierModal = (initialTier = 'all', initialView = null) => {
+    state.demoTierModalOpen = true;
+    state.demoTierFilterTier = initialTier || 'all';
+    if (initialView === 'map' || initialView === 'list') {
+      state.demoTierModalView = initialView;
+    }
+    if (typeof renderDemoTierEditorModal === 'function') {
+      renderDemoTierEditorModal({ fitMap: state.demoTierModalView === 'map' });
+    }
+  };
+  const closeDemoTierModal = () => {
+    state.demoTierModalOpen = false;
+    if (typeof hideMapTooltip === 'function') hideMapTooltip();
+    if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+  };
+  const setDistrictTierOverride = (distId, targetTier) => {
+    if (!distId || (targetTier !== 'metropol' && targetTier !== 'sehir' && targetTier !== 'kucukSehir' && targetTier !== 'karma' && targetTier !== 'kirsal')) return false;
+    const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
+    let foundDist = null;
+    if (allDistData) {
+      for (const prov of PROVINCES) {
+        const pd = allDistData[prov.id]?.districts;
+        if (!pd) continue;
+        const hit = pd.find((d) => d.id === distId);
+        if (hit) { foundDist = hit; break; }
+      }
+    }
+    if (!foundDist) return false;
+    const defTier = typeof getDefaultDistrictDemographicTierId === 'function'
+      ? getDefaultDistrictDemographicTierId(foundDist)
+      : 'kirsal';
+    const nextMap = { ...(state.simDemoTierOverrides || {}) };
+    if (targetTier === defTier) {
+      if (!(distId in nextMap)) return false;
+      delete nextMap[distId];
+    } else {
+      if (nextMap[distId] === targetTier) return false;
+      nextMap[distId] = targetTier;
+    }
+    state.simDemoTierOverrides = nextMap;
+    return true;
+  };
+
+  document.getElementById('simDemoTierSummaryStrip')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-open-demo-tier-modal]');
+    if (!btn) return;
+    const reqTier = btn.getAttribute('data-open-demo-tier-modal') || 'all';
+    const reqView = btn.getAttribute('data-open-demo-tier-view') || null;
+    openDemoTierModal(reqTier, reqView);
+  });
+
+  window.handleDemoTierModalMapClick = (provId, distId, event) => {
+    const dist = typeof lookupDistrictMetaForTier === 'function' ? lookupDistrictMetaForTier(provId, distId) : null;
+    if (!dist) return;
+    const def = typeof getDefaultDistrictDemographicTierId === 'function'
+      ? getDefaultDistrictDemographicTierId(dist)
+      : 'kirsal';
+    const cur = typeof getDistrictDemographicTierId === 'function' ? getDistrictDemographicTierId(dist) : def;
+    const next = typeof getDemoTierBrushNextTier === 'function' ? getDemoTierBrushNextTier(dist) : cur;
+    if (next === cur) {
+      if (event && typeof showDemoTierDistrictTooltip === 'function') showDemoTierDistrictTooltip(event, provId, distId);
+      return;
+    }
+    if (setDistrictTierOverride(distId, next)) {
+      if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+      markSimDirty();
+    }
+    if (event && typeof showDemoTierDistrictTooltip === 'function') showDemoTierDistrictTooltip(event, provId, distId);
+  };
+
+  const demoTierModalEl = document.getElementById('demoTierEditorModal');
+  if (demoTierModalEl) {
+    document.getElementById('closeDemoTierModalBtn')?.addEventListener('click', closeDemoTierModal);
+    document.getElementById('demoTierModalCancelBtn')?.addEventListener('click', closeDemoTierModal);
+    document.getElementById('demoTierModalApplyBtn')?.addEventListener('click', () => {
+      closeDemoTierModal();
+      state.simSwingStudioOpen = true;
+      runSimulationAndRender();
+      showToast('İlçe demografi kategorileri güncellendi ve simülasyon yeniden hesaplandı.');
+    });
+    demoTierModalEl.addEventListener('click', (e) => {
+      if (e.target === demoTierModalEl) {
+        closeDemoTierModal();
+        return;
+      }
+      const viewBtn = e.target.closest('[data-dt-modal-view]');
+      if (viewBtn) {
+        const nextView = viewBtn.getAttribute('data-dt-modal-view') === 'map' ? 'map' : 'list';
+        if (typeof hideMapTooltip === 'function') hideMapTooltip();
+        state.demoTierModalView = nextView;
+        if (typeof renderDemoTierEditorModal === 'function') {
+          renderDemoTierEditorModal({ fitMap: nextView === 'map' });
+        }
+        return;
+      }
+      const brushBtn = e.target.closest('[data-dt-map-brush]');
+      if (brushBtn) {
+        state.demoTierMapBrush = brushBtn.getAttribute('data-dt-map-brush') || 'cycle';
+        if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+        return;
+      }
+      if (e.target.closest('#dtModalZoomInBtn')) {
+        if (typeof zoomDemoTierModalMapBy === 'function') zoomDemoTierModalMapBy(1.45);
+        return;
+      }
+      if (e.target.closest('#dtModalZoomOutBtn')) {
+        if (typeof zoomDemoTierModalMapBy === 'function') zoomDemoTierModalMapBy(1 / 1.45);
+        return;
+      }
+      if (e.target.closest('#dtModalZoomResetBtn')) {
+        if (typeof resetDemoTierModalMapZoom === 'function') resetDemoTierModalMapZoom();
+        return;
+      }
+      const tabBtn = e.target.closest('[data-dt-filter-tier]');
+      if (tabBtn) {
+        state.demoTierFilterTier = tabBtn.getAttribute('data-dt-filter-tier') || 'all';
+        if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+        return;
+      }
+      const setBtn = e.target.closest('[data-dt-set-row]');
+      if (setBtn) {
+        const distId = setBtn.getAttribute('data-dt-set-row');
+        const nextTier = setBtn.getAttribute('data-tier');
+        if (setDistrictTierOverride(distId, nextTier)) {
+          if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+          markSimDirty();
+        }
+        return;
+      }
+      const resetRowBtn = e.target.closest('[data-dt-reset-row]');
+      if (resetRowBtn) {
+        const distId = resetRowBtn.getAttribute('data-dt-reset-row');
+        if (state.simDemoTierOverrides && distId in state.simDemoTierOverrides) {
+          const nextMap = { ...state.simDemoTierOverrides };
+          delete nextMap[distId];
+          state.simDemoTierOverrides = nextMap;
+          if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+          markSimDirty();
+        }
+        return;
+      }
+      const bulkBtn = e.target.closest('[data-dt-bulk-tier]');
+      if (bulkBtn) {
+        const nextTier = bulkBtn.getAttribute('data-dt-bulk-tier');
+        if (typeof getAllDistrictDemoRows === 'function' && typeof getFilteredDistrictDemoRows === 'function') {
+          const targets = getFilteredDistrictDemoRows(getAllDistrictDemoRows());
+          const nextMap = { ...(state.simDemoTierOverrides || {}) };
+          let changed = 0;
+          for (const r of targets) {
+            if (nextTier === r.defaultTierId) {
+              if (r.id in nextMap) { delete nextMap[r.id]; changed += 1; }
+            } else if (nextMap[r.id] !== nextTier) {
+              nextMap[r.id] = nextTier;
+              changed += 1;
+            }
+          }
+          if (changed > 0) {
+            state.simDemoTierOverrides = nextMap;
+            if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+            markSimDirty();
+            const meta = typeof getSwingStudioTierMeta === 'function' ? getSwingStudioTierMeta(nextTier) : { label: nextTier };
+            showToast(`${changed} ilçe "${meta.label}" kategorisine taşındı.`);
+          }
+        }
+        return;
+      }
+      if (e.target.closest('#demoTierResetAllBtn')) {
+        if (state.simDemoTierOverrides && Object.keys(state.simDemoTierOverrides).length > 0) {
+          state.simDemoTierOverrides = {};
+          if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+          markSimDirty();
+          showToast('Tüm ilçeler varsayılan demografi kategorilerine döndürüldü.');
+        }
+      }
+    });
+    demoTierModalEl.addEventListener('change', (e) => {
+      if (e.target.closest('#demoTierRegionSelect')) {
+        state.demoTierFilterRegion = e.target.value;
+        if (typeof renderDemoTierEditorModal === 'function') {
+          renderDemoTierEditorModal({ fitMap: state.demoTierModalView === 'map' });
+        }
+      } else if (e.target.closest('#demoTierProvinceSelect')) {
+        state.demoTierFilterProvince = e.target.value;
+        if (typeof renderDemoTierEditorModal === 'function') {
+          renderDemoTierEditorModal({ fitMap: state.demoTierModalView === 'map' });
+        }
+      } else if (e.target.closest('#demoTierModifiedOnlyChk')) {
+        state.demoTierModifiedOnly = Boolean(e.target.checked);
+        if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+      }
+    });
+    demoTierModalEl.addEventListener('input', (e) => {
+      const sInp = e.target.closest('#demoTierSearchInput');
+      if (!sInp) return;
+      state.demoTierSearch = sInp.value;
+      if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.demoTierModalOpen) {
+        closeDemoTierModal();
+      }
+    });
+  }
 
   const swingCtrlEl = document.getElementById('simSwingControlsContainer');
   if (swingCtrlEl) {
@@ -2660,6 +2926,71 @@ function bindAllEvents() {
         if (updateRuleById(rid, (r) => ({ ...r, enabled: !!enChk.checked }))) {
           markSimDirty();
         }
+        return;
+      }
+      const deltaInp = e.target.closest('[data-sr-delta]');
+      if (deltaInp) {
+        const rid = deltaInp.getAttribute('data-sr-delta');
+        const nextVal = Number(deltaInp.value) || 0;
+        if (updateRuleById(rid, (r) => ({ ...r, delta: nextVal }))) {
+          if (typeof syncSimSwingControlsInPlace === 'function') syncSimSwingControlsInPlace();
+          markSimDirty(null, { skipSwingRebuild: true, skipPartyControls: true });
+        }
+        return;
+      }
+      const provSel = e.target.closest('[data-sr-province]');
+      if (provSel) {
+        const rid = provSel.getAttribute('data-sr-province');
+        const nextProvId = Number(provSel.value) || 34;
+        if (updateRuleById(rid, (r) => {
+          const isDist = r.scope === 'district';
+          const pDists = isDist && typeof getSortedDistrictsForProvinceSwing === 'function'
+            ? getSortedDistrictsForProvinceSwing(nextProvId)
+            : [];
+          const nextProvPrefix = `${nextProvId}-`;
+          const curInDists = Array.isArray(r.includedDistrictIds) ? r.includedDistrictIds : [];
+          return {
+            ...r,
+            provinceId: nextProvId,
+            districtId: isDist ? (pDists[0]?.id || null) : r.districtId,
+            excludedDistrictIds: r.scope === 'province' ? [] : r.excludedDistrictIds,
+            includedDistrictIds: r.scope === 'province'
+              ? curInDists.filter((did) => !String(did).startsWith(nextProvPrefix))
+              : r.includedDistrictIds,
+          };
+        })) {
+          if (typeof _swingRuleDistSearch !== 'undefined') delete _swingRuleDistSearch[rid];
+          markSimDirty();
+        }
+        return;
+      }
+      const distSel = e.target.closest('[data-sr-district]');
+      if (distSel) {
+        const rid = distSel.getAttribute('data-sr-district');
+        const nextDistId = distSel.value || null;
+        if (updateRuleById(rid, (r) => ({ ...r, districtId: nextDistId }))) {
+          markSimDirty();
+        }
+        return;
+      }
+      const extraDistProvSel = e.target.closest('[data-sr-extra-dist-prov]');
+      if (extraDistProvSel) {
+        const rid = extraDistProvSel.getAttribute('data-sr-extra-dist-prov');
+        if (typeof _swingRuleExtraProv !== 'undefined') _swingRuleExtraProv[rid] = Number(extraDistProvSel.value) || 1;
+        if (typeof _swingRuleExtraDist !== 'undefined') delete _swingRuleExtraDist[rid];
+        if (typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
+        return;
+      }
+      const extraDistSel = e.target.closest('[data-sr-extra-dist-sel]');
+      if (extraDistSel) {
+        const rid = extraDistSel.getAttribute('data-sr-extra-dist-sel');
+        if (typeof _swingRuleExtraDist !== 'undefined') _swingRuleExtraDist[rid] = extraDistSel.value || '';
+        return;
+      }
+      const extraProvSel = e.target.closest('[data-sr-extra-prov-sel]');
+      if (extraProvSel) {
+        const rid = extraProvSel.getAttribute('data-sr-extra-prov-sel');
+        if (typeof _swingRuleExtraProv !== 'undefined') _swingRuleExtraProv[rid] = Number(extraProvSel.value) || 0;
       }
     });
 
@@ -2670,17 +3001,220 @@ function bindAllEvents() {
         const nextVal = Number(deltaInp.value) || 0;
         if (updateRuleById(rid, (r) => ({ ...r, delta: nextVal }))) {
           if (typeof syncSimSwingControlsInPlace === 'function') syncSimSwingControlsInPlace();
-          markSimDirty(null, { skipSwingRebuild: true });
+          markSimDirty(null, { skipSwingRebuild: true, skipPartyControls: true });
+        }
+        return;
+      }
+      const searchInp = e.target.closest('[data-sr-dist-search]');
+      if (searchInp) {
+        const rid = searchInp.getAttribute('data-sr-dist-search');
+        if (typeof _swingRuleDistSearch !== 'undefined') _swingRuleDistSearch[rid] = searchInp.value;
+        const pos = searchInp.selectionStart ?? searchInp.value.length;
+        if (typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
+        const fresh = swingCtrlEl.querySelector(`[data-sr-dist-search="${typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(rid) : rid}"]`);
+        if (fresh) {
+          fresh.focus();
+          try { fresh.setSelectionRange(pos, pos); } catch (_) {}
         }
       }
     });
 
+    swingCtrlEl.addEventListener('dblclick', (e) => {
+      const badge = e.target.closest('[data-sr-delta-val]');
+      if (!badge) return;
+      const rid = badge.getAttribute('data-sr-delta-val');
+      if (updateRuleById(rid, (r) => ({ ...r, delta: 0 }))) {
+        if (typeof syncSimSwingControlsInPlace === 'function') syncSimSwingControlsInPlace();
+        markSimDirty(null, { skipSwingRebuild: true, skipPartyControls: true });
+      }
+    });
+
     swingCtrlEl.addEventListener('click', (e) => {
+      const customToggleBtn = e.target.closest('[data-sr-toggle-custom]');
+      if (customToggleBtn) {
+        const rid = customToggleBtn.getAttribute('data-sr-toggle-custom');
+        if (typeof _swingRuleCustomOpen !== 'undefined') _swingRuleCustomOpen[rid] = !_swingRuleCustomOpen[rid];
+        if (typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
+        return;
+      }
+
+      const toggleProvDistBtn = e.target.closest('[data-sr-toggle-prov-dist]');
+      if (toggleProvDistBtn) {
+        const rid = toggleProvDistBtn.getAttribute('data-sr-toggle-prov-dist');
+        const did = toggleProvDistBtn.getAttribute('data-dist-id');
+        if (updateRuleById(rid, (r) => {
+          const list = Array.isArray(r.excludedDistrictIds) ? r.excludedDistrictIds.slice() : [];
+          const idx = list.indexOf(did);
+          if (idx >= 0) list.splice(idx, 1);
+          else list.push(did);
+          return { ...r, excludedDistrictIds: list };
+        })) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const provDistsAllBtn = e.target.closest('[data-sr-prov-dists-all]');
+      if (provDistsAllBtn) {
+        const rid = provDistsAllBtn.getAttribute('data-sr-prov-dists-all');
+        if (updateRuleById(rid, (r) => ({ ...r, excludedDistrictIds: [] }))) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const provDistsNoneBtn = e.target.closest('[data-sr-prov-dists-none]');
+      if (provDistsNoneBtn) {
+        const rid = provDistsNoneBtn.getAttribute('data-sr-prov-dists-none');
+        if (updateRuleById(rid, (r) => {
+          const pDists = typeof getSortedDistrictsForProvinceSwing === 'function'
+            ? getSortedDistrictsForProvinceSwing(r.provinceId)
+            : [];
+          return { ...r, excludedDistrictIds: pDists.map((d) => d.id) };
+        })) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const addExtraDistBtn = e.target.closest('[data-sr-add-extra-dist]');
+      if (addExtraDistBtn) {
+        const rid = addExtraDistBtn.getAttribute('data-sr-add-extra-dist');
+        const escId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(rid) : rid;
+        const sel = swingCtrlEl.querySelector(`[data-sr-extra-dist-sel="${escId}"]`);
+        const did = sel?.value || '';
+        if (did && updateRuleById(rid, (r) => {
+          const list = Array.isArray(r.includedDistrictIds) ? r.includedDistrictIds.slice() : [];
+          if (!list.includes(did)) list.push(did);
+          return { ...r, includedDistrictIds: list };
+        })) {
+          if (typeof _swingRuleExtraDist !== 'undefined') delete _swingRuleExtraDist[rid];
+          markSimDirty();
+        }
+        return;
+      }
+
+      const rmExtraDistBtn = e.target.closest('[data-sr-rm-extra-dist]');
+      if (rmExtraDistBtn) {
+        const rid = rmExtraDistBtn.getAttribute('data-sr-rm-extra-dist');
+        const did = rmExtraDistBtn.getAttribute('data-dist-id');
+        if (updateRuleById(rid, (r) => ({
+          ...r,
+          includedDistrictIds: (Array.isArray(r.includedDistrictIds) ? r.includedDistrictIds : []).filter((x) => x !== did),
+        }))) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const toggleRegProvBtn = e.target.closest('[data-sr-toggle-reg-prov]');
+      if (toggleRegProvBtn) {
+        const rid = toggleRegProvBtn.getAttribute('data-sr-toggle-reg-prov');
+        const pid = Number(toggleRegProvBtn.getAttribute('data-prov-id'));
+        if (pid && updateRuleById(rid, (r) => {
+          const list = Array.isArray(r.excludedProvinceIds) ? r.excludedProvinceIds.map(Number) : [];
+          const idx = list.indexOf(pid);
+          if (idx >= 0) list.splice(idx, 1);
+          else list.push(pid);
+          return { ...r, excludedProvinceIds: list };
+        })) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const regProvsAllBtn = e.target.closest('[data-sr-reg-provs-all]');
+      if (regProvsAllBtn) {
+        const rid = regProvsAllBtn.getAttribute('data-sr-reg-provs-all');
+        if (updateRuleById(rid, (r) => ({ ...r, excludedProvinceIds: [] }))) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const regProvsNoneBtn = e.target.closest('[data-sr-reg-provs-none]');
+      if (regProvsNoneBtn) {
+        const rid = regProvsNoneBtn.getAttribute('data-sr-reg-provs-none');
+        if (updateRuleById(rid, (r) => {
+          const regSet = new Set(Array.isArray(r.regions) ? r.regions : []);
+          const ids = (typeof PROVINCES !== 'undefined' ? PROVINCES : [])
+            .filter((p) => regSet.has(p.region || 'Marmara'))
+            .map((p) => Number(p.id));
+          return { ...r, excludedProvinceIds: ids };
+        })) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const addExtraProvBtn = e.target.closest('[data-sr-add-extra-prov]');
+      if (addExtraProvBtn) {
+        const rid = addExtraProvBtn.getAttribute('data-sr-add-extra-prov');
+        const escId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(rid) : rid;
+        const sel = swingCtrlEl.querySelector(`[data-sr-extra-prov-sel="${escId}"]`);
+        const pid = Number(sel?.value);
+        if (pid && updateRuleById(rid, (r) => {
+          const list = Array.isArray(r.includedProvinceIds) ? r.includedProvinceIds.map(Number) : [];
+          if (!list.includes(pid)) list.push(pid);
+          return { ...r, includedProvinceIds: list };
+        })) {
+          if (typeof _swingRuleExtraProv !== 'undefined') delete _swingRuleExtraProv[rid];
+          markSimDirty();
+        }
+        return;
+      }
+
+      const rmExtraProvBtn = e.target.closest('[data-sr-rm-extra-prov]');
+      if (rmExtraProvBtn) {
+        const rid = rmExtraProvBtn.getAttribute('data-sr-rm-extra-prov');
+        const pid = Number(rmExtraProvBtn.getAttribute('data-prov-id'));
+        if (updateRuleById(rid, (r) => ({
+          ...r,
+          includedProvinceIds: (Array.isArray(r.includedProvinceIds) ? r.includedProvinceIds.map(Number) : []).filter((x) => x !== pid),
+        }))) {
+          markSimDirty();
+        }
+        return;
+      }
+
+      const scopeBtn = e.target.closest('[data-sr-scope]');
+      if (scopeBtn) {
+        const rid = scopeBtn.getAttribute('data-sr-scope');
+        const nextScope = scopeBtn.getAttribute('data-scope-mode') || 'regionDemo';
+        if (updateRuleById(rid, (r) => {
+          const fallbackProvId = Number(r.provinceId) ||
+            (typeof r.districtId === 'string' && r.districtId.includes('-') ? Number(r.districtId.split('-')[0]) : 0) ||
+            (typeof PROVINCE_MAP !== 'undefined' && PROVINCE_MAP[34] ? 34 : (typeof PROVINCES !== 'undefined' && PROVINCES[0]?.id ? PROVINCES[0].id : 1));
+          let nextDistId = r.districtId || null;
+          if (nextScope === 'district') {
+            const pDists = typeof getSortedDistrictsForProvinceSwing === 'function'
+              ? getSortedDistrictsForProvinceSwing(fallbackProvId)
+              : [];
+            if (!pDists.some((d) => d.id === nextDistId)) {
+              nextDistId = pDists[0]?.id || null;
+            }
+          }
+          return {
+            ...r,
+            scope: nextScope,
+            provinceId: nextScope === 'regionDemo' ? r.provinceId : fallbackProvId,
+            districtId: nextScope === 'district' ? nextDistId : r.districtId,
+          };
+        })) {
+          markSimDirty();
+        }
+        return;
+      }
+
       const rmBtn = e.target.closest('[data-sr-remove]');
       if (rmBtn) {
         const rid = rmBtn.getAttribute('data-sr-remove');
         const cur = Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
         state.simSwingRules = cur.filter((r) => r.id !== rid);
+        if (typeof _swingRuleCustomOpen !== 'undefined') delete _swingRuleCustomOpen[rid];
+        if (typeof _swingRuleDistSearch !== 'undefined') delete _swingRuleDistSearch[rid];
+        if (typeof _swingRuleExtraProv !== 'undefined') delete _swingRuleExtraProv[rid];
+        if (typeof _swingRuleExtraDist !== 'undefined') delete _swingRuleExtraDist[rid];
         markSimDirty();
         return;
       }
@@ -2737,7 +3271,7 @@ function bindAllEvents() {
         const rid = allTierBtn.getAttribute('data-sr-all-tiers');
         const allTierIds = typeof SIM_DEMO_TIERS !== 'undefined'
           ? SIM_DEMO_TIERS.map((t) => t.id)
-          : ['metropol', 'ortaSehir', 'kirsal'];
+          : ['metropol', 'sehir', 'kucukSehir', 'karma', 'kirsal'];
         if (updateRuleById(rid, (r) => {
           const curLen = Array.isArray(r.tiers) ? r.tiers.filter((x) => allTierIds.includes(x)).length : 0;
           return { ...r, tiers: curLen === allTierIds.length ? [] : allTierIds.slice() };
@@ -2987,6 +3521,17 @@ function bindAllEvents() {
       setMainPresMapMode(btn.getAttribute('data-pres-map-mode'));
     });
   });
+  document.querySelectorAll('.pres-winner-style-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextStyle = btn.getAttribute('data-pres-winner-style');
+      if (nextStyle !== 'default' && nextStyle !== 'solid' && nextStyle !== 'intensity') return;
+      state.presMapMode = 'winner';
+      state.presMapWinnerStyle = nextStyle;
+      renderSummaryCards();
+      updateMapVisuals();
+      renderProvinceDetail();
+    });
+  });
   const presMapSel = document.getElementById('presMapCandSelect');
   if (presMapSel) {
     presMapSel.addEventListener('change', (e) => setMainPresMapCand(e.target.value));
@@ -3078,7 +3623,7 @@ function bindAllEvents() {
   const resultFns = [
     'renderSummaryCards', 'updateMapVisuals', 'renderDistrictDemoPanel', 'renderProvinceDetail', 'renderTableBody',
     'renderNationalVotesCard', 'renderMilliBakiyeInspector', 'renderMapSideResultsPanel', 'renderPresidentialTopCard',
-    'renderMainMapPartyLegend', 'renderMainMapAllianceLegend', 'renderMainMapPresLegend',
+    'renderMainMapWinnerLegend', 'renderMainMapPartyLegend', 'renderMainMapAllianceLegend', 'renderMainMapPresLegend', 'renderParliamentHemicycle',
     'showMapTooltip', 'showDistrictTooltip',
   ];
   const liveFns = [

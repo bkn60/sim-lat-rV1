@@ -23,7 +23,7 @@
 
 
   <!-- Özel Stiller -->
-  <link rel="stylesheet" href="css/style.css?v=11.29" />
+  <link rel="stylesheet" href="css/style.css?v=11.30" />
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased min-h-screen flex flex-col">
 
@@ -199,10 +199,10 @@
           <!-- Sistem ve Baraj Kontrolleri -->
           <div class="flex flex-wrap items-center gap-2">
             <div class="inline-flex ui-segmented text-[11px]">
-              <button type="button" data-seat-system="dhondt" class="seat-system-btn px-2.5 py-1 rounded-lg font-bold transition">
+              <button type="button" data-seat-system="dhondt" aria-pressed="true" class="seat-system-btn px-2.5 py-1 rounded-lg font-bold bg-slate-900 text-white shadow-xs transition">
                 D'Hondt
               </button>
-              <button type="button" data-seat-system="milliBakiye" class="seat-system-btn px-2.5 py-1 rounded-lg font-semibold transition">
+              <button type="button" data-seat-system="milliBakiye" aria-pressed="false" class="seat-system-btn px-2.5 py-1 rounded-lg font-semibold text-slate-600 hover:bg-slate-200/70 transition">
                 Milli Bakiye
               </button>
             </div>
@@ -216,6 +216,13 @@
               <input id="thresholdPctInput" type="number" min="0" max="50" step="0.1" value="7" inputmode="decimal"
                 class="w-14 px-1 py-0.5 text-right tabular-nums bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900 disabled:opacity-50" aria-label="Baraj oranı (%)" />
             </label>
+            <div class="jl-seat-view-wrap hidden inline-flex items-center gap-1" title="Ortak liste içinden seçilen vekillerin gösterimi">
+              <span class="text-[10px] font-bold text-fuchsia-900">Ortak Liste:</span>
+              <div class="inline-flex ui-segmented text-[10.5px]">
+                <button type="button" data-jl-seat-view="separate" aria-pressed="true" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Ayrı</button>
+                <button type="button" data-jl-seat-view="merged" aria-pressed="false" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">Birleşik</button>
+              </div>
+            </div>
           </div>
         </div>
         <div id="thresholdIgnoredWarning" role="status" class="hidden mt-2 px-3 py-1.5 rounded-[10px] bg-amber-50/90 border border-amber-200/90 text-[11px] font-semibold text-amber-900">
@@ -230,6 +237,23 @@
           <!-- 301 Çoğunluk Çizgisi -->
           <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-0.5 bg-slate-950 pointer-events-none" title="301 Salt Çoğunluk">
             <span class="absolute -top-4 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-slate-700 bg-white px-1 rounded">301</span>
+          </div>
+        </div>
+
+        <!-- 600 MV Parlamento (Yarım Daire) Diyagramı -->
+        <div id="parliamentHemicycleWrap" class="mt-3 px-3 pt-2.5 pb-1.5 rounded-xl bg-slate-50/75 border border-slate-200/80">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <div class="flex items-center gap-1.5 text-[11px]">
+              <span class="font-extrabold text-slate-800">Parlamento Diyagramı</span>
+              <span id="parliamentHcMeta" class="text-[10px] font-semibold text-slate-500 tabular-nums">600 sandalye · Çoğunluk 301</span>
+            </div>
+            <div id="parliamentHcModeWrap" class="hidden inline-flex ui-segmented text-[10.5px]">
+              <button type="button" data-hc-mode="party" class="hc-mode-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Parti</button>
+              <button type="button" data-hc-mode="alliance" class="hc-mode-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">İttifak</button>
+            </div>
+          </div>
+          <div class="w-full max-w-[560px] mx-auto">
+            <svg id="parliamentHemicycleSvg" viewBox="0 0 600 320" class="w-full h-auto block select-none" role="img" aria-label="TBMM 600 milletvekili yarım daire dağılım diyagramı"></svg>
           </div>
         </div>
 
@@ -295,6 +319,13 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <div class="jl-seat-view-wrap hidden inline-flex items-center gap-1" title="Ortak liste içinden seçilen vekillerin gösterimi">
+            <span class="text-[10px] font-bold text-fuchsia-900">Ortak Liste:</span>
+            <div class="inline-flex ui-segmented text-[10.5px]">
+              <button type="button" data-jl-seat-view="separate" aria-pressed="true" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Ayrı</button>
+              <button type="button" data-jl-seat-view="merged" aria-pressed="false" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">Birleşik</button>
+            </div>
+          </div>
           <button id="simCoalitionLeaderBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold border border-slate-200/90 transition">
             1. Parti
           </button>
@@ -846,10 +877,10 @@
 
                 <!-- İttifak Vekil Hesabı Modu Seçici -->
                 <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100/90 border border-slate-200/90 text-[10.5px]">
-                  <button type="button" data-alliance-mode="thresholdOnly" class="alliance-mode-btn px-2 py-1 rounded-md font-semibold transition text-center">
+                  <button type="button" data-alliance-mode="thresholdOnly" class="alliance-mode-btn px-2 py-1 rounded-md font-bold transition text-center">
                     Sadece Baraj (2023)
                   </button>
-                  <button type="button" data-alliance-mode="allianceSeats" class="alliance-mode-btn px-2 py-1 rounded-md font-bold transition text-center">
+                  <button type="button" data-alliance-mode="allianceSeats" class="alliance-mode-btn px-2 py-1 rounded-md font-semibold transition text-center">
                     İttifak Bazlı Vekil
                   </button>
                 </div>
@@ -1012,7 +1043,7 @@
               <div class="space-y-2.5 pt-2.5 mt-2.5 border-t border-slate-200/70">
                 <div class="flex items-center justify-between gap-1.5">
                   <span class="text-[10px] text-slate-600 leading-snug flex-1">
-                    Parti, bölge ve ilçe kademesini ayrı seçin; kurallar dengeleme öncesi uygulanıp ardından dengelenir.
+                    Parti için bölge/kademe, tekil il veya tekil ilçe seçin; kurallar dengeleme öncesi uygulanıp ardından dengelenir.
                   </span>
                   <div class="flex items-center gap-1 shrink-0">
                     <button id="simSwingResetBtn" type="button" class="px-2 py-1 rounded-md text-[10px] font-semibold bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200/90 transition">
@@ -1022,6 +1053,10 @@
                       + Kural
                     </button>
                   </div>
+                </div>
+
+                <div id="simDemoTierSummaryStrip" class="p-2 rounded-lg bg-slate-50/90 border border-slate-200/90 space-y-1.5">
+                  <!-- JS ile doldurulur -->
                 </div>
 
                 <div id="simSwingControlsContainer" class="space-y-2 max-h-[28rem] overflow-y-auto custom-scroll pr-0.5">
@@ -1112,6 +1147,26 @@
                     <!-- JS ile doldurulur -->
                   </select>
                 </div>
+
+                <div id="mapWinnerStyleWrap" class="inline-flex ui-segmented" title="Kazanan haritası renklendirme görünümü">
+                  <button type="button" data-winner-style="default" class="winner-style-btn px-2 py-1 rounded-md font-bold bg-slate-900 text-white transition">
+                    Varsayılan
+                  </button>
+                  <button type="button" data-winner-style="solid" class="winner-style-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">
+                    Klasik
+                  </button>
+                  <button type="button" data-winner-style="intensity" class="winner-style-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">
+                    Yoğunluk
+                  </button>
+                </div>
+
+                <div class="jl-seat-view-wrap hidden inline-flex items-center gap-1" title="Ortak liste içinden seçilen vekillerin gösterimi">
+                  <span class="text-[10px] font-bold text-fuchsia-900">OL:</span>
+                  <div class="inline-flex ui-segmented text-[10.5px]">
+                    <button type="button" data-jl-seat-view="separate" aria-pressed="true" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Ayrı</button>
+                    <button type="button" data-jl-seat-view="merged" aria-pressed="false" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">Birleşik</button>
+                  </div>
+                </div>
               </div>
 
               <div id="presMapModeControls" class="hidden inline-flex flex-wrap items-center gap-1.5">
@@ -1132,6 +1187,18 @@
                   <select id="presMapCandSelect" aria-label="Haritada gösterilecek CB adayı" class="bg-transparent py-0.5 font-bold text-slate-800 focus:outline-none cursor-pointer">
                     <!-- JS ile doldurulur -->
                   </select>
+                </div>
+
+                <div id="presMapWinnerStyleWrap" class="inline-flex ui-segmented" title="CB kazanan haritası renklendirme görünümü">
+                  <button type="button" data-pres-winner-style="default" class="pres-winner-style-btn px-2 py-1 rounded-md font-bold bg-violet-700 text-white shadow-xs transition">
+                    Varsayılan
+                  </button>
+                  <button type="button" data-pres-winner-style="solid" class="pres-winner-style-btn px-2 py-1 rounded-md font-semibold text-violet-900 hover:bg-violet-100 transition">
+                    Klasik
+                  </button>
+                  <button type="button" data-pres-winner-style="intensity" class="pres-winner-style-btn px-2 py-1 rounded-md font-semibold text-violet-900 hover:bg-violet-100 transition">
+                    Yoğunluk
+                  </button>
                 </div>
               </div>
 
@@ -1183,9 +1250,9 @@
               <div class="space-y-2 pb-2 border-b border-slate-200/80">
                 <div class="flex items-start justify-between gap-2">
                   <div class="flex items-center gap-2 min-w-0">
-                    <span id="sidePanelBadge" class="w-8 h-8 rounded-[10px] bg-slate-900 text-white font-black text-xs flex items-center justify-center tabular-nums shrink-0">34</span>
+                    <span id="sidePanelBadge" class="w-8 h-8 rounded-[10px] bg-slate-900 text-white font-black text-xs flex items-center justify-center tabular-nums shrink-0">TR</span>
                     <div class="min-w-0">
-                      <h3 id="sidePanelTitle" class="text-sm font-extrabold text-slate-900 leading-tight truncate">İstanbul</h3>
+                      <h3 id="sidePanelTitle" class="text-sm font-extrabold text-slate-900 leading-tight truncate">Türkiye Geneli</h3>
                       <p id="sidePanelMeta" class="text-[10.5px] text-slate-500 tabular-nums truncate">—</p>
                     </div>
                   </div>
@@ -1193,9 +1260,9 @@
                     id="sidePanelBackToProvinceBtn"
                     type="button"
                     class="hidden shrink-0 px-2 py-1 rounded-lg text-[10px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition"
-                    title="İl geneli sonuçlarına dön"
+                    title="Geri dön"
                   >
-                    ← İl Geneli
+                    ← Tüm Türkiye
                   </button>
                 </div>
 
@@ -1248,6 +1315,11 @@
                 <!-- JS ile doldurulur -->
               </div>
             </div>
+          </div>
+
+          <!-- Kazanan Yoğunluk Renk Skalası (Sadece Kazanan -> Yoğunluk modunda görünür) -->
+          <div id="mapWinnerLegendBar" class="hidden mt-2.5 px-3 py-2.5 ui-strip text-[11px] text-slate-800 space-y-2 tabular-nums">
+            <!-- JS ile doldurulur -->
           </div>
 
           <!-- Tek Parti Oy Dağılımı Renk Skalası & Hızlı Seçici (Sadece Tek Parti modunda görünür) -->
@@ -1315,9 +1387,9 @@
         <div class="ui-card p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
             <div class="flex items-center gap-2.5">
-              <span id="detailPlateBadge" class="w-8 h-8 rounded-[10px] bg-slate-900 text-white font-black text-xs flex items-center justify-center tabular-nums">34</span>
+              <span id="detailPlateBadge" class="w-8 h-8 rounded-[10px] bg-slate-900 text-white font-black text-xs flex items-center justify-center tabular-nums">TR</span>
               <div>
-                <h3 id="detailProvinceTitle" class="text-sm sm:text-base font-extrabold text-slate-900 leading-tight">İstanbul · Hesaplama Kanıtı</h3>
+                <h3 id="detailProvinceTitle" class="text-sm sm:text-base font-extrabold text-slate-900 leading-tight">Türkiye Geneli · Hesaplama Özeti</h3>
                 <p id="detailProvinceMeta" class="text-[11px] text-slate-500 tabular-nums">—</p>
               </div>
             </div>
@@ -1440,6 +1512,13 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2 text-xs">
+          <div class="jl-seat-view-wrap hidden inline-flex items-center gap-1" title="Ortak liste içinden seçilen vekillerin gösterimi">
+            <span class="text-[10px] font-bold text-fuchsia-900">Ortak Liste:</span>
+            <div class="inline-flex ui-segmented text-[10.5px]">
+              <button type="button" data-jl-seat-view="separate" aria-pressed="true" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Ayrı</button>
+              <button type="button" data-jl-seat-view="merged" aria-pressed="false" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">Birleşik</button>
+            </div>
+          </div>
           <div id="provTableEntitySwitchWrap" class="ui-segmented inline-flex text-[11px] font-bold">
             <button type="button" data-sim-table-entity="party" class="sim-table-entity-btn px-2.5 py-1 rounded-[7px] transition">Parti</button>
             <button type="button" data-sim-table-entity="alliance" class="sim-table-entity-btn px-2.5 py-1 rounded-[7px] transition">İttifak</button>
@@ -1547,7 +1626,7 @@
   <!-- Harita Hover Tooltip -->
   <div
     id="mapTooltip"
-    class="fixed z-50 pointer-events-none hidden w-64 bg-slate-900/90 backdrop-blur-md text-white rounded-xl p-3 shadow-xl border border-slate-600/50 text-xs"
+    class="fixed z-[70] pointer-events-none hidden w-64 bg-slate-900/90 backdrop-blur-md text-white rounded-xl p-3 shadow-xl border border-slate-600/50 text-xs"
   ></div>
 
   <!-- Ulusal Ortak Liste 87 Seçim Çevresi Dağıtım Önizleme / Kanıt Modalı -->
@@ -1572,26 +1651,78 @@
   </div>
 
 
+  <!-- İlçe Demografi Kategorileri (Metropol / Şehir / Küçük Şehir / Karma / Kırsal) Düzenleme Modalı -->
+  <div id="demoTierEditorModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center">
+    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-6xl h-[90vh] max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 shrink-0">
+        <div class="min-w-0 flex-1">
+          <h3 class="text-sm font-extrabold text-slate-900 truncate flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span>
+            <span>İlçe Demografi Kategorileri (973 İlçe)</span>
+          </h3>
+          <p class="text-[11px] text-slate-600 truncate">
+            Metropol, Şehir, Küçük Şehir, Karma ve Kırsal kademelerindeki ilçeleri liste veya harita üzerinde görüntüleyip değiştirin.
+          </p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Kategori görünümü">
+            <button
+              type="button"
+              data-dt-modal-view="list"
+              class="px-2.5 py-1 rounded-md font-bold transition"
+            >
+              Liste
+            </button>
+            <button
+              type="button"
+              data-dt-modal-view="map"
+              class="px-2.5 py-1 rounded-md font-bold transition"
+            >
+              Harita
+            </button>
+          </div>
+          <button id="closeDemoTierModalBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition shrink-0">
+            Kapat ✕
+          </button>
+        </div>
+      </div>
+      <div id="demoTierModalBody" class="p-4 flex-1 min-h-0 flex flex-col gap-3 text-xs overflow-hidden">
+        <!-- JS ile doldurulur -->
+      </div>
+      <div class="px-4 py-2.5 border-t border-slate-200/80 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span id="demoTierModalFooterStatus" class="text-slate-600 font-semibold tabular-nums">—</span>
+        <div class="flex items-center gap-1.5">
+          <button id="demoTierModalCancelBtn" type="button" class="px-3 py-1.5 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition">
+            Kapat
+          </button>
+          <button id="demoTierModalApplyBtn" type="button" class="px-3 py-1.5 rounded-lg font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 shadow-xs transition">
+            ▶ Uygula &amp; Simüle Et
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================================================================== -->
   <!-- 3. SİMÜLASYON MODÜLLERİ (BAĞIMLILIK SIRASIYLA)                        -->
   <!-- ===================================================================== -->
   <script src="js/data.js?v=11.16"></script>
-  <script src="js/presidential.js?v=11.11"></script>
+  <script src="js/presidential.js?v=11.12"></script>
   <script src="js/turkey-districts-data.js?v=11.16"></script>
   <script src="js/calc-bases-data.js?v=11.21"></script>
-  <script src="js/state.js?v=11.37"></script>
+  <script src="js/state.js?v=11.53"></script>
   <script src="js/math.js?v=11.9"></script>
-  <script src="js/engine.js?v=11.43"></script>
+  <script src="js/engine.js?v=11.52"></script>
   <script src="js/mc-setup.js?v=1.3"></script>
   <script src="js/mc-kernel.js?v=1.1"></script>
   <script src="js/mc-acc.js?v=1.2"></script>
-  <script src="js/montecarlo.js?v=1.4"></script>
-  <script src="js/mc-map.js?v=1.7"></script>
-  <script src="js/mc-ui.js?v=1.5"></script>
+  <script src="js/montecarlo.js?v=1.5"></script>
+  <script src="js/mc-map.js?v=1.8"></script>
+  <script src="js/mc-ui.js?v=1.6"></script>
   <script src="js/turkey-map-data.js?v=11.1"></script>
-  <script src="js/map.js?v=11.14"></script>
-  <script src="js/ui.js?v=11.61"></script>
-  <script src="js/election-night.js?v=1.6"></script>
-  <script src="js/main.js?v=11.46"></script>
+  <script src="js/map.js?v=11.24"></script>
+  <script src="js/ui.js?v=11.78"></script>
+  <script src="js/election-night.js?v=1.10"></script>
+  <script src="js/main.js?v=11.62"></script>
 </body>
 </html>

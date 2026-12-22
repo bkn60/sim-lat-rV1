@@ -454,6 +454,88 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
   const bAcc = acc.blocks;
   const B = bAcc ? bAcc.B : blocks.length;
 
+  const qFromSorted = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))))];
+  const statsFromFloatArr = (arr) => {
+    const m = arr.length;
+    if (m === 0) return { mean: 0, sd: 0, min: 0, max: 0, p5: 0, p10: 0, p25: 0, p50: 0, p75: 0, p90: 0, p95: 0 };
+    let sum = 0;
+    let sumSq = 0;
+    for (let i = 0; i < m; i++) {
+      const v = arr[i];
+      sum += v;
+      sumSq += v * v;
+    }
+    const mean = sum / m;
+    const sd = Math.sqrt(Math.max(0, sumSq / m - mean * mean));
+    const sorted = Float64Array.from(arr).sort((a, b) => a - b);
+    return {
+      mean,
+      sd,
+      min: sorted[0],
+      max: sorted[m - 1],
+      p5: qFromSorted(sorted, 0.05),
+      p10: qFromSorted(sorted, 0.1),
+      p25: qFromSorted(sorted, 0.25),
+      p50: qFromSorted(sorted, 0.5),
+      p75: qFromSorted(sorted, 0.75),
+      p90: qFromSorted(sorted, 0.9),
+      p95: qFromSorted(sorted, 0.95),
+    };
+  };
+
+  let nationalBlockStats = null;
+  if (B > 0 && N > 0) {
+    const allianceById = Object.fromEntries(alliances.map((a) => [a.id, a]));
+    const firstVoteCounts = new Uint32Array(B);
+    const firstSeatCounts = new Uint32Array(B);
+    const bVotesPerDraw = Array.from({ length: B }, () => new Float64Array(N));
+    const bSeatsPerDraw = Array.from({ length: B }, () => new Float64Array(N));
+    const bMaj301Counts = new Uint32Array(B);
+    const bMaj360Counts = new Uint32Array(B);
+
+    for (let i = 0; i < N; i++) {
+      const baseOff = i * P;
+      let bestV = -1;
+      let bestVIdx = 0;
+      let bestS = -1;
+      let bestSIdx = 0;
+      for (let b = 0; b < B; b++) {
+        const mems = blocks[b].memberIndices || [];
+        let vs = 0;
+        let ss = 0;
+        for (let k = 0; k < mems.length; k++) {
+          const m = mems[k];
+          vs += acc.natVoteArr[baseOff + m];
+          ss += acc.natSeatArr[baseOff + m];
+        }
+        bVotesPerDraw[b][i] = vs;
+        bSeatsPerDraw[b][i] = ss;
+        if (vs > bestV) { bestV = vs; bestVIdx = b; }
+        if (ss > bestS) { bestS = ss; bestSIdx = b; }
+        if (ss >= 301) bMaj301Counts[b]++;
+        if (ss >= 360) bMaj360Counts[b]++;
+      }
+      firstVoteCounts[bestVIdx]++;
+      firstSeatCounts[bestSIdx]++;
+    }
+
+    nationalBlockStats = blocks.map((b, bIdx) => {
+      const matchedAll = b.isAlliance ? allianceById[b.id] : null;
+      const matchedParty = !b.isAlliance && b.partyIdx >= 0 ? parties[b.partyIdx] : null;
+      return {
+        idx: bIdx,
+        id: b.id,
+        voteStats: matchedAll ? matchedAll.voteStats : matchedParty ? matchedParty.voteStats : statsFromFloatArr(bVotesPerDraw[bIdx]),
+        seatStats: matchedAll ? matchedAll.seatStats : matchedParty ? matchedParty.seatStats : statsFromFloatArr(bSeatsPerDraw[bIdx]),
+        firstVoteProb: pct(firstVoteCounts[bIdx]),
+        firstSeatProb: pct(firstSeatCounts[bIdx]),
+        passThresholdProb: matchedAll ? matchedAll.passThresholdProb : matchedParty ? matchedParty.passThresholdProb : 100,
+        maj301Prob: pct(bMaj301Counts[bIdx]),
+        maj360Prob: pct(bMaj360Counts[bIdx]),
+      };
+    });
+  }
+
   const repMean = acc.repVoteSum / N;
   const repSd = Math.sqrt(Math.max(0, acc.repVoteSumSq / N - repMean * repMean));
 
@@ -1169,6 +1251,7 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
     parties,
     alliances,
     blocks,
+    nationalBlockStats,
     presidential,
     provinces,
     constituencies,
@@ -1253,6 +1336,16 @@ function buildMcNationalHistogram(results, kind, idx, metric) {
     const src = metric === 'seats' ? acc.allSeatArr : acc.allVoteArr;
     integerMode = metric === 'seats';
     for (let i = 0; i < N; i++) vals[i] = src[i * acc.A + idx];
+  } else if (kind === 'block' && Array.isArray(results.blocks)) {
+    const src = metric === 'seats' ? acc.natSeatArr : acc.natVoteArr;
+    const mems = results.blocks[idx]?.memberIndices || [];
+    integerMode = metric === 'seats';
+    for (let i = 0; i < N; i++) {
+      let s = 0;
+      const off = i * acc.P;
+      for (let k = 0; k < mems.length; k++) s += src[off + mems[k]];
+      vals[i] = s;
+    }
   } else if (kind === 'pres' && acc.pres) {
     for (let i = 0; i < N; i++) vals[i] = acc.pres.r1NatVoteArr[i * acc.pres.C + idx];
   }
