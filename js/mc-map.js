@@ -21,7 +21,25 @@ const mcMapRuntime = {
   districtsBuilt: false,
   initialized: false,
   shellBuilt: false,
+  lastLayerKey: null,
+  lastModeSig: null,
+  lastResultsRef: null,
 };
+
+function mcTriggerFade(elOrSel, className = 'map-layer-fade') {
+  if (typeof triggerMapFade === 'function') {
+    triggerMapFade(elOrSel, className);
+    return;
+  }
+  if (!elOrSel) return;
+  const el = typeof elOrSel.node === 'function' ? elOrSel.node() : elOrSel;
+  if (!el || !el.classList) return;
+  el.classList.remove('map-layer-fade', 'map-data-fade', 'map-stage-enter');
+  if (typeof el.getBoundingClientRect === 'function') {
+    void el.getBoundingClientRect();
+  }
+  el.classList.add(className);
+}
 
 function getMcPartyShade(hexColor, t) {
   const c = d3.color(hexColor || '#4f46e5');
@@ -90,10 +108,10 @@ function ensureMcMapShell(slotEl) {
           <select id="mcMapPartySel" class="hidden px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
           <select id="mcMapCandSel" class="hidden px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
 
-          <div class="inline-flex items-center border border-slate-200/90 rounded-lg bg-white overflow-hidden">
-            <button type="button" id="mcMapZoomInBtn" title="Yakınlaş" class="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 border-r border-slate-200/80">+</button>
-            <button type="button" id="mcMapZoomOutBtn" title="Uzaklaş" class="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 border-r border-slate-200/80">−</button>
-            <button type="button" id="mcMapZoomResetBtn" title="Haritayı Sıfırla" class="px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Sıfırla</button>
+          <div class="map-glass-control inline-flex items-center rounded-lg overflow-hidden">
+            <button type="button" id="mcMapZoomInBtn" title="Yakınlaş" class="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-white/70 border-r border-slate-200/80 transition">+</button>
+            <button type="button" id="mcMapZoomOutBtn" title="Uzaklaş" class="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-white/70 border-r border-slate-200/80 transition">−</button>
+            <button type="button" id="mcMapZoomResetBtn" title="Haritayı Sıfırla" class="px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-white/70 transition">Sıfırla</button>
           </div>
 
           <button type="button" id="mcMapToggleCollapseBtn" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 transition">
@@ -104,13 +122,13 @@ function ensureMcMapShell(slotEl) {
 
       <div id="mcMapCanvasWrap" class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <div class="xl:col-span-7 space-y-2.5">
-          <div class="relative bg-slate-50/75 border border-slate-200/85 rounded-xl overflow-hidden">
-            <svg id="mcTurkeyMapSvg" class="w-full h-auto max-h-[460px] block select-none cursor-grab active:cursor-grabbing"></svg>
+          <div class="map-stage-light relative border border-slate-200/90 rounded-xl overflow-hidden">
+            <svg id="mcTurkeyMapSvg" class="map-svg-elevated w-full h-auto max-h-[460px] block select-none cursor-grab active:cursor-grabbing"></svg>
           </div>
           <div id="mcMapLegend" class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-0.5"></div>
         </div>
 
-        <div id="mcMapSidePanel" class="xl:col-span-5 bg-white border border-slate-200/90 rounded-xl p-3.5 space-y-3"></div>
+        <div id="mcMapSidePanel" class="xl:col-span-5 ui-inner-card p-3.5 space-y-3"></div>
       </div>
 
       <div id="mcMapBottomSection" class="hidden pt-3 border-t border-slate-200/80"></div>
@@ -2679,6 +2697,30 @@ function updateMcMapPanel(shouldZoom = false) {
       mcMapRuntime.focusedDistrictsG.style('display', 'none');
       mcMapRuntime.focusedDistrictLabelsG.style('display', 'none');
       mcMapRuntime.focusedDistrictLabelsG.selectAll('*').remove();
+    }
+  }
+
+  // Yumuşak geçiş fade efekti: katman değişimi vs mod / simülasyon güncellemesi
+  const mcNextLayerKey = isDist ? 'district' : zoomedPid && hasDists ? `focused:${zoomedPid}` : 'province';
+  const mcNextModeSig = `${mode}|${mcUiState.mapElection || 'mv'}|${mcUiState.mapPartyIdx}|${mcUiState.mapCandIdx}`;
+  const mcIsFirst = mcMapRuntime.lastLayerKey === null;
+  const mcLayerChanged = !mcIsFirst && mcMapRuntime.lastLayerKey !== mcNextLayerKey;
+  const mcModeChanged = !mcIsFirst && mcMapRuntime.lastModeSig !== mcNextModeSig;
+  const mcResultsChanged = !mcIsFirst && mcMapRuntime.lastResultsRef !== results;
+  mcMapRuntime.lastLayerKey = mcNextLayerKey;
+  mcMapRuntime.lastModeSig = mcNextModeSig;
+  mcMapRuntime.lastResultsRef = results;
+
+  if (mcLayerChanged || mcModeChanged || mcResultsChanged) {
+    const cls = mcLayerChanged ? 'map-layer-fade' : 'map-data-fade';
+    if (mcNextLayerKey === 'district') {
+      mcTriggerFade(mcMapRuntime.districtsG, cls);
+      if (mcLayerChanged) mcTriggerFade(mcMapRuntime.bordersG, cls);
+    } else if (mcNextLayerKey.startsWith('focused:')) {
+      mcTriggerFade(mcMapRuntime.focusedDistrictsG, cls);
+      if (mcLayerChanged) mcTriggerFade(mcMapRuntime.provincesG, 'map-data-fade');
+    } else {
+      mcTriggerFade(mcMapRuntime.provincesG, cls);
     }
   }
 

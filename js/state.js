@@ -51,6 +51,7 @@ const state = {
   presRunoffOpen: false,      // CB 2. tur dağıtım matrisi isteğe bağlı açılır/kapanır
   presMapMode: 'winner',      // 'winner' | 'candidate' | 'region' | 'turnout'
   presMapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity' (CB Kazanan alt görünümleri)
+  presMapIntensityScale: { mode: 'auto', min: null, max: null, curve: 'linear' }, // CB yoğunluk haritaları özel skala ayarları
   presMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
   presDistMapMode: 'winner',  // 'winner' | 'candidate'
   presDistMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
@@ -113,8 +114,9 @@ const state = {
   mcIpfEnabled: true,       // Monte Carlo olasılık analizi IPF (RAS) ulusal dengeleme
   simSeed: 20230514,      // Deterministik PRNG tohumu
   drawCount: 0,
-  mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'region' | 'turnout'
+  mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'region' | 'turnout' | 'parliament'
   mapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity' (Kazanan modu alt görünümleri)
+  mapIntensityScale: { mode: 'auto', min: null, max: null, curve: 'linear' }, // TBMM yoğunluk haritaları özel skala ayarları
   mapPartyId: 'akp',      // Tek parti / oy değişimi ana haritada seçili parti
   mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
   mapRegionFocus: 'all',  // 'all' | coğrafi bölge adı (Bölgesel Bakış odak filtresi)
@@ -127,6 +129,8 @@ const state = {
   tableFilter: 'all',
   tableEntityMode: 'party', // 'party' | 'alliance'
   parliamentDiagramMode: 'party', // 'party' | 'alliance' (TBMM yarım daire diyagramı)
+  parliamentDiagramOrderMode: 'seats', // 'seats' (koltuk sayısına göre) | 'custom' (özel sol->sağ parti sırası)
+  parliamentDiagramPartyOrder: [], // Özel sıralamada parti id listesi (soldan sağa)
   baseSeats: null,
   sim: null,
   simHasRun: false, // Simüle Et'e en az bir kez basıldı mı
@@ -141,6 +145,7 @@ const state = {
     alliances: false,
     baseMerge: false,
     jointLists: false,
+    diagramOrder: false,
   },
   simSwingRules: [],          // [{ id, partyId, scope?: 'regionDemo' | 'province' | 'district', regions: [...], tiers: [...], provinceId?: number|null, districtId?: string|null, excludedProvinceIds?: number[], includedProvinceIds?: number[], excludedDistrictIds?: string[], includedDistrictIds?: string[], delta: 0, enabled: true }]
   simDemoTierOverrides: {},   // { [districtId]: 'metropol' | 'sehir' | 'kucukSehir' | 'karma' | 'kirsal' }

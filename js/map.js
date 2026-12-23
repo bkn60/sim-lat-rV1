@@ -21,7 +21,24 @@ const mapRuntime = {
   focusedProvId: null,
   nationalDistrictsBuilt: false,
   initialized: false,
+  lastLayerKey: null,
+  lastModeSig: null,
+  lastSimRef: null,
 };
+
+/**
+ * Harita katmanı, görünüm veya simülasyon güncellemelerinde yumuşak fade animasyonunu yeniden tetikler.
+ */
+function triggerMapFade(elOrSel, className = 'map-layer-fade') {
+  if (!elOrSel) return;
+  const el = typeof elOrSel.node === 'function' ? elOrSel.node() : elOrSel;
+  if (!el || !el.classList) return;
+  el.classList.remove('map-layer-fade', 'map-data-fade', 'map-stage-enter');
+  if (typeof el.getBoundingClientRect === 'function') {
+    void el.getBoundingClientRect();
+  }
+  el.classList.add(className);
+}
 
 // Türkçe karakter normalize yardımcısı (Tablo araması ve eşleştirmeler için)
 function normalizeTrName(str) {
@@ -40,13 +57,77 @@ function normalizeTrName(str) {
 /*************************************************************************
  * 7B. TEK PARTİ OY DAĞILIMI (CHOROPLETH) RENK SKALASI VE İSTATİSTİKLERİ
  *************************************************************************/
-function buildPartyColorScale(partyColor, minVal, maxVal) {
+const INTENSITY_CURVE_GAMMA = { soft: 0.65, linear: 1, strong: 1.6 };
+
+function normalizeIntensityScaleConfig(cfg) {
+  const mode = cfg?.mode === 'custom' ? 'custom' : 'auto';
+  const curve = cfg?.curve === 'soft' || cfg?.curve === 'strong' ? cfg.curve : 'linear';
+  const minRaw = cfg?.min !== null && cfg?.min !== undefined && cfg?.min !== '' ? Number(cfg.min) : null;
+  const maxRaw = cfg?.max !== null && cfg?.max !== undefined && cfg?.max !== '' ? Number(cfg.max) : null;
+  const min = minRaw !== null && Number.isFinite(minRaw) ? Math.max(0, Math.min(100, minRaw)) : null;
+  const max = maxRaw !== null && Number.isFinite(maxRaw) ? Math.max(0, Math.min(100, maxRaw)) : null;
+  return { mode, min, max, curve, gamma: INTENSITY_CURVE_GAMMA[curve] };
+}
+
+function resolveIntensityScaleBounds(autoMin, autoMax, cfg) {
+  const autoMinVal = Number.isFinite(Number(autoMin)) ? Number(autoMin) : 0;
+  const autoMaxVal = Number.isFinite(Number(autoMax)) ? Number(autoMax) : 0;
+  const norm = normalizeIntensityScaleConfig(cfg);
+  let minVal = autoMinVal;
+  let maxVal = autoMaxVal;
+  if (norm.mode === 'custom') {
+    if (norm.min !== null) minVal = norm.min;
+    if (norm.max !== null) maxVal = norm.max;
+    if (maxVal < minVal + 0.05) {
+      if (minVal + 0.1 <= 100) maxVal = minVal + 0.1;
+      else minVal = Math.max(0, maxVal - 0.1);
+    }
+  }
+  const isCustom = norm.mode === 'custom' || norm.curve !== 'linear';
+  return {
+    minVal,
+    maxVal,
+    autoMinVal,
+    autoMaxVal,
+    mode: norm.mode,
+    curve: norm.curve,
+    gamma: norm.gamma,
+    isCustom,
+  };
+}
+
+function buildCurvedGradientCss(interpFn, gamma = 1, stops = [0, 0.25, 0.5, 0.75, 1]) {
+  const g = Number.isFinite(Number(gamma)) && Number(gamma) > 0 ? Number(gamma) : 1;
+  const parts = stops.map((s) => `${interpFn(Math.pow(s, g))} ${Math.round(s * 100)}%`);
+  return `linear-gradient(90deg, ${parts.join(', ')})`;
+}
+
+function buildNeutralIntensityGradient(gamma = 1) {
+  const interp = d3.interpolateRgbBasis(['#f8fafc', '#cbd5e1', '#64748b', '#0f172a']);
+  return buildCurvedGradientCss((u) => interp(u), gamma);
+}
+
+function getMainMapIntensityScaleConfig(isPres) {
+  if (typeof state === 'undefined' || !state) return null;
+  return isPres ? state.presMapIntensityScale : state.mapIntensityScale;
+}
+
+function buildPartyColorScale(partyColor, minVal, maxVal, gammaOrOpts) {
   const baseHex = partyColor || '#334155';
   const parsed = d3.color(baseHex);
   const darkHex = parsed ? parsed.darker(0.65).formatHex() : baseHex;
   const lightHex = d3.interpolateRgb('#f8fafc', baseHex)(0.18);
   const interp = d3.interpolateRgbBasis(['#f8fafc', lightHex, baseHex, darkHex]);
-  const gradientCss = `linear-gradient(90deg, #f8fafc 0%, ${lightHex} 22%, ${baseHex} 68%, ${darkHex} 100%)`;
+  const rawGamma =
+    typeof gammaOrOpts === 'number'
+      ? gammaOrOpts
+      : gammaOrOpts && typeof gammaOrOpts === 'object'
+        ? gammaOrOpts.gamma ?? INTENSITY_CURVE_GAMMA[gammaOrOpts.curve]
+        : 1;
+  const gamma = Number.isFinite(Number(rawGamma)) && Number(rawGamma) > 0 ? Number(rawGamma) : 1;
+  const gradientCss = Math.abs(gamma - 1) < 1e-4
+    ? `linear-gradient(90deg, #f8fafc 0%, ${lightHex} 22%, ${baseHex} 68%, ${darkHex} 100%)`
+    : buildCurvedGradientCss((u) => interp(0.06 + u * 0.94), gamma);
 
   const span = maxVal - minVal;
   const colorFor = (val) => {
@@ -57,11 +138,12 @@ function buildPartyColorScale(partyColor, minVal, maxVal) {
       const uniformT = Math.min(0.82, Math.max(0.24, v / 55));
       return interp(uniformT);
     }
-    const t = Math.max(0, Math.min(1, (v - minVal) / span));
+    const rawT = Math.max(0, Math.min(1, (v - minVal) / span));
+    const t = Math.abs(gamma - 1) < 1e-4 ? rawT : Math.pow(rawT, gamma);
     return interp(0.06 + t * 0.94);
   };
 
-  return { colorFor, gradientCss, minVal, maxVal, isUniform: span < 0.05 };
+  return { colorFor, gradientCss, minVal, maxVal, gamma, isUniform: span < 0.05 };
 }
 
 function normalizeMapLevel(levelOrIsDist) {
@@ -138,25 +220,32 @@ function computeMainMapWinnerIntensityStats(sim, levelOrIsDist, activeRegionFocu
     maxVal = 0;
   }
 
+  const resolved = resolveIntensityScaleBounds(minVal, maxVal, getMainMapIntensityScaleConfig(false));
   const scaleCache = {};
   const colorFor = (partyId, val) => {
     const baseColor = PARTY_MAP[partyId]?.color || '#94a3b8';
     if (!scaleCache[partyId || '_default']) {
-      scaleCache[partyId || '_default'] = buildPartyColorScale(baseColor, minVal, maxVal);
+      scaleCache[partyId || '_default'] = buildPartyColorScale(baseColor, resolved.minVal, resolved.maxVal, resolved.gamma);
     }
     return scaleCache[partyId || '_default'].colorFor(val);
   };
 
   return {
-    minVal,
-    maxVal,
+    minVal: resolved.minVal,
+    maxVal: resolved.maxVal,
+    autoMinVal: resolved.autoMinVal,
+    autoMaxVal: resolved.autoMaxVal,
+    curve: resolved.curve,
+    gamma: resolved.gamma,
+    isCustom: resolved.isCustom,
+    gradientCss: buildNeutralIntensityGradient(resolved.gamma),
     minLabel,
     maxLabel,
     minPartyId,
     maxPartyId,
     totalCount,
     colorFor,
-    isUniform: maxVal - minVal < 0.05,
+    isUniform: resolved.maxVal - resolved.minVal < 0.05,
   };
 }
 
@@ -227,26 +316,33 @@ function computeMainMapPresWinnerIntensityStats(presSim, levelOrIsDist, activeRe
     maxVal = 0;
   }
 
+  const resolved = resolveIntensityScaleBounds(minVal, maxVal, getMainMapIntensityScaleConfig(true));
   const scaleCache = {};
   const colorFor = (candId, val) => {
     const baseColor = presSim?.candById?.[candId]?.color || '#94a3b8';
     const key = candId || '_default';
     if (!scaleCache[key]) {
-      scaleCache[key] = buildPartyColorScale(baseColor, minVal, maxVal);
+      scaleCache[key] = buildPartyColorScale(baseColor, resolved.minVal, resolved.maxVal, resolved.gamma);
     }
     return scaleCache[key].colorFor(val);
   };
 
   return {
-    minVal,
-    maxVal,
+    minVal: resolved.minVal,
+    maxVal: resolved.maxVal,
+    autoMinVal: resolved.autoMinVal,
+    autoMaxVal: resolved.autoMaxVal,
+    curve: resolved.curve,
+    gamma: resolved.gamma,
+    isCustom: resolved.isCustom,
+    gradientCss: buildNeutralIntensityGradient(resolved.gamma),
     minLabel,
     maxLabel,
     minCandId,
     maxCandId,
     totalCount,
     colorFor,
-    isUniform: maxVal - minVal < 0.05,
+    isUniform: resolved.maxVal - resolved.minVal < 0.05,
   };
 }
 
@@ -1306,6 +1402,7 @@ function buildNationalDistrictsLayerIfNeeded() {
 
 function updateMapVisualsBase() {
   if (!mapRuntime.initialized || !state.sim) return;
+  if (state.electionView !== 'presidential' && state.mapMode === 'parliament') return;
   const sim = state.sim;
   const isDistrictLevel = state.mapLevel === 'district';
   const zoomedPid = !isDistrictLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
@@ -1427,8 +1524,11 @@ function updateMapVisualsBase() {
     const activeCandId = presSim.candById[state.presMapCandId] ? state.presMapCandId : presSim.candIds[0];
     if (state.presMapCandId !== activeCandId) state.presMapCandId = activeCandId;
     const presStats = isSingleCand ? computeMainMapPresStats(presSim, activeCandId, presStatsLevel) : null;
-    const presScale = isSingleCand
-      ? buildPartyColorScale(presStats.cand.color, presStats.minVal, presStats.maxVal)
+    const presResolvedScale = isSingleCand
+      ? resolveIntensityScaleBounds(presStats.minVal, presStats.maxVal, getMainMapIntensityScaleConfig(true))
+      : null;
+    const presScale = isSingleCand && presResolvedScale
+      ? buildPartyColorScale(presStats.cand.color, presResolvedScale.minVal, presResolvedScale.maxVal, presResolvedScale.gamma)
       : null;
     const isPresWinnerMode = state.presMapMode === 'winner';
     const presWinnerStyle =
@@ -1535,8 +1635,8 @@ function updateMapVisualsBase() {
         if (isPresRegionMode) {
           badge.textContent = `973 İlçe · CB (${roundTag}) · Bölgesel Bakış: ${presRegionFocus}${styleSfx}`;
         } else {
-          badge.textContent = isSingleCand
-            ? `973 İlçe · CB (${roundTag}) · ${presStats.cand.name} (%${presStats.minVal.toFixed(1)} – %${presStats.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`
+          badge.textContent = isSingleCand && presScale
+            ? `973 İlçe · CB (${roundTag}) · ${presStats.cand.name} (%${presScale.minVal.toFixed(1)} – %${presScale.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`
             : `973 İlçe · Cumhurbaşkanlığı ${roundTag} Kazanan${styleSfx} · Yakınlaştırma: Fare Tekerleği`;
         }
       }
@@ -1580,8 +1680,8 @@ function updateMapVisualsBase() {
         const styleSfx = isPresWinnerIntensity && presWinnerIntensityStats
           ? ` · Yoğunluk (%${presWinnerIntensityStats.minVal.toFixed(1)} – %${presWinnerIntensityStats.maxVal.toFixed(1)})`
           : isPresWinnerSolid ? ' · Klasik' : '';
-        badge.textContent = isSingleCand && presStats
-          ? `7 Bölge · CB (${roundTag}) · ${presStats.cand.name} (%${presStats.minVal.toFixed(1)} – %${presStats.maxVal.toFixed(1)}) · İller için tıklayın`
+        badge.textContent = isSingleCand && presScale
+          ? `7 Bölge · CB (${roundTag}) · ${presStats.cand.name} (%${presScale.minVal.toFixed(1)} – %${presScale.maxVal.toFixed(1)}) · İller için tıklayın`
           : `7 Bölge · CB (${roundTag}) Kazanan${styleSfx} · İller için tıklayın`;
       }
     } else {
@@ -1707,8 +1807,8 @@ function updateMapVisualsBase() {
           const pCnt = presRegionStats?.byId?.[presRegionFocus]?.provCount || 0;
           badge.textContent = `${presRegionFocus} (${pCnt} İl) · CB (${roundTag})${styleSfx} · İlçeleri görmek için ile tıklayın`;
         } else {
-          badge.textContent = isSingleCand
-            ? `81 İl · CB (${roundTag}) · ${presStats.cand.name} (%${presStats.minVal.toFixed(1)} – %${presStats.maxVal.toFixed(1)})`
+          badge.textContent = isSingleCand && presScale
+            ? `81 İl · CB (${roundTag}) · ${presStats.cand.name} (%${presScale.minVal.toFixed(1)} – %${presScale.maxVal.toFixed(1)})`
             : `81 İl · Cumhurbaşkanlığı ${roundTag} Kazanan${styleSfx} · İlçeler için tıklayın`;
         }
       }
@@ -1802,8 +1902,12 @@ function updateMapVisualsBase() {
   const activeList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
   const activePartyId = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
   const partyStats = isPartyMode ? computeMainMapPartyStats(sim, activePartyId, statsLevel) : null;
-  const partyScale = isPartyMode
-    ? buildPartyColorScale(partyStats.party.color, partyStats.minVal, partyStats.maxVal)
+  const mvScaleCfg = getMainMapIntensityScaleConfig(false);
+  const partyResolvedScale = isPartyMode
+    ? resolveIntensityScaleBounds(partyStats.minVal, partyStats.maxVal, mvScaleCfg)
+    : null;
+  const partyScale = isPartyMode && partyResolvedScale
+    ? buildPartyColorScale(partyStats.party.color, partyResolvedScale.minVal, partyResolvedScale.maxVal, partyResolvedScale.gamma)
     : null;
   const deltaStats = isPartyDeltaMode ? computeMainMapPartyDeltaStats(sim, activePartyId, statsLevel) : null;
   const deltaScale = isPartyDeltaMode
@@ -1816,9 +1920,13 @@ function updateMapVisualsBase() {
   if (isAllianceMode && allianceStats && state.mapAllianceFocusId !== allianceStats.focusId) {
     state.mapAllianceFocusId = allianceStats.focusId;
   }
-  const allianceScale =
+  const allianceResolvedScale =
     isAllianceMode && allianceStats?.focusBlock
-      ? buildPartyColorScale(allianceStats.focusBlock.color, allianceStats.minVal, allianceStats.maxVal)
+      ? resolveIntensityScaleBounds(allianceStats.minVal, allianceStats.maxVal, mvScaleCfg)
+      : null;
+  const allianceScale =
+    isAllianceMode && allianceStats?.focusBlock && allianceResolvedScale
+      ? buildPartyColorScale(allianceStats.focusBlock.color, allianceResolvedScale.minVal, allianceResolvedScale.maxVal, allianceResolvedScale.gamma)
       : null;
 
   const isWinnerMode = state.mapMode === 'winner';
@@ -1949,14 +2057,14 @@ function updateMapVisualsBase() {
       .raise();
 
     if (badge) {
-      if (isPartyMode) {
-        badge.textContent = `973 İlçe · ${partyStats.party.short} Oy Dağılımı (%${partyStats.minVal.toFixed(1)} – %${partyStats.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`;
+      if (isPartyMode && partyScale) {
+        badge.textContent = `973 İlçe · ${partyStats.party.short} Oy Dağılımı (%${partyScale.minVal.toFixed(1)} – %${partyScale.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`;
       } else if (isPartyDeltaMode) {
         const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
         badge.textContent = `973 İlçe · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan) · Yakınlaştırma: Fare Tekerleği`;
       } else if (isAllianceMode && allianceStats) {
-        badge.textContent = allianceStats.focusBlock
-          ? `973 İlçe · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceStats.minVal.toFixed(1)} – %${allianceStats.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`
+        badge.textContent = allianceStats.focusBlock && allianceScale
+          ? `973 İlçe · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`
           : `973 İlçe · İttifak Bazlı Kazanan Haritası · Yakınlaştırma: Fare Tekerleği`;
       } else if (isRegionMode) {
         const styleSfx = isWinnerIntensity && winnerIntensityStats
@@ -2034,14 +2142,14 @@ function updateMapVisualsBase() {
     });
 
     if (badge) {
-      if (isPartyMode && partyStats) {
-        badge.textContent = `7 Bölge · ${partyStats.party.short} Oy Dağılımı (%${partyStats.minVal.toFixed(1)} – %${partyStats.maxVal.toFixed(1)}) · İller için tıklayın`;
+      if (isPartyMode && partyStats && partyScale) {
+        badge.textContent = `7 Bölge · ${partyStats.party.short} Oy Dağılımı (%${partyScale.minVal.toFixed(1)} – %${partyScale.maxVal.toFixed(1)}) · İller için tıklayın`;
       } else if (isPartyDeltaMode && deltaStats) {
         const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
         badge.textContent = `7 Bölge · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan) · İller için tıklayın`;
       } else if (isAllianceMode && allianceStats) {
-        badge.textContent = allianceStats.focusBlock
-          ? `7 Bölge · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceStats.minVal.toFixed(1)} – %${allianceStats.maxVal.toFixed(1)}) · İller için tıklayın`
+        badge.textContent = allianceStats.focusBlock && allianceScale
+          ? `7 Bölge · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)}) · İller için tıklayın`
           : '7 Bölge · İttifak Bazlı Kazanan Haritası · İller için tıklayın';
       } else if (state.mapMode === 'flipped') {
         const flipCnt = (mvRegionStats?.list || []).filter((r) => r.flipped).length;
@@ -2321,14 +2429,14 @@ function updateMapVisualsBase() {
           ? ` · Yoğunluk (%${winnerIntensityStats.minVal.toFixed(1)} – %${winnerIntensityStats.maxVal.toFixed(1)})`
           : isWinnerSolid ? ' · Klasik' : '';
         badge.textContent = `${zp.plate} ${zp.name} (${dCnt} İlçe · ${srcTxt})${styleSfx} · Başka ile tıklayarak geçiş yapın`;
-      } else if (isPartyMode) {
-        badge.textContent = `81 İl · ${partyStats.party.short} Oy Dağılımı (%${partyStats.minVal.toFixed(1)} – %${partyStats.maxVal.toFixed(1)})`;
+      } else if (isPartyMode && partyScale) {
+        badge.textContent = `81 İl · ${partyStats.party.short} Oy Dağılımı (%${partyScale.minVal.toFixed(1)} – %${partyScale.maxVal.toFixed(1)})`;
       } else if (isPartyDeltaMode) {
         const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
         badge.textContent = `81 İl · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan)`;
       } else if (isAllianceMode && allianceStats) {
-        badge.textContent = allianceStats.focusBlock
-          ? `81 İl · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceStats.minVal.toFixed(1)} – %${allianceStats.maxVal.toFixed(1)})`
+        badge.textContent = allianceStats.focusBlock && allianceScale
+          ? `81 İl · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)})`
           : '81 İl · İttifak Bazlı Kazanan Haritası';
       } else if (isRegionMode && activeRegionFocus) {
         const pCnt = mvRegionStats?.byId?.[activeRegionFocus]?.provCount || 0;
@@ -2438,6 +2546,46 @@ function updateMapVisualsBase() {
       .attr('stroke-width', isRegZoomLbl ? 2.6 : 3.2)
       .attr('paint-order', 'stroke')
       .text((d) => d.text);
+  }
+
+  // Yumuşak geçiş fade efekti: katman değişimi vs mod/simülasyon güncellemesi
+  const nextLayerKey = isDistrictLevel
+    ? 'district'
+    : zoomedPid
+      ? `focused:${zoomedPid}`
+      : state.mapLevel === 'region' && !(state.mapRegionFocus && state.mapRegionFocus !== 'all')
+        ? 'region'
+        : 'province';
+  const isPresNow = state.electionView === 'presidential' && Boolean(getActivePresData());
+  const nextModeSig = isPresNow
+    ? `cb|${state.presRoundView}|${state.presMapMode}|${state.presMapWinnerStyle}|${state.presMapCandId}|${state.mapRegionFocus || 'all'}`
+    : `mv|${state.mapMode}|${state.mapWinnerStyle}|${state.mapPartyId}|${state.mapAllianceFocusId || 'all'}|${state.mapRegionFocus || 'all'}|${state.jointListMode}`;
+  const isFirstPaint = mapRuntime.lastLayerKey === null;
+  const layerChanged = !isFirstPaint && mapRuntime.lastLayerKey !== nextLayerKey;
+  const modeChanged = !isFirstPaint && mapRuntime.lastModeSig !== nextModeSig;
+  const simChanged = !isFirstPaint && mapRuntime.lastSimRef !== sim;
+  mapRuntime.lastLayerKey = nextLayerKey;
+  mapRuntime.lastModeSig = nextModeSig;
+  mapRuntime.lastSimRef = sim;
+
+  if (layerChanged || modeChanged || simChanged) {
+    const fadeCls = layerChanged ? 'map-layer-fade' : 'map-data-fade';
+    if (nextLayerKey === 'district') {
+      triggerMapFade(mapRuntime.nationalDistrictsG, fadeCls);
+      if (layerChanged) triggerMapFade(mapRuntime.nationalBordersG, fadeCls);
+    } else if (nextLayerKey === 'region') {
+      triggerMapFade(mapRuntime.regionsMergedG, fadeCls);
+      if (layerChanged) triggerMapFade(mapRuntime.labelsG, fadeCls);
+    } else if (nextLayerKey.startsWith('focused:')) {
+      triggerMapFade(mapRuntime.focusedDistrictsG, fadeCls);
+      if (layerChanged) {
+        triggerMapFade(mapRuntime.provincesG, 'map-data-fade');
+        triggerMapFade(mapRuntime.focusedDistrictLabelsG, fadeCls);
+      }
+    } else {
+      triggerMapFade(mapRuntime.provincesG, fadeCls);
+      if (layerChanged) triggerMapFade(mapRuntime.dotsG, fadeCls);
+    }
   }
 }
 
@@ -2956,6 +3104,12 @@ function renderDemoTierModalMap(allRows, filteredRows, counts) {
     .raise();
 
   renderDemoTierModalBrushBar(counts);
+
+  const dtFilterSig = hasAnyFilter ? `f:${filteredRows.length}:${filteredRows.slice(0, 5).map((r) => r.id).join(',')}` : 'all';
+  if (demoTierModalMapRuntime.lastFilterSig !== undefined && demoTierModalMapRuntime.lastFilterSig !== dtFilterSig) {
+    triggerMapFade(demoTierModalMapRuntime.districtsG, 'map-data-fade');
+  }
+  demoTierModalMapRuntime.lastFilterSig = dtFilterSig;
 
   const badge = document.getElementById('demoTierModalMapStatus');
   if (badge) {

@@ -169,7 +169,9 @@ function resetMainGeoRegionFocus() {
 function setMapLevel(level) {
   if (level !== 'region' && level !== 'province' && level !== 'district') return;
   const prevLevel = state.mapLevel;
-  if (prevLevel === level && !state.zoomedProvinceId && !(level === 'region' && state.mapRegionFocus && state.mapRegionFocus !== 'all')) return;
+  const leavingParliament = state.electionView !== 'presidential' && state.mapMode === 'parliament';
+  if (!leavingParliament && prevLevel === level && !state.zoomedProvinceId && !(level === 'region' && state.mapRegionFocus && state.mapRegionFocus !== 'all')) return;
+  if (leavingParliament) state.mapMode = 'winner';
   state.mapLevel = level;
   if (level === 'region') {
     state.selectedProvinceId = null;
@@ -1648,6 +1650,8 @@ function applyPreset(presetName) {
     state.allianceMode = 'thresholdOnly';
     state.mapWinnerStyle = 'default';
     state.presMapWinnerStyle = 'default';
+    state.mapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
+    state.presMapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
     state.nextAllianceSeq = 1;
     state.baseMerges = {};
     state.baseMergeUiTab = 'national';
@@ -1659,6 +1663,8 @@ function applyPreset(presetName) {
     state.nextRegionalJointListSeq = 1;
     state.jointListUiTab = 'national';
     state.jointListSeatView = 'separate';
+    state.parliamentDiagramOrderMode = 'seats';
+    state.parliamentDiagramPartyOrder = [];
     state.voteLayers = [
       { id: 'vl_1', name: 'Katman 1', weight: 100, swingSharpRatio: 50, swingSharpRatioGroups: 50, swingSharpRatioClusters: 50, swingSharpRatioSections: 50, groups: [], clusters: [] },
     ];
@@ -1973,6 +1979,7 @@ function markSimDirty(activeInputPartyId = null, opts = null) {
   if (!opts || !opts.skipSwingRebuild) {
     if (typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
   }
+  if (typeof renderDiagramOrderSidebar === 'function') renderDiagramOrderSidebar(state.sim);
   updateSimStatusUI(opts);
   if (state.appView === 'monteCarlo' && typeof renderMonteCarloView === 'function') {
     renderMonteCarloView();
@@ -2513,6 +2520,97 @@ function bindAllEvents() {
     });
   });
 
+  // Ana harita (TBMM & CB) yoğunluk skalası düzenleyici
+  const getActiveMainScaleCfg = () => {
+    const isPres = state.electionView === 'presidential';
+    const key = isPres ? 'presMapIntensityScale' : 'mapIntensityScale';
+    if (!state[key] || typeof state[key] !== 'object') {
+      state[key] = { mode: 'auto', min: null, max: null, curve: 'linear' };
+    }
+    return state[key];
+  };
+  const refreshMainMapScaleUI = () => {
+    updateMapVisuals();
+    if (state.electionView === 'presidential') {
+      if (typeof renderMainMapPresLegend === 'function') renderMainMapPresLegend();
+      return;
+    }
+    if (state.mapMode === 'winner' && typeof renderMainMapWinnerLegend === 'function') {
+      renderMainMapWinnerLegend();
+    } else if (state.mapMode === 'party' && typeof renderMainMapPartyLegend === 'function') {
+      renderMainMapPartyLegend();
+    } else if (state.mapMode === 'alliance' && typeof renderMainMapAllianceLegend === 'function') {
+      renderMainMapAllianceLegend();
+    }
+  };
+  document.querySelectorAll('.map-scale-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.getAttribute('data-map-scale-mode');
+      if (nextMode !== 'auto' && nextMode !== 'custom') return;
+      const cfg = getActiveMainScaleCfg();
+      cfg.mode = nextMode;
+      if (nextMode === 'custom') {
+        const minIn = document.getElementById('mapScaleMinInput');
+        const maxIn = document.getElementById('mapScaleMaxInput');
+        const mn = minIn && minIn.value !== '' ? Number(minIn.value) : null;
+        const mx = maxIn && maxIn.value !== '' ? Number(maxIn.value) : null;
+        if (cfg.min === null && Number.isFinite(mn)) cfg.min = Math.max(0, Math.min(100, mn));
+        if (cfg.max === null && Number.isFinite(mx)) cfg.max = Math.max(0, Math.min(100, mx));
+      } else {
+        cfg.min = null;
+        cfg.max = null;
+      }
+      refreshMainMapScaleUI();
+    });
+  });
+  document.querySelectorAll('.map-scale-curve-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextCurve = btn.getAttribute('data-map-scale-curve');
+      if (nextCurve !== 'soft' && nextCurve !== 'linear' && nextCurve !== 'strong') return;
+      const cfg = getActiveMainScaleCfg();
+      cfg.curve = nextCurve;
+      refreshMainMapScaleUI();
+    });
+  });
+  const bindMainScaleInput = (inputId, field) => {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    const handleInput = () => {
+      const cfg = getActiveMainScaleCfg();
+      const raw = el.value.trim();
+      if (raw === '') {
+        cfg[field] = null;
+      } else {
+        const num = Number(raw);
+        if (!Number.isFinite(num)) return;
+        cfg[field] = Math.max(0, Math.min(100, num));
+      }
+      if (cfg.mode !== 'custom') {
+        cfg.mode = 'custom';
+        const otherId = field === 'min' ? 'mapScaleMaxInput' : 'mapScaleMinInput';
+        const otherField = field === 'min' ? 'max' : 'min';
+        const otherEl = document.getElementById(otherId);
+        const otherVal = otherEl && otherEl.value !== '' ? Number(otherEl.value) : null;
+        if (cfg[otherField] === null && Number.isFinite(otherVal)) {
+          cfg[otherField] = Math.max(0, Math.min(100, otherVal));
+        }
+      }
+      refreshMainMapScaleUI();
+    };
+    el.addEventListener('input', handleInput);
+    el.addEventListener('change', handleInput);
+  };
+  bindMainScaleInput('mapScaleMinInput', 'min');
+  bindMainScaleInput('mapScaleMaxInput', 'max');
+  document.getElementById('mapScaleResetBtn')?.addEventListener('click', () => {
+    const cfg = getActiveMainScaleCfg();
+    cfg.mode = 'auto';
+    cfg.min = null;
+    cfg.max = null;
+    cfg.curve = 'linear';
+    refreshMainMapScaleUI();
+  });
+
   document.querySelectorAll('.hc-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextMode = btn.getAttribute('data-hc-mode');
@@ -2521,6 +2619,109 @@ function bindAllEvents() {
       renderParliamentHemicycle(state.sim);
     });
   });
+
+  // Sol panel: Diyagram parti sıralaması kontrolleri (oklar, sürükle-bırak, ters çevir, sıfırla)
+  const syncDiagramOrderAndChart = () => {
+    if (typeof renderDiagramOrderSidebar === 'function') renderDiagramOrderSidebar(state.sim);
+    if (typeof renderParliamentHemicycle === 'function') renderParliamentHemicycle(state.sim);
+  };
+  document.querySelectorAll('.diagram-order-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.getAttribute('data-diagram-order-mode');
+      if (nextMode !== 'seats' && nextMode !== 'custom') return;
+      if (nextMode === 'custom' && (!Array.isArray(state.parliamentDiagramPartyOrder) || state.parliamentDiagramPartyOrder.length === 0)) {
+        state.parliamentDiagramPartyOrder = typeof getResolvedDiagramPartyOrder === 'function'
+          ? getResolvedDiagramPartyOrder(state.sim)
+          : [];
+      }
+      state.parliamentDiagramOrderMode = nextMode;
+      syncDiagramOrderAndChart();
+    });
+  });
+  document.getElementById('diagramOrderReverseBtn')?.addEventListener('click', () => {
+    const cur = typeof getResolvedDiagramPartyOrder === 'function'
+      ? [...getResolvedDiagramPartyOrder(state.sim)]
+      : [];
+    state.parliamentDiagramOrderMode = 'custom';
+    state.parliamentDiagramPartyOrder = cur.reverse();
+    syncDiagramOrderAndChart();
+  });
+  document.getElementById('diagramOrderResetBtn')?.addEventListener('click', () => {
+    state.parliamentDiagramOrderMode = 'seats';
+    state.parliamentDiagramPartyOrder = [];
+    syncDiagramOrderAndChart();
+  });
+  const diagListEl = document.getElementById('diagramOrderListContainer');
+  if (diagListEl) {
+    diagListEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-diag-move]');
+      if (!btn || btn.disabled) return;
+      const pid = btn.getAttribute('data-diag-party-id');
+      const dir = btn.getAttribute('data-diag-move');
+      if (!pid || (dir !== 'up' && dir !== 'down')) return;
+      const cur = typeof getResolvedDiagramPartyOrder === 'function'
+        ? [...getResolvedDiagramPartyOrder(state.sim)]
+        : [];
+      const i = cur.indexOf(pid);
+      if (i < 0) return;
+      const j = dir === 'up' ? i - 1 : i + 1;
+      if (j < 0 || j >= cur.length) return;
+      [cur[i], cur[j]] = [cur[j], cur[i]];
+      state.parliamentDiagramOrderMode = 'custom';
+      state.parliamentDiagramPartyOrder = cur;
+      syncDiagramOrderAndChart();
+    });
+
+    let dragPartyId = null;
+    diagListEl.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.diagram-order-row');
+      if (!row) return;
+      dragPartyId = row.getAttribute('data-diag-party-id');
+      row.classList.add('opacity-50');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', dragPartyId || ''); } catch (_) {}
+      }
+    });
+    diagListEl.addEventListener('dragend', () => {
+      dragPartyId = null;
+      diagListEl.querySelectorAll('.diagram-order-row').forEach((r) => {
+        r.classList.remove('opacity-50', 'border-indigo-500', 'ring-1', 'ring-indigo-400');
+      });
+    });
+    diagListEl.addEventListener('dragover', (e) => {
+      if (!dragPartyId) return;
+      const row = e.target.closest('.diagram-order-row');
+      if (!row) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      diagListEl.querySelectorAll('.diagram-order-row').forEach((r) => {
+        r.classList.remove('border-indigo-500', 'ring-1', 'ring-indigo-400');
+      });
+      if (row.getAttribute('data-diag-party-id') !== dragPartyId) {
+        row.classList.add('border-indigo-500', 'ring-1', 'ring-indigo-400');
+      }
+    });
+    diagListEl.addEventListener('drop', (e) => {
+      if (!dragPartyId) return;
+      const row = e.target.closest('.diagram-order-row');
+      if (!row) return;
+      e.preventDefault();
+      const targetId = row.getAttribute('data-diag-party-id');
+      if (!targetId || targetId === dragPartyId) return;
+      const cur = typeof getResolvedDiagramPartyOrder === 'function'
+        ? [...getResolvedDiagramPartyOrder(state.sim)]
+        : [];
+      const from = cur.indexOf(dragPartyId);
+      const to = cur.indexOf(targetId);
+      if (from < 0 || to < 0) return;
+      const [moved] = cur.splice(from, 1);
+      cur.splice(to, 0, moved);
+      state.parliamentDiagramOrderMode = 'custom';
+      state.parliamentDiagramPartyOrder = cur;
+      syncDiagramOrderAndChart();
+    });
+  }
 
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('.jl-seat-view-btn');
@@ -2891,11 +3092,30 @@ function bindAllEvents() {
       if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && state.demoTierModalOpen) {
-        closeDemoTierModal();
+      if (e.key === 'Escape') {
+        if (state.demoTierModalOpen) {
+          closeDemoTierModal();
+        }
+        const dpdModal = document.getElementById('diagramPartyDetailModal');
+        if (dpdModal && !dpdModal.classList.contains('hidden') && typeof closeDiagramPartyDetailModal === 'function') {
+          closeDiagramPartyDetailModal();
+        }
+        const pcModal = document.getElementById('partyCompareModal');
+        if (pcModal && !pcModal.classList.contains('hidden') && typeof closePartyCompareModal === 'function') {
+          closePartyCompareModal();
+        }
       }
     });
   }
+
+  document.getElementById('openPartyCompareTopBtn')?.addEventListener('click', () => {
+    if (typeof openPartyCompareModal === 'function') openPartyCompareModal(null, 'party');
+  });
+  document.getElementById('openPartyCompareDiagramBtn')?.addEventListener('click', () => {
+    if (typeof openPartyCompareModal === 'function') {
+      openPartyCompareModal(null, state.parliamentDiagramMode === 'alliance' ? 'alliance' : 'party');
+    }
+  });
 
   const swingCtrlEl = document.getElementById('simSwingControlsContainer');
   if (swingCtrlEl) {
@@ -3630,7 +3850,7 @@ function bindAllEvents() {
     'updatePartyControlsUI', 'updateTurnoutUI', 'updateSwingBlendUI', 'updateUncertaintyUI', 'renderVoteGroupsUI',
     'renderAlliancesUI', 'renderBaseMergesUI', 'renderJointListsUI',
     'renderPresidentialStudio', 'renderPresidentialRunoffPanel', 'renderAddPartyDrawer',
-    'renderSimSwingStudioControls', 'syncSimSwingControlsInPlace',
+    'renderSimSwingStudioControls', 'syncSimSwingControlsInPlace', 'renderDiagramOrderSidebar',
   ];
   for (const name of resultFns) {
     const orig = window[name];
@@ -3676,6 +3896,7 @@ function safeBoot() {
     state.simHasRun = false;
     state.simDirty = true;
     computeAndRenderResults(); // sonuç çizimleri simHasRun=false iken atlanır, harita boş çizilir
+    if (typeof renderDiagramOrderSidebar === 'function') renderDiagramOrderSidebar(state.sim);
     updateSimStatusUI();
     document.querySelectorAll('[data-run-sim]').forEach((btn) => btn.addEventListener('click', runSimulationAndRender));
 

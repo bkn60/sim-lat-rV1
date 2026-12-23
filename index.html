@@ -23,7 +23,7 @@
 
 
   <!-- Özel Stiller -->
-  <link rel="stylesheet" href="css/style.css?v=11.30" />
+  <link rel="stylesheet" href="css/style.css?v=11.37" />
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased min-h-screen flex flex-col">
 
@@ -223,6 +223,15 @@
                 <button type="button" data-jl-seat-view="merged" aria-pressed="false" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">Birleşik</button>
               </div>
             </div>
+            <button
+              id="openPartyCompareTopBtn"
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-[10px] bg-white/90 hover:bg-slate-900 hover:text-white border border-slate-200/90 text-[11px] font-bold text-slate-800 shadow-xs transition cursor-pointer"
+              title="İki veya daha fazla partiyi oy ve vekil dağılımıyla yan yana karşılaştır"
+            >
+              <span>⇄</span>
+              <span>Karşılaştır</span>
+            </button>
           </div>
         </div>
         <div id="thresholdIgnoredWarning" role="status" class="hidden mt-2 px-3 py-1.5 rounded-[10px] bg-amber-50/90 border border-amber-200/90 text-[11px] font-semibold text-amber-900">
@@ -237,23 +246,6 @@
           <!-- 301 Çoğunluk Çizgisi -->
           <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-0.5 bg-slate-950 pointer-events-none" title="301 Salt Çoğunluk">
             <span class="absolute -top-4 left-1/2 -translate-x-1/2 text-[9px] font-extrabold text-slate-700 bg-white px-1 rounded">301</span>
-          </div>
-        </div>
-
-        <!-- 600 MV Parlamento (Yarım Daire) Diyagramı -->
-        <div id="parliamentHemicycleWrap" class="mt-3 px-3 pt-2.5 pb-1.5 rounded-xl bg-slate-50/75 border border-slate-200/80">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <div class="flex items-center gap-1.5 text-[11px]">
-              <span class="font-extrabold text-slate-800">Parlamento Diyagramı</span>
-              <span id="parliamentHcMeta" class="text-[10px] font-semibold text-slate-500 tabular-nums">600 sandalye · Çoğunluk 301</span>
-            </div>
-            <div id="parliamentHcModeWrap" class="hidden inline-flex ui-segmented text-[10.5px]">
-              <button type="button" data-hc-mode="party" class="hc-mode-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Parti</button>
-              <button type="button" data-hc-mode="alliance" class="hc-mode-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">İttifak</button>
-            </div>
-          </div>
-          <div class="w-full max-w-[560px] mx-auto">
-            <svg id="parliamentHemicycleSvg" viewBox="0 0 600 320" class="w-full h-auto block select-none" role="img" aria-label="TBMM 600 milletvekili yarım daire dağılım diyagramı"></svg>
           </div>
         </div>
 
@@ -1070,6 +1062,53 @@
             </div>
           </div>
         </div>
+
+        <!-- DİYAGRAM PARTİ SIRALAMASI -->
+        <div id="diagramOrderPanel" class="p-3.5 ui-subcard">
+          <button type="button" data-sidebar-toggle="diagramOrder" aria-expanded="false" class="w-full flex items-center justify-between gap-1.5 text-left cursor-pointer group">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <span class="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span>
+              <span class="text-xs font-extrabold text-slate-900 truncate">Diyagram Sıralaması</span>
+              <span id="diagramOrderSummaryPill" class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200/90 text-[10px] font-bold shrink-0">Otomatik</span>
+            </span>
+            <span data-sidebar-chevron="diagramOrder" class="sidebar-drawer-chevron px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white group-hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition shrink-0">▼</span>
+          </button>
+
+          <div id="diagramOrderBody" data-sidebar-body="diagramOrder" class="sidebar-drawer-body" aria-hidden="true">
+            <div class="sidebar-drawer-inner">
+              <div class="space-y-2.5 pt-2.5 mt-2.5 border-t border-slate-200/70">
+                <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100/90 border border-slate-200/90 text-[10.5px]">
+                  <button type="button" data-diagram-order-mode="seats" aria-pressed="true" class="diagram-order-mode-btn px-2 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition text-center">
+                    Koltuk Sayısı
+                  </button>
+                  <button type="button" data-diagram-order-mode="custom" aria-pressed="false" class="diagram-order-mode-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition text-center">
+                    Özel Sıra
+                  </button>
+                </div>
+
+                <div class="flex items-center justify-between gap-1.5 text-[10px]">
+                  <span class="text-slate-500 leading-snug">Soldan sağa dizilim</span>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button id="diagramOrderReverseBtn" type="button" class="px-2 py-0.5 rounded-md font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition" title="Mevcut sırayı tersine çevir">
+                      ⇄ Ters Çevir
+                    </button>
+                    <button id="diagramOrderResetBtn" type="button" class="px-2 py-0.5 rounded-md font-semibold bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200/90 transition" title="Koltuk sayısına göre varsayılan sıralamaya dön">
+                      Sıfırla
+                    </button>
+                  </div>
+                </div>
+
+                <div id="diagramOrderListContainer" class="space-y-1 max-h-[22rem] overflow-y-auto custom-scroll pr-0.5">
+                  <!-- JS ile doldurulur -->
+                </div>
+
+                <p class="text-[9.5px] text-slate-500 leading-snug">
+                  Pasif ve sonradan oluşturulanlar dahil tüm partiler listelenir; oklarla veya sürükleyerek sırayı değiştirin. İttifak görünümünde her blok ilk üyesinin sırasına göre yerleşir.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
       </aside>
 
       <!-- SAĞ SÜTUN: İNTERAKTİF HARİTA + YAN SONUÇ PANELİ + ALT KANIT & İLÇE TABLOSU -->
@@ -1138,6 +1177,9 @@
                   </button>
                   <button type="button" data-map-mode="turnout" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
                     Katılım
+                  </button>
+                  <button type="button" data-map-mode="parliament" class="map-mode-btn px-2 py-1 rounded-md font-semibold transition">
+                    Diyagram
                   </button>
                 </div>
 
@@ -1232,8 +1274,82 @@
             <div id="mapContainer" class="xl:col-span-8 relative w-full aspect-[19/10] min-h-[280px] sm:min-h-[380px] bg-slate-50/70 rounded-[10px] overflow-hidden border border-slate-200/90">
               <svg id="turkeyMapSvg" class="w-full h-full block"></svg>
 
+              <!-- 600 MV Parlamento (Yarım Daire) Diyagramı (Diyagram seçeneği aktifken görünür) -->
+              <div id="parliamentHemicycleWrap" class="hidden hc-stage w-full h-full flex flex-col justify-between p-3 sm:p-4">
+                <!-- Dekoratif SVG arka plan deseni ve radyal gradyan katmanı -->
+                <svg class="hc-stage-bg" viewBox="0 0 950 500" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                  <defs>
+                    <pattern id="hcBgGridPattern" width="28" height="28" patternUnits="userSpaceOnUse">
+                      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#64748b" stroke-opacity="0.11" stroke-width="0.7" />
+                      <path d="M 0 28 L 28 0" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="0.55" />
+                      <circle cx="0" cy="0" r="1.05" fill="#475569" fill-opacity="0.22" />
+                    </pattern>
+                    <radialGradient id="hcBgMaskGrad" cx="50%" cy="62%" r="62%">
+                      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+                      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.55" />
+                      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+                    </radialGradient>
+                    <mask id="hcBgFadeMask">
+                      <rect width="950" height="500" fill="url(#hcBgMaskGrad)" />
+                    </mask>
+                    <radialGradient id="hcBgAuraTop" cx="50%" cy="18%" r="54%">
+                      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.08" />
+                      <stop offset="55%" stop-color="#0ea5e9" stop-opacity="0.04" />
+                      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+                    </radialGradient>
+                    <radialGradient id="hcBgAuraFloor" cx="50%" cy="88%" r="52%">
+                      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+                      <stop offset="60%" stop-color="#e2e8f0" stop-opacity="0.18" />
+                      <stop offset="100%" stop-color="#cbd5e1" stop-opacity="0" />
+                    </radialGradient>
+                    <linearGradient id="hcBgArcStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#64748b" stop-opacity="0" />
+                      <stop offset="25%" stop-color="#64748b" stop-opacity="0.14" />
+                      <stop offset="50%" stop-color="#475569" stop-opacity="0.22" />
+                      <stop offset="75%" stop-color="#64748b" stop-opacity="0.14" />
+                      <stop offset="100%" stop-color="#64748b" stop-opacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <rect width="950" height="500" fill="url(#hcBgAuraTop)" />
+                  <rect width="950" height="500" fill="url(#hcBgGridPattern)" mask="url(#hcBgFadeMask)" />
+                  <g fill="none" stroke="url(#hcBgArcStroke)" stroke-width="1">
+                    <circle cx="475" cy="404" r="196" stroke-dasharray="2 6" />
+                    <circle cx="475" cy="404" r="268" opacity="0.65" />
+                    <circle cx="475" cy="404" r="340" stroke-dasharray="5 7" opacity="0.55" />
+                    <circle cx="475" cy="404" r="412" opacity="0.4" />
+                  </g>
+                  <ellipse cx="475" cy="422" rx="340" ry="96" fill="url(#hcBgAuraFloor)" />
+                </svg>
+
+                <div class="hc-stage-fg flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <div class="hc-stage-header inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px]">
+                    <span class="font-extrabold text-slate-800">TBMM Parlamento Diyagramı</span>
+                    <span id="parliamentHcMeta" class="text-[10.5px] font-semibold text-slate-500 tabular-nums">600 sandalye · Çoğunluk 301</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      id="openPartyCompareDiagramBtn"
+                      type="button"
+                      class="hc-stage-header inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-slate-800 hover:bg-slate-900 hover:text-white transition cursor-pointer"
+                      title="İki veya daha fazla partiyi yan yana karşılaştır"
+                    >
+                      <span>⇄</span>
+                      <span>Karşılaştır</span>
+                    </button>
+                    <div id="parliamentHcModeWrap" class="hidden inline-flex ui-segmented text-[10.5px] shadow-xs">
+                      <button type="button" data-hc-mode="party" class="hc-mode-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Parti</button>
+                      <button type="button" data-hc-mode="alliance" class="hc-mode-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">İttifak</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="hc-stage-fg flex-1 min-h-0 w-full flex items-center justify-center my-1">
+                  <svg id="parliamentHemicycleSvg" viewBox="0 0 600 320" class="hc-stage-svg w-full h-full max-w-[660px] max-h-[340px] block select-none" role="img" aria-label="TBMM 600 milletvekili yarım daire dağılım diyagramı"></svg>
+                </div>
+                <div id="parliamentHcLegend" class="hc-stage-legend -mx-3 sm:-mx-4 -mb-3 sm:-mb-4 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-center gap-1.5 border-t border-slate-200/80 text-[10.5px] tabular-nums shrink-0"></div>
+              </div>
+
               <!-- Zoom Kontrolleri -->
-              <div class="absolute top-2.5 right-2.5 flex items-center gap-1 bg-white/95 p-1 rounded-[10px] border border-slate-200/90 shadow-sm text-[11px] font-bold">
+              <div id="mapZoomControls" class="absolute top-2.5 right-2.5 flex items-center gap-1 bg-white/95 p-1 rounded-[10px] border border-slate-200/90 shadow-sm text-[11px] font-bold">
                 <button id="mapZoomInBtn" type="button" class="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-800 flex items-center justify-center" title="Yakınlaştır">+</button>
                 <button id="mapZoomOutBtn" type="button" class="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-800 flex items-center justify-center" title="Uzaklaştır">−</button>
                 <button id="mapZoomResetBtn" type="button" class="px-1.5 h-6 rounded-md hover:bg-slate-100 text-slate-600 text-[10px]" title="Harita görünümünü ve il yakınlaştırmasını sıfırla">↺</button>
@@ -1335,6 +1451,38 @@
           <!-- Cumhurbaşkanlığı Harita Özeti & Tek Aday Renk Skalası (Sadece CB modunda görünür) -->
           <div id="mapPresLegendBar" class="hidden mt-2.5 px-3 py-2.5 ui-strip text-[11px] text-slate-800 space-y-2 tabular-nums">
             <!-- JS ile doldurulur -->
+          </div>
+
+          <!-- Yoğunluk Skalası Düzenleyici (Kazanan Yoğunluk, Tek Parti, İttifak Odak, CB Tek Aday modlarında görünür; input odağı korunur) -->
+          <div id="mapIntensityScaleWrap" class="hidden mt-2 px-3 py-2 ui-strip text-[11px] text-slate-800 tabular-nums">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-extrabold text-slate-700">Skala</span>
+                <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-[10.5px]">
+                  <button type="button" data-map-scale-mode="auto" class="map-scale-mode-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Oto</button>
+                  <button type="button" data-map-scale-mode="custom" class="map-scale-mode-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">Özel</button>
+                </div>
+                <div class="inline-flex items-center gap-1.5 text-[10.5px]">
+                  <label for="mapScaleMinInput" class="text-slate-500 font-semibold">Alt %</label>
+                  <input id="mapScaleMinInput" type="number" step="0.5" min="0" max="100" placeholder="Oto" class="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-slate-900 font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  <span class="text-slate-400">–</span>
+                  <label for="mapScaleMaxInput" class="text-slate-500 font-semibold">Üst %</label>
+                  <input id="mapScaleMaxInput" type="number" step="0.5" min="0" max="100" placeholder="Oto" class="w-16 px-1.5 py-0.5 rounded-md border border-slate-300 bg-white text-slate-900 font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div class="inline-flex items-center gap-1 text-[10.5px]">
+                  <span class="text-slate-500 font-semibold">Dağılım</span>
+                  <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+                    <button type="button" data-map-scale-curve="soft" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition" title="Düşük ve orta değerleri öne çıkarır">Yumuşak</button>
+                    <button type="button" data-map-scale-curve="linear" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-bold bg-slate-900 text-white transition" title="Eşit aralıklı doğrusal geçiş">Doğrusal</button>
+                    <button type="button" data-map-scale-curve="strong" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition" title="Yüksek değerlerde kontrastı artırır">Keskin</button>
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 text-[10.5px]">
+                <span id="mapScaleAutoHint" class="text-slate-500 font-medium"></span>
+                <button type="button" id="mapScaleResetBtn" class="hidden px-2 py-0.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold transition">Oto'ya Dön</button>
+              </div>
+            </div>
           </div>
 
           <!-- Katılım Haritası Renk Skalası (Sadece Katılım modunda görünür) -->
@@ -1703,6 +1851,217 @@
     </div>
   </div>
 
+  <!-- Parlamento Diyagramı Parti / İttifak Detay Modalı -->
+  <div
+    id="diagramPartyDetailModal"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="dpdModalTitle"
+  >
+    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 bg-slate-50/85 shrink-0">
+        <div class="min-w-0 flex items-center gap-2.5 flex-1">
+          <span id="dpdColorBadge" class="w-4 h-4 rounded-full shrink-0 border border-white shadow-sm bg-slate-400"></span>
+          <div class="min-w-0">
+            <h3 id="dpdModalTitle" class="text-sm sm:text-[15px] font-extrabold text-slate-900 truncate">—</h3>
+            <p id="dpdModalSub" class="text-[11px] text-slate-600 truncate">—</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            id="dpdCompareBtn"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-800 border border-slate-200/90 transition cursor-pointer"
+            title="Bu partiyi diğer partilerle yan yana karşılaştır"
+          >
+            ⇄ Karşılaştır
+          </button>
+          <button
+            id="dpdFocusMapBtn"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-white border border-slate-900 shadow-xs transition cursor-pointer"
+          >
+            Haritada Göster
+          </button>
+          <button
+            id="dpdCloseBtn"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition cursor-pointer"
+          >
+            Kapat ✕
+          </button>
+        </div>
+      </div>
+
+      <div id="dpdModalBody" class="p-4 overflow-y-auto custom-scroll space-y-4 text-xs">
+        <div id="dpdKpiGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+        <div id="dpdMetaStrip" class="hidden flex flex-wrap items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px]"></div>
+
+        <section class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-[11.5px] font-extrabold text-slate-800 uppercase tracking-wide">7 Coğrafi Bölge Özeti</h4>
+            <span id="dpdRegionMeta" class="text-[10.5px] text-slate-500 font-semibold"></span>
+          </div>
+          <div id="dpdRegionGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"></div>
+        </section>
+
+        <section class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <h4 class="text-[11.5px] font-extrabold text-slate-800 uppercase tracking-wide">81 İl Dağılımı</h4>
+              <span id="dpdProvCount" class="text-[10.5px] text-slate-500 font-semibold"></span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <div class="inline-flex ui-segmented text-[10.5px]" role="group" aria-label="İl filtresi">
+                <button type="button" data-dpd-filter="all" class="px-2 py-1 rounded-md font-bold transition cursor-pointer">Tümü</button>
+                <button type="button" data-dpd-filter="hasSeats" class="px-2 py-1 rounded-md font-semibold transition cursor-pointer">MV Çıkaran</button>
+                <button type="button" data-dpd-filter="won" class="px-2 py-1 rounded-md font-semibold transition cursor-pointer">1. Olduğu</button>
+              </div>
+              <input
+                id="dpdProvSearch"
+                type="search"
+                placeholder="İl veya plaka ara..."
+                class="px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 w-36 sm:w-44"
+              />
+            </div>
+          </div>
+
+          <div class="border border-slate-200/90 rounded-xl overflow-hidden bg-white">
+            <div class="max-h-72 overflow-y-auto custom-scroll">
+              <table class="w-full text-left border-collapse text-[11px]">
+                <thead class="sticky top-0 bg-slate-50/95 backdrop-blur-sm border-b border-slate-200/90 text-slate-600 z-10">
+                  <tr>
+                    <th data-dpd-sort="name" class="py-2 px-3 font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">İl</th>
+                    <th data-dpd-sort="provMv" class="py-2 px-2 text-center font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">İl MV</th>
+                    <th data-dpd-sort="basePct" class="py-2 px-2 text-right font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">2023 Baz</th>
+                    <th data-dpd-sort="simPct" class="py-2 px-2 text-right font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">Sim %</th>
+                    <th data-dpd-sort="diffPct" class="py-2 px-2 text-right font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">Fark</th>
+                    <th data-dpd-sort="seats" class="py-2 px-3 text-right font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">Kazanılan MV</th>
+                  </tr>
+                </thead>
+                <tbody id="dpdProvTableBody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- İnteraktif Parti Karşılaştırma Modalı -->
+  <div
+    id="partyCompareModal"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="pcModalTitle"
+  >
+    <div class="rounded-[14px] w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0 flex-1">
+          <h3 id="pcModalTitle" class="text-sm sm:text-[15px] font-extrabold text-slate-900 flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0"></span>
+            <span id="pcModalTitleText">Parti Karşılaştırma</span>
+          </h3>
+          <p id="pcModalSub" class="text-[11px] text-slate-600 truncate">
+            İki ile altı arası partiyi veya ittifakı seçerek oy oranlarını, vekil dağılımlarını ve bölgesel dengelerini yan yana karşılaştırın.
+          </p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Karşılaştırma türü">
+            <button type="button" data-pc-entity="party" aria-pressed="true" class="pc-entity-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer">Partiler</button>
+            <button type="button" data-pc-entity="alliance" aria-pressed="false" class="pc-entity-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">İttifaklar</button>
+          </div>
+          <button
+            id="pcCloseBtn"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition cursor-pointer"
+          >
+            Kapat ✕
+          </button>
+        </div>
+      </div>
+
+      <div class="p-4 overflow-y-auto custom-scroll space-y-4 text-xs">
+        <div id="pcEmptyState" class="hidden ui-inner-card p-6 text-center space-y-1.5">
+          <div class="text-sm font-extrabold text-slate-800">Karşılaştırma için yeterli ittifak bulunamadı</div>
+          <p class="text-[11.5px] text-slate-500 max-w-md mx-auto">
+            İttifakları yan yana karşılaştırabilmek için sol paneldeki ittifak ayarlarından en az iki ittifak (veya bir ittifak ve dışındaki partileri) tanımlayın.
+          </p>
+        </div>
+
+        <div id="pcContentWrap" class="space-y-4">
+          <!-- Seçici ve hızlı önayarlar -->
+          <section class="ui-strip p-2.5 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span id="pcSelectionTitle" class="text-[10.5px] font-extrabold text-slate-700 uppercase tracking-wide">Karşılaştırılacak Partiler</span>
+                <span id="pcSelectionHint" class="text-[10.5px] font-semibold text-slate-500"></span>
+              </div>
+              <div class="inline-flex ui-segmented text-[10.5px]" role="group" aria-label="Hızlı seçim">
+                <button type="button" data-pc-preset="2" class="pc-preset-btn px-2 py-0.5 rounded-md font-bold text-slate-700 hover:bg-white/70 transition cursor-pointer">İlk 2</button>
+                <button type="button" data-pc-preset="3" class="pc-preset-btn px-2 py-0.5 rounded-md font-bold text-slate-700 hover:bg-white/70 transition cursor-pointer">İlk 3</button>
+                <button type="button" data-pc-preset="4" class="pc-preset-btn px-2 py-0.5 rounded-md font-bold text-slate-700 hover:bg-white/70 transition cursor-pointer">İlk 4</button>
+              </div>
+            </div>
+            <div id="pcPartyChips" class="flex flex-wrap items-center gap-1.5"></div>
+          </section>
+
+          <!-- Seçili öğelerin yan yana özet kartları -->
+          <div id="pcSummaryGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+
+          <!-- Başa baş oran çubukları & fark rozetleri -->
+          <section id="pcHeadToHeadBox" class="ui-inner-card p-3 space-y-2.5"></section>
+
+          <!-- 7 Coğrafi Bölge karşılaştırma çubuk grafiği -->
+          <section class="ui-inner-card p-3 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-[11.5px] font-extrabold text-slate-800 uppercase tracking-wide">7 Coğrafi Bölge Karşılaştırması</h4>
+              <div class="inline-flex ui-segmented text-[10.5px]" role="group" aria-label="Bölge grafiği metriği">
+                <button type="button" data-pc-metric="vote" class="pc-metric-btn px-2.5 py-0.5 rounded-md font-bold transition cursor-pointer">Oy Oranı (%)</button>
+                <button type="button" data-pc-metric="seats" class="pc-metric-btn px-2.5 py-0.5 rounded-md font-semibold transition cursor-pointer">Milletvekili</button>
+              </div>
+            </div>
+            <div id="pcRegionBars" class="space-y-2.5"></div>
+          </section>
+
+          <!-- 81 İl karşılaştırma tablosu -->
+          <section class="space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <h4 class="text-[11.5px] font-extrabold text-slate-800 uppercase tracking-wide">81 İl Yan Yana Dağılım</h4>
+                <span id="pcProvCount" class="text-[10.5px] text-slate-500 font-semibold"></span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <div class="inline-flex ui-segmented text-[10.5px]" role="group" aria-label="İl karşılaştırma filtresi">
+                  <button type="button" data-pc-filter="all" class="pc-filter-btn px-2 py-1 rounded-md font-bold transition cursor-pointer">Tümü</button>
+                  <button type="button" data-pc-filter="close" class="pc-filter-btn px-2 py-1 rounded-md font-semibold transition cursor-pointer">Farkı Dar (&lt;5p)</button>
+                  <button type="button" data-pc-filter="flipped" class="pc-filter-btn px-2 py-1 rounded-md font-semibold transition cursor-pointer">1. Değişen</button>
+                </div>
+                <input
+                  id="pcProvSearch"
+                  type="search"
+                  placeholder="İl veya plaka ara..."
+                  class="px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 w-36 sm:w-44"
+                />
+              </div>
+            </div>
+
+            <div class="border border-slate-200/90 rounded-xl overflow-hidden bg-white">
+              <div class="max-h-72 overflow-auto custom-scroll">
+                <table class="w-full text-left border-collapse text-[11px] tabular-nums">
+                  <thead id="pcProvTableHead" class="sticky top-0 bg-slate-50/95 border-b border-slate-200/90 text-slate-600 z-10"></thead>
+                  <tbody id="pcProvTableBody" class="divide-y divide-slate-100"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================================================================== -->
   <!-- 3. SİMÜLASYON MODÜLLERİ (BAĞIMLILIK SIRASIYLA)                        -->
   <!-- ===================================================================== -->
@@ -1710,19 +2069,19 @@
   <script src="js/presidential.js?v=11.12"></script>
   <script src="js/turkey-districts-data.js?v=11.16"></script>
   <script src="js/calc-bases-data.js?v=11.21"></script>
-  <script src="js/state.js?v=11.53"></script>
+  <script src="js/state.js?v=11.56"></script>
   <script src="js/math.js?v=11.9"></script>
   <script src="js/engine.js?v=11.52"></script>
   <script src="js/mc-setup.js?v=1.3"></script>
   <script src="js/mc-kernel.js?v=1.1"></script>
   <script src="js/mc-acc.js?v=1.2"></script>
   <script src="js/montecarlo.js?v=1.5"></script>
-  <script src="js/mc-map.js?v=1.8"></script>
+  <script src="js/mc-map.js?v=1.10"></script>
   <script src="js/mc-ui.js?v=1.6"></script>
   <script src="js/turkey-map-data.js?v=11.1"></script>
-  <script src="js/map.js?v=11.24"></script>
-  <script src="js/ui.js?v=11.78"></script>
-  <script src="js/election-night.js?v=1.10"></script>
-  <script src="js/main.js?v=11.62"></script>
+  <script src="js/map.js?v=11.27"></script>
+  <script src="js/ui.js?v=11.90"></script>
+  <script src="js/election-night.js?v=1.15"></script>
+  <script src="js/main.js?v=11.70"></script>
 </body>
 </html>

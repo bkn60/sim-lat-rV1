@@ -3981,6 +3981,58 @@ function populateMapPartySelectorsOnce() {
   }
 }
 
+function syncMainMapIntensityScaleUI(isVisible, isPres, autoMinVal, autoMaxVal) {
+  const wrap = document.getElementById('mapIntensityScaleWrap');
+  if (!wrap) return;
+  wrap.classList.toggle('hidden', !isVisible);
+  if (!isVisible) return;
+
+  const cfg = isPres ? state.presMapIntensityScale : state.mapIntensityScale;
+  const mode = cfg?.mode === 'custom' ? 'custom' : 'auto';
+  const curve = cfg?.curve === 'soft' || cfg?.curve === 'strong' ? cfg.curve : 'linear';
+  const aMin = Number.isFinite(Number(autoMinVal)) ? Number(autoMinVal) : 0;
+  const aMax = Number.isFinite(Number(autoMaxVal)) ? Number(autoMaxVal) : 0;
+  const isDirty = mode === 'custom' || curve !== 'linear';
+
+  const activeModeCls = isPres
+    ? 'map-scale-mode-btn px-2 py-0.5 rounded-md font-bold bg-violet-700 text-white shadow-xs transition'
+    : 'map-scale-mode-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white shadow-xs transition';
+  const idleModeCls = 'map-scale-mode-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition';
+  document.querySelectorAll('.map-scale-mode-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-map-scale-mode') === mode;
+    btn.className = active ? activeModeCls : idleModeCls;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const activeCurveCls = isPres
+    ? 'map-scale-curve-btn px-1.5 py-0.5 rounded-md font-bold bg-violet-700 text-white shadow-xs transition'
+    : 'map-scale-curve-btn px-1.5 py-0.5 rounded-md font-bold bg-slate-900 text-white shadow-xs transition';
+  const idleCurveCls = 'map-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition';
+  document.querySelectorAll('.map-scale-curve-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-map-scale-curve') === curve;
+    btn.className = active ? activeCurveCls : idleCurveCls;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const minInput = document.getElementById('mapScaleMinInput');
+  const maxInput = document.getElementById('mapScaleMaxInput');
+  if (minInput && document.activeElement !== minInput) {
+    minInput.value = mode === 'custom' && Number.isFinite(Number(cfg?.min)) ? String(cfg.min) : aMin.toFixed(1);
+    minInput.classList.toggle('text-slate-400', mode !== 'custom');
+    minInput.classList.toggle('text-slate-900', mode === 'custom');
+  }
+  if (maxInput && document.activeElement !== maxInput) {
+    maxInput.value = mode === 'custom' && Number.isFinite(Number(cfg?.max)) ? String(cfg.max) : aMax.toFixed(1);
+    maxInput.classList.toggle('text-slate-400', mode !== 'custom');
+    maxInput.classList.toggle('text-slate-900', mode === 'custom');
+  }
+
+  const hintEl = document.getElementById('mapScaleAutoHint');
+  if (hintEl) hintEl.textContent = `Oto: %${aMin.toFixed(1)} – %${aMax.toFixed(1)}`;
+  const resetBtn = document.getElementById('mapScaleResetBtn');
+  if (resetBtn) resetBtn.classList.toggle('hidden', !isDirty);
+}
+
 function renderMainMapWinnerLegend() {
   const sim = state.sim;
   const wrapEl = document.getElementById('mapWinnerStyleWrap');
@@ -4002,6 +4054,9 @@ function renderMainMapWinnerLegend() {
   if (!legendEl) return;
   if (!sim || state.electionView === 'presidential' || !isWinnerMode || curStyle !== 'intensity') {
     legendEl.classList.add('hidden');
+    if (state.electionView !== 'presidential' && isWinnerMode) {
+      syncMainMapIntensityScaleUI(false, false, 0, 0);
+    }
     return;
   }
 
@@ -4017,6 +4072,7 @@ function renderMainMapWinnerLegend() {
 
   if (!stats || stats.totalCount === 0) {
     legendEl.classList.add('hidden');
+    syncMainMapIntensityScaleUI(false, false, 0, 0);
     return;
   }
 
@@ -4030,7 +4086,7 @@ function renderMainMapWinnerLegend() {
   const minP = stats.minPartyId ? getPartyMeta(stats.minPartyId) : null;
   const maxP = stats.maxPartyId ? getPartyMeta(stats.maxPartyId) : null;
   const midVal = (stats.minVal + stats.maxVal) / 2;
-  const sampleGrad = 'linear-gradient(90deg, #f8fafc 0%, #cbd5e1 26%, #64748b 68%, #0f172a 100%)';
+  const sampleGrad = stats.gradientCss || 'linear-gradient(90deg, #f8fafc 0%, #cbd5e1 26%, #64748b 68%, #0f172a 100%)';
 
   legendEl.classList.remove('hidden');
   legendEl.innerHTML = `
@@ -4039,16 +4095,17 @@ function renderMainMapWinnerLegend() {
         <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200 font-extrabold text-slate-900">
           <span>Kazanan · Yoğunluk Skalası</span>
           <span class="text-slate-500 font-semibold">· ${stats.totalCount} ${escapeHtml(unitName)}</span>
+          ${stats.isCustom ? '<span class="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 text-[9.5px] font-bold">Özel</span>' : ''}
         </span>
         <span class="text-slate-600">
           En yüksek 1. oy:
           ${maxP ? `<span class="inline-block w-2 h-2 rounded-full align-middle mr-0.5" style="background:${maxP.color}"></span><strong class="text-slate-900">${escapeHtml(maxP.short)}</strong>` : ''}
-          <strong class="text-slate-900">%${stats.maxVal.toFixed(2)}</strong> (${escapeHtml(stats.maxLabel)})
+          <strong class="text-slate-900">%${stats.autoMaxVal.toFixed(2)}</strong> (${escapeHtml(stats.maxLabel)})
         </span>
         <span class="text-slate-600">
           · En düşük 1. oy:
           ${minP ? `<span class="inline-block w-2 h-2 rounded-full align-middle mr-0.5" style="background:${minP.color}"></span><strong class="text-slate-900">${escapeHtml(minP.short)}</strong>` : ''}
-          <strong class="text-slate-900">%${stats.minVal.toFixed(2)}</strong> (${escapeHtml(stats.minLabel)})
+          <strong class="text-slate-900">%${stats.autoMinVal.toFixed(2)}</strong> (${escapeHtml(stats.minLabel)})
         </span>
       </div>
 
@@ -4066,6 +4123,7 @@ function renderMainMapWinnerLegend() {
       </div>
     </div>
   `;
+  syncMainMapIntensityScaleUI(true, false, stats.autoMinVal, stats.autoMaxVal);
 }
 
 function renderMainMapPartyLegend() {
@@ -4178,12 +4236,16 @@ function renderMainMapPartyLegend() {
         ${quickPillsHtml}
       </div>
     `;
+    syncMainMapIntensityScaleUI(false, false, 0, 0);
     return;
   }
 
   const stats = computeMainMapPartyStats(sim, activePid, statsLevel);
-  const scale = buildPartyColorScale(party.color, stats.minVal, stats.maxVal);
-  const midVal = (stats.minVal + stats.maxVal) / 2;
+  const resolved = typeof resolveIntensityScaleBounds === 'function'
+    ? resolveIntensityScaleBounds(stats.minVal, stats.maxVal, state.mapIntensityScale)
+    : { minVal: stats.minVal, maxVal: stats.maxVal, autoMinVal: stats.minVal, autoMaxVal: stats.maxVal, gamma: 1, isCustom: false };
+  const scale = buildPartyColorScale(party.color, resolved.minVal, resolved.maxVal, resolved.gamma);
+  const midVal = (resolved.minVal + resolved.maxVal) / 2;
 
   legendEl.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -4193,6 +4255,7 @@ function renderMainMapPartyLegend() {
           <span>${escapeHtml(party.short)}</span>
           <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
           ${!isDistLevel ? `<span class="text-indigo-700 font-bold">· ${stats.totalSeats} MV</span>` : ''}
+          ${resolved.isCustom ? '<span class="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 text-[9.5px] font-bold">Özel</span>' : ''}
         </span>
         <span class="text-slate-600">
           1. olduğu ${unitName}: <strong class="text-slate-900">${stats.firstCount} / ${stats.totalCount}</strong>
@@ -4207,7 +4270,7 @@ function renderMainMapPartyLegend() {
       </div>
 
       <div class="flex items-center gap-2 min-w-[200px] sm:min-w-[240px]">
-        <span class="text-[10px] font-bold text-slate-500">%${stats.minVal.toFixed(1)}</span>
+        <span class="text-[10px] font-bold text-slate-500">%${resolved.minVal.toFixed(1)}</span>
         <div class="flex-1">
           <div class="party-scale-bar w-full" style="background:${scale.gradientCss}"></div>
           <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
@@ -4216,7 +4279,7 @@ function renderMainMapPartyLegend() {
             <span>Yüksek</span>
           </div>
         </div>
-        <span class="text-[10px] font-bold text-slate-800">%${stats.maxVal.toFixed(1)}</span>
+        <span class="text-[10px] font-bold text-slate-800">%${resolved.maxVal.toFixed(1)}</span>
       </div>
     </div>
 
@@ -4225,6 +4288,7 @@ function renderMainMapPartyLegend() {
       ${quickPillsHtml}
     </div>
   `;
+  syncMainMapIntensityScaleUI(true, false, resolved.autoMinVal, resolved.autoMaxVal);
 }
 
 function renderMainMapAllianceLegend() {
@@ -4300,8 +4364,11 @@ function renderMainMapAllianceLegend() {
 
   if (stats.focusBlock) {
     const blk = stats.focusBlock;
-    const scale = buildPartyColorScale(blk.color, stats.minVal, stats.maxVal);
-    const midVal = (stats.minVal + stats.maxVal) / 2;
+    const resolved = typeof resolveIntensityScaleBounds === 'function'
+      ? resolveIntensityScaleBounds(stats.minVal, stats.maxVal, state.mapIntensityScale)
+      : { minVal: stats.minVal, maxVal: stats.maxVal, autoMinVal: stats.minVal, autoMaxVal: stats.maxVal, gamma: 1, isCustom: false };
+    const scale = buildPartyColorScale(blk.color, resolved.minVal, resolved.maxVal, resolved.gamma);
+    const midVal = (resolved.minVal + resolved.maxVal) / 2;
     const membersTxt = blk.members.map((m) => PARTY_MAP[m]?.short || m).join(' + ');
 
     legendEl.innerHTML = `
@@ -4312,6 +4379,7 @@ function renderMainMapAllianceLegend() {
             <span>${escapeHtml(blk.name)}</span>
             <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
             ${!isDistLevel ? `<span class="text-indigo-700 font-bold">· ${stats.totalSeats} MV</span>` : ''}
+            ${resolved.isCustom ? '<span class="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 text-[9.5px] font-bold">Özel</span>' : ''}
           </span>
           <span class="text-[10px] text-slate-500">(${membersTxt})</span>
           <span class="text-slate-600">
@@ -4327,7 +4395,7 @@ function renderMainMapAllianceLegend() {
         </div>
 
         <div class="flex items-center gap-2 min-w-[200px] sm:min-w-[240px]">
-          <span class="text-[10px] font-bold text-slate-500">%${stats.minVal.toFixed(1)}</span>
+          <span class="text-[10px] font-bold text-slate-500">%${resolved.minVal.toFixed(1)}</span>
           <div class="flex-1">
             <div class="party-scale-bar w-full" style="background:${scale.gradientCss}"></div>
             <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
@@ -4336,7 +4404,7 @@ function renderMainMapAllianceLegend() {
               <span>Yüksek</span>
             </div>
           </div>
-          <span class="text-[10px] font-bold text-slate-800">%${stats.maxVal.toFixed(1)}</span>
+          <span class="text-[10px] font-bold text-slate-800">%${resolved.maxVal.toFixed(1)}</span>
         </div>
       </div>
 
@@ -4345,7 +4413,9 @@ function renderMainMapAllianceLegend() {
         ${pillsHtml}
       </div>
     `;
+    syncMainMapIntensityScaleUI(true, false, resolved.autoMinVal, resolved.autoMaxVal);
   } else {
+    syncMainMapIntensityScaleUI(false, false, 0, 0);
     const winChipsHtml = stats.ctx.blocks
       .filter((b) => (stats.winnersCount[b.id] || 0) > 0)
       .sort((a, b) => (stats.winnersCount[b.id] || 0) - (stats.winnersCount[a.id] || 0))
@@ -4384,7 +4454,7 @@ function renderMainMapRegionLegend() {
   if (!sim || !legendEl) return;
 
   const isPres = state.electionView === 'presidential' && Boolean(getActivePresData());
-  const active = state.mapLevel === 'region';
+  const active = state.mapLevel === 'region' && (isPres || state.mapMode !== 'parliament');
   if (!active || typeof computeMainMapRegionStats !== 'function') {
     legendEl.classList.add('hidden');
     return;
@@ -5397,6 +5467,7 @@ function renderMainMapPresLegend() {
 
   if (isPresSpecial) {
     legendEl.classList.add('hidden');
+    syncMainMapIntensityScaleUI(false, true, 0, 0);
     return;
   }
 
@@ -5440,8 +5511,11 @@ function renderMainMapPresLegend() {
 
   if (isSingle && activeCand) {
     const stats = computeMainMapPresStats(presSim, activeCid, statsLevel);
-    const scale = buildPartyColorScale(activeCand.color, stats.minVal, stats.maxVal);
-    const midVal = (stats.minVal + stats.maxVal) / 2;
+    const resolved = typeof resolveIntensityScaleBounds === 'function'
+      ? resolveIntensityScaleBounds(stats.minVal, stats.maxVal, state.presMapIntensityScale)
+      : { minVal: stats.minVal, maxVal: stats.maxVal, autoMinVal: stats.minVal, autoMaxVal: stats.maxVal, gamma: 1, isCustom: false };
+    const scale = buildPartyColorScale(activeCand.color, resolved.minVal, resolved.maxVal, resolved.gamma);
+    const midVal = (resolved.minVal + resolved.maxVal) / 2;
 
     legendEl.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -5450,6 +5524,7 @@ function renderMainMapPresLegend() {
             <span class="w-2.5 h-2.5 rounded-full" style="background:${activeCand.color}"></span>
             <span>${escapeHtml(activeCand.name)}</span>
             <span class="text-slate-500 font-semibold">· Ulusal %${stats.nationalPct.toFixed(2)}</span>
+            ${resolved.isCustom ? '<span class="px-1.5 py-0.2 rounded bg-violet-100 text-violet-700 text-[9.5px] font-bold">Özel</span>' : ''}
           </span>
           <span class="text-slate-600">
             1. olduğu ${unitName}: <strong class="text-slate-900">${stats.firstCount} / ${stats.totalCount}</strong>
@@ -5464,7 +5539,7 @@ function renderMainMapPresLegend() {
         </div>
 
         <div class="flex items-center gap-2 min-w-[200px] sm:min-w-[240px]">
-          <span class="text-[10px] font-bold text-slate-500">%${stats.minVal.toFixed(1)}</span>
+          <span class="text-[10px] font-bold text-slate-500">%${resolved.minVal.toFixed(1)}</span>
           <div class="flex-1">
             <div class="party-scale-bar w-full" style="background:${scale.gradientCss}"></div>
             <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
@@ -5473,7 +5548,7 @@ function renderMainMapPresLegend() {
               <span>Yüksek</span>
             </div>
           </div>
-          <span class="text-[10px] font-bold text-slate-800">%${stats.maxVal.toFixed(1)}</span>
+          <span class="text-[10px] font-bold text-slate-800">%${resolved.maxVal.toFixed(1)}</span>
         </div>
       </div>
 
@@ -5482,6 +5557,7 @@ function renderMainMapPresLegend() {
         ${pillsHtml}
       </div>
     `;
+    syncMainMapIntensityScaleUI(true, true, resolved.autoMinVal, resolved.autoMaxVal);
   } else {
     let winCounts;
     if (statsLevel === 'district') {
@@ -5510,6 +5586,7 @@ function renderMainMapPresLegend() {
 
     const zoomedPid = !isDistLevel && state.zoomedProvinceId ? Number(state.zoomedProvinceId) : null;
     let intensityBarHtml = '';
+    let presScaleShown = false;
     if (presWinnerStyle === 'intensity' && typeof computeMainMapPresWinnerIntensityStats === 'function') {
       const iStats = computeMainMapPresWinnerIntensityStats(
         presSim,
@@ -5525,23 +5602,24 @@ function renderMainMapPresLegend() {
         const unitLbl = zoomedPid
           ? `${PROVINCE_MAP[zoomedPid]?.name || 'İl'} ilçesi`
           : unitName;
-        const sampleGrad = 'linear-gradient(90deg, #f8fafc 0%, #cbd5e1 26%, #64748b 68%, #0f172a 100%)';
+        const sampleGrad = iStats.gradientCss || 'linear-gradient(90deg, #f8fafc 0%, #cbd5e1 26%, #64748b 68%, #0f172a 100%)';
         intensityBarHtml = `
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80">
             <div class="flex flex-wrap items-center gap-2">
               <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200 font-extrabold text-slate-900">
                 <span>Kazanan · Yoğunluk Skalası</span>
                 <span class="text-slate-500 font-semibold">· ${iStats.totalCount} ${escapeHtml(unitLbl)}</span>
+                ${iStats.isCustom ? '<span class="px-1.5 py-0.2 rounded bg-violet-100 text-violet-700 text-[9.5px] font-bold">Özel</span>' : ''}
               </span>
               <span class="text-slate-600">
                 En yüksek 1. oy:
                 ${maxC ? `<span class="inline-block w-2 h-2 rounded-full align-middle mr-0.5" style="background:${maxC.color}"></span><strong class="text-slate-900">${escapeHtml(maxC.name)}</strong>` : ''}
-                <strong class="text-slate-900">%${iStats.maxVal.toFixed(2)}</strong> (${escapeHtml(iStats.maxLabel)})
+                <strong class="text-slate-900">%${iStats.autoMaxVal.toFixed(2)}</strong> (${escapeHtml(iStats.maxLabel)})
               </span>
               <span class="text-slate-600">
                 · En düşük 1. oy:
                 ${minC ? `<span class="inline-block w-2 h-2 rounded-full align-middle mr-0.5" style="background:${minC.color}"></span><strong class="text-slate-900">${escapeHtml(minC.name)}</strong>` : ''}
-                <strong class="text-slate-900">%${iStats.minVal.toFixed(2)}</strong> (${escapeHtml(iStats.minLabel)})
+                <strong class="text-slate-900">%${iStats.autoMinVal.toFixed(2)}</strong> (${escapeHtml(iStats.minLabel)})
               </span>
             </div>
             <div class="flex items-center gap-2 min-w-[200px] sm:min-w-[240px]">
@@ -5558,8 +5636,11 @@ function renderMainMapPresLegend() {
             </div>
           </div>
         `;
+        presScaleShown = true;
+        syncMainMapIntensityScaleUI(true, true, iStats.autoMinVal, iStats.autoMaxVal);
       }
     }
+    if (!presScaleShown) syncMainMapIntensityScaleUI(false, true, 0, 0);
 
     legendEl.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -5680,6 +5761,112 @@ function computeHemicycleLayout(totalSeats = 600) {
   return layout;
 }
 
+function getResolvedDiagramPartyOrder(sim) {
+  if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
+  const allList = Array.isArray(PARTIES) ? PARTIES : [];
+  const allIds = allList.map((p) => p.id);
+  const allSet = new Set(allIds);
+  const effSeatsTotal = sim ? getEffectiveSeatsTotal(sim) : null;
+  const activeCheck = (pid) => (typeof isPartyActive === 'function' ? isPartyActive(pid) : true);
+
+  const defaultOrder = [...allIds].sort((a, b) => {
+    if (effSeatsTotal) {
+      const diff = (effSeatsTotal[b] || 0) - (effSeatsTotal[a] || 0);
+      if (diff !== 0) return diff;
+    }
+    const aActive = activeCheck(a) ? 0 : 1;
+    const bActive = activeCheck(b) ? 0 : 1;
+    if (aActive !== bActive) return aActive - bActive;
+    const pa = allList.findIndex((p) => p.id === a);
+    const pb = allList.findIndex((p) => p.id === b);
+    return pa - pb;
+  });
+
+  if (state.parliamentDiagramOrderMode !== 'custom') {
+    return defaultOrder;
+  }
+
+  const saved = Array.isArray(state.parliamentDiagramPartyOrder) ? state.parliamentDiagramPartyOrder : [];
+  const seen = new Set();
+  const ordered = [];
+  for (const pid of saved) {
+    if (allSet.has(pid) && !seen.has(pid)) {
+      seen.add(pid);
+      ordered.push(pid);
+    }
+  }
+  for (const pid of defaultOrder) {
+    if (!seen.has(pid)) {
+      seen.add(pid);
+      ordered.push(pid);
+    }
+  }
+  return ordered;
+}
+
+function renderDiagramOrderSidebar(sim) {
+  if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
+  const listEl = document.getElementById('diagramOrderListContainer');
+  const pillEl = document.getElementById('diagramOrderSummaryPill');
+  const isCustom = state.parliamentDiagramOrderMode === 'custom';
+
+  if (pillEl) {
+    pillEl.textContent = isCustom ? 'Özel' : 'Otomatik';
+    pillEl.className = isCustom
+      ? 'px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold shrink-0'
+      : 'px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200/90 text-[10px] font-bold shrink-0';
+  }
+
+  document.querySelectorAll('.diagram-order-mode-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-diagram-order-mode') === (isCustom ? 'custom' : 'seats');
+    btn.className = active
+      ? 'diagram-order-mode-btn px-2 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition text-center'
+      : 'diagram-order-mode-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition text-center';
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  if (!listEl) return;
+  const effSeatsTotal = sim ? getEffectiveSeatsTotal(sim) : {};
+  const orderedIds = getResolvedDiagramPartyOrder(sim);
+  listEl.innerHTML = orderedIds
+    .map((pid, idx) => {
+      const p = PARTY_MAP[pid];
+      if (!p) return '';
+      const seats = effSeatsTotal[pid] || 0;
+      const isActive = typeof isPartyActive === 'function' ? isPartyActive(pid) : true;
+      const isCustomPartyFlag = Boolean(p.isCustom);
+      const isFirst = idx === 0;
+      const isLast = idx === orderedIds.length - 1;
+      const statusBadge = isCustomPartyFlag
+        ? '<span class="px-1 py-px rounded bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[8.5px] font-extrabold shrink-0 leading-tight">Yeni</span>'
+        : !isActive
+          ? '<span class="px-1 py-px rounded bg-slate-100 text-slate-500 border border-slate-200/80 text-[8.5px] font-bold shrink-0 leading-tight">Pasif</span>'
+          : '';
+      return `
+        <div
+          class="diagram-order-row flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg ${!isActive ? 'bg-slate-50/90 border-dashed border-slate-300/85' : 'bg-white border-slate-200/90'} border text-[11px] transition ${seats > 0 ? '' : !isActive ? 'opacity-60' : 'opacity-75'}"
+          draggable="true"
+          data-diag-party-id="${escapeHtml(pid)}"
+          title="${escapeHtml(p.name || p.short || pid)}"
+        >
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-slate-400 cursor-grab select-none text-[11px] leading-none" title="Sürükleyerek sırala">⋮⋮</span>
+            <span class="text-[9.5px] font-bold text-slate-400 w-3.5 text-right tabular-nums">${idx + 1}.</span>
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+            <span class="font-bold ${!isActive ? 'text-slate-600' : 'text-slate-800'} truncate">${escapeHtml(p.short)}</span>
+            ${statusBadge}
+          </div>
+          <div class="flex items-center gap-1 shrink-0 tabular-nums">
+            <span class="text-[10px] font-semibold ${seats > 0 ? 'text-slate-600' : 'text-slate-400'} mr-0.5">${seats} MV</span>
+            <button type="button" data-diag-move="up" data-diag-party-id="${escapeHtml(pid)}" ${isFirst ? 'disabled' : ''} class="w-5 h-5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-200/80 text-slate-700 text-[10px] font-bold flex items-center justify-center transition ${isFirst ? 'opacity-30 cursor-not-allowed' : ''}" title="Sola al">↑</button>
+            <button type="button" data-diag-move="down" data-diag-party-id="${escapeHtml(pid)}" ${isLast ? 'disabled' : ''} class="w-5 h-5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-200/80 text-slate-700 text-[10px] font-bold flex items-center justify-center transition ${isLast ? 'opacity-30 cursor-not-allowed' : ''}" title="Sağa al">↓</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
 function renderParliamentHemicycle(sim) {
   const svg = document.getElementById('parliamentHemicycleSvg');
   if (!svg || !sim) return;
@@ -5699,8 +5886,12 @@ function renderParliamentHemicycle(sim) {
       : 'hc-mode-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition';
   });
 
-  // Build seat groups sorted largest-first so wedges match #parliamentBar order
+  // Build seat groups sorted by seats or custom left-to-right party order
   const effSeatsTotal = getEffectiveSeatsTotal(sim);
+  const orderedIds = getResolvedDiagramPartyOrder(sim);
+  const orderIdx = {};
+  orderedIds.forEach((pid, i) => { orderIdx[pid] = i; });
+  const isCustomOrder = state.parliamentDiagramOrderMode === 'custom';
   const groups = [];
   if (mode === 'alliance') {
     const covered = new Set();
@@ -5709,6 +5900,11 @@ function renderParliamentHemicycle(sim) {
       mems.forEach((m) => covered.add(m));
       const allSeats = mems.reduce((acc, m) => acc + (effSeatsTotal[m] || 0), 0);
       if (allSeats > 0) {
+        const rankMems = mems.filter((m) => (effSeatsTotal[m] || 0) > 0);
+        const minOrder = (rankMems.length ? rankMems : mems).reduce(
+          (best, m) => Math.min(best, orderIdx[m] ?? 999),
+          999
+        );
         groups.push({
           id: `a:${a.id}`,
           rawId: a.id,
@@ -5718,6 +5914,7 @@ function renderParliamentHemicycle(sim) {
           color: a.color || '#64748b',
           seats: allSeats,
           pct: Number(a.totalPct || 0),
+          orderKey: minOrder,
         });
       }
     }
@@ -5734,6 +5931,7 @@ function renderParliamentHemicycle(sim) {
           color: p.color || '#64748b',
           seats: mv,
           pct: Number(sim.weightedNational?.[p.id] || 0),
+          orderKey: orderIdx[p.id] ?? 999,
         });
       }
     }
@@ -5750,11 +5948,16 @@ function renderParliamentHemicycle(sim) {
           color: p.color || '#64748b',
           seats: mv,
           pct: Number(sim.weightedNational?.[p.id] || 0),
+          orderKey: orderIdx[p.id] ?? 999,
         });
       }
     }
   }
-  groups.sort((a, b) => b.seats - a.seats);
+  if (isCustomOrder) {
+    groups.sort((a, b) => (a.orderKey - b.orderKey) || (b.seats - a.seats));
+  } else {
+    groups.sort((a, b) => b.seats - a.seats);
+  }
 
   const totalSeats = groups.reduce((acc, g) => acc + g.seats, 0);
   const layoutSeatsCount = totalSeats > 0 ? totalSeats : 600;
@@ -5774,17 +5977,6 @@ function renderParliamentHemicycle(sim) {
     }
   }
 
-  const dotsHtml = layout.seats
-    .map((pt, idx) => {
-      const g = seatMeta[idx];
-      if (!g) {
-        return `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${layout.seatRadius.toFixed(2)}" fill="#cbd5e1" fill-opacity="0.55" />`;
-      }
-      const titleText = `${g.label}: ${g.seats} MV (%${g.pct.toFixed(2)})`;
-      return `<circle class="hc-seat transition-opacity duration-150 cursor-pointer" data-hc-group="${escapeHtml(g.id)}" data-hc-kind="${g.kind}" data-hc-raw="${escapeHtml(g.rawId)}" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${layout.seatRadius.toFixed(2)}" fill="${g.color}"><title>${escapeHtml(titleText)}</title></circle>`;
-    })
-    .join('');
-
   const topGroup = groups[0] || null;
   const defaultCountTxt = totalSeats > 0 ? String(totalSeats) : '—';
   const defaultLabelTxt = topGroup
@@ -5797,19 +5989,191 @@ function renderParliamentHemicycle(sim) {
   const dividerYTop = layout.cy - layout.rOuter - 12;
   const dividerYBot = layout.cy - layout.rInner + 10;
 
-  svg.innerHTML = `
-    <line x1="300" y1="${dividerYTop.toFixed(1)}" x2="300" y2="${dividerYBot.toFixed(1)}" stroke="#0f172a" stroke-opacity="0.45" stroke-width="1.35" stroke-dasharray="4 3" pointer-events="none" />
-    <g pointer-events="none">
-      <rect x="284" y="1" width="32" height="15" rx="7.5" fill="#0f172a" />
-      <text x="300" y="11.5" text-anchor="middle" font-size="9" font-weight="800" fill="#ffffff">${majorityNum}</text>
-    </g>
-    <g id="parliamentHcSeatsG">${dotsHtml}</g>
-    <g id="parliamentHcCenterG" pointer-events="none">
-      <text id="parliamentHcCenterCount" x="300" y="242" text-anchor="middle" font-size="40" font-weight="900" fill="#0f172a" style="font-variant-numeric:tabular-nums">${escapeHtml(defaultCountTxt)}</text>
-      <text id="parliamentHcCenterLabel" x="300" y="264" text-anchor="middle" font-size="12.5" font-weight="800" fill="#334155">${escapeHtml(defaultLabelTxt)}</text>
-      <text id="parliamentHcCenterSub" x="300" y="281" text-anchor="middle" font-size="10.5" font-weight="600" fill="#64748b">${escapeHtml(defaultSubTxt)}</text>
-    </g>
-  `;
+  const arcPath = (cx, cy, r) => {
+    const x1 = (cx - r).toFixed(1);
+    const x2 = (cx + r).toFixed(1);
+    const y = cy.toFixed(1);
+    return `M ${x1} ${y} A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${x2} ${y}`;
+  };
+  const bandPath = (cx, cy, rOut, rIn) => {
+    const xo1 = (cx - rOut).toFixed(1);
+    const xo2 = (cx + rOut).toFixed(1);
+    const xi1 = (cx + rIn).toFixed(1);
+    const xi2 = (cx - rIn).toFixed(1);
+    const y = cy.toFixed(1);
+    return `M ${xo1} ${y} A ${rOut.toFixed(1)} ${rOut.toFixed(1)} 0 0 1 ${xo2} ${y} L ${xi1} ${y} A ${rIn.toFixed(1)} ${rIn.toFixed(1)} 0 0 0 ${xi2} ${y} Z`;
+  };
+  const spokeLines = [30, 60, 120, 150]
+    .map((deg) => {
+      const rad = (deg * Math.PI) / 180;
+      const r1 = layout.rInner - 10;
+      const r2 = layout.rOuter + 11;
+      const x1 = (layout.cx - Math.cos(rad) * r1).toFixed(1);
+      const y1 = (layout.cy - Math.sin(rad) * r1).toFixed(1);
+      const x2 = (layout.cx - Math.cos(rad) * r2).toFixed(1);
+      const y2 = (layout.cy - Math.sin(rad) * r2).toFixed(1);
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />`;
+    })
+    .join('');
+  const rBandOuter = layout.rOuter + 11;
+  const rBandInner = layout.rInner - 11;
+  const rMid = (layout.rInner + layout.rOuter) / 2;
+  const rPodium = layout.rInner - 18;
+
+  const canReuseSeats =
+    svg.__hcLayoutCount === layoutSeatsCount &&
+    typeof svg.querySelector === 'function' &&
+    Boolean(svg.querySelector('#parliamentHcSeatsG'));
+
+  const seatDelayMs = (idx) => {
+    const ratio = layout.seats.length > 1 ? idx / (layout.seats.length - 1) : 0;
+    return Math.round(ratio * 260);
+  };
+
+  if (!canReuseSeats) {
+    const dotsHtml = layout.seats
+      .map((pt, idx) => {
+        const g = seatMeta[idx];
+        const delayStyle = `style="--hc-delay:${seatDelayMs(idx)}ms"`;
+        if (!g) {
+          return `<circle class="hc-seat hc-seat-enter" ${delayStyle} data-hc-idx="${idx}" data-hc-group="" data-hc-kind="" data-hc-raw="" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${layout.seatRadius.toFixed(2)}" fill="#cbd5e1" fill-opacity="0.5" stroke="#94a3b8" stroke-opacity="0.22" stroke-width="0.45"><title></title></circle>`;
+        }
+        const titleText = `${g.label}: ${g.seats} MV (%${g.pct.toFixed(2)})`;
+        return `<circle class="hc-seat hc-seat-enter cursor-pointer" ${delayStyle} data-hc-idx="${idx}" data-hc-group="${escapeHtml(g.id)}" data-hc-kind="${g.kind}" data-hc-raw="${escapeHtml(g.rawId)}" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${layout.seatRadius.toFixed(2)}" fill="${g.color}" stroke="rgba(15,23,42,0.16)" stroke-width="0.5"><title>${escapeHtml(titleText)}</title></circle>`;
+      })
+      .join('');
+
+    svg.innerHTML = `
+      <defs>
+        <radialGradient id="hcArchBandGrad" cx="50%" cy="100%" r="100%">
+          <stop offset="36%" stop-color="#e2e8f0" stop-opacity="0.34" />
+          <stop offset="72%" stop-color="#f8fafc" stop-opacity="0.72" />
+          <stop offset="100%" stop-color="#cbd5e1" stop-opacity="0.28" />
+        </radialGradient>
+        <radialGradient id="hcPodiumGrad" cx="50%" cy="22%" r="86%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96" />
+          <stop offset="68%" stop-color="#f1f5f9" stop-opacity="0.90" />
+          <stop offset="100%" stop-color="#e2e8f0" stop-opacity="0.78" />
+        </radialGradient>
+        <linearGradient id="hcRimGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.18" />
+          <stop offset="50%" stop-color="#475569" stop-opacity="0.38" />
+          <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.18" />
+        </linearGradient>
+        <linearGradient id="hcDividerGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#0f172a" stop-opacity="0.62" />
+          <stop offset="100%" stop-color="#0f172a" stop-opacity="0.18" />
+        </linearGradient>
+        <filter id="hcSeatGroupShadow" x="-4%" y="-6%" width="108%" height="116%">
+          <feDropShadow dx="0" dy="1.2" stdDeviation="1.4" flood-color="#0f172a" flood-opacity="0.20" />
+        </filter>
+      </defs>
+      <g pointer-events="none">
+        <path d="${bandPath(layout.cx, layout.cy, rBandOuter, rBandInner)}" fill="url(#hcArchBandGrad)" stroke="url(#hcRimGrad)" stroke-width="0.9" />
+        <path d="${arcPath(layout.cx, layout.cy, rMid)}" fill="none" stroke="#64748b" stroke-opacity="0.16" stroke-width="0.75" stroke-dasharray="3 4" />
+        <path d="${arcPath(layout.cx, layout.cy, layout.rOuter + 17)}" fill="none" stroke="#64748b" stroke-opacity="0.18" stroke-width="0.75" stroke-dasharray="1.5 5" />
+        <g stroke="#64748b" stroke-opacity="0.14" stroke-width="0.75" stroke-dasharray="2 3">${spokeLines}</g>
+        <path d="${arcPath(layout.cx, layout.cy, rPodium)} L ${(layout.cx - rPodium).toFixed(1)} ${layout.cy.toFixed(1)} Z" fill="url(#hcPodiumGrad)" stroke="#cbd5e1" stroke-opacity="0.8" stroke-width="0.9" />
+        <line x1="${(layout.cx - rBandOuter - 8).toFixed(1)}" y1="${layout.cy.toFixed(1)}" x2="${(layout.cx + rBandOuter + 8).toFixed(1)}" y2="${layout.cy.toFixed(1)}" stroke="#94a3b8" stroke-opacity="0.32" stroke-width="0.9" />
+      </g>
+      <line x1="300" y1="${dividerYTop.toFixed(1)}" x2="300" y2="${dividerYBot.toFixed(1)}" stroke="url(#hcDividerGrad)" stroke-width="1.5" stroke-dasharray="4 3" pointer-events="none" />
+      <g pointer-events="none">
+        <rect x="282" y="1" width="36" height="16" rx="8" fill="#0f172a" stroke="rgba(255,255,255,0.65)" stroke-width="0.75" />
+        <text id="parliamentHcMajorityText" x="300" y="12" text-anchor="middle" font-size="9" font-weight="800" fill="#ffffff">${majorityNum}</text>
+      </g>
+      <g id="parliamentHcSeatsG" filter="url(#hcSeatGroupShadow)">${dotsHtml}</g>
+      <g id="parliamentHcCenterG" pointer-events="none">
+        <text id="parliamentHcCenterCount" x="300" y="242" text-anchor="middle" font-size="40" font-weight="900" fill="#0f172a" style="font-variant-numeric:tabular-nums">${escapeHtml(defaultCountTxt)}</text>
+        <text id="parliamentHcCenterLabel" x="300" y="264" text-anchor="middle" font-size="12.5" font-weight="800" fill="#334155">${escapeHtml(defaultLabelTxt)}</text>
+        <text id="parliamentHcCenterSub" x="300" y="281" text-anchor="middle" font-size="10.5" font-weight="600" fill="#64748b">${escapeHtml(defaultSubTxt)}</text>
+      </g>
+    `;
+    svg.__hcLayoutCount = layoutSeatsCount;
+  } else {
+    // Mevcut 600 koltuk düğümünü koru -> CSS fill geçişi ve değişen koltuklarda akıcı dalga animasyonu oynat
+    const majEl = svg.querySelector('#parliamentHcMajorityText');
+    if (majEl) majEl.textContent = String(majorityNum);
+
+    const prevDefs = svg.__hcDefaults || {};
+    const defsChanged =
+      prevDefs.count !== defaultCountTxt ||
+      prevDefs.label !== defaultLabelTxt ||
+      prevDefs.sub !== defaultSubTxt;
+
+    const countEl = svg.querySelector('#parliamentHcCenterCount');
+    const labelEl = svg.querySelector('#parliamentHcCenterLabel');
+    const subEl = svg.querySelector('#parliamentHcCenterSub');
+    if (countEl) { countEl.textContent = defaultCountTxt; countEl.setAttribute('fill', '#0f172a'); }
+    if (labelEl) labelEl.textContent = defaultLabelTxt;
+    if (subEl) subEl.textContent = defaultSubTxt;
+
+    if (defsChanged) {
+      const centerG = svg.querySelector('#parliamentHcCenterG');
+      if (centerG && centerG.classList) {
+        centerG.classList.remove('hc-center-swap');
+        const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => fn();
+        schedule(() => centerG.classList.add('hc-center-swap'));
+      }
+    }
+
+    const seatsG = svg.querySelector('#parliamentHcSeatsG');
+    const circles = seatsG ? seatsG.querySelectorAll('circle.hc-seat') : [];
+    const shifted = [];
+    circles.forEach((c, idx) => {
+      const g = seatMeta[idx];
+      const prevGroup = c.getAttribute('data-hc-group') || '';
+      const prevFill = c.getAttribute('fill') || '';
+      const nextGroup = g ? g.id : '';
+      const nextFill = g ? g.color : '#cbd5e1';
+
+      if (c.classList) {
+        c.classList.remove('hc-seat-enter', 'hc-seat-shift', 'hc-seat-clicked');
+      }
+
+      if (!g) {
+        c.setAttribute('data-hc-group', '');
+        c.setAttribute('data-hc-kind', '');
+        c.setAttribute('data-hc-raw', '');
+        c.setAttribute('fill', '#cbd5e1');
+        c.setAttribute('fill-opacity', '0.5');
+        c.setAttribute('stroke', '#94a3b8');
+        c.setAttribute('stroke-opacity', '0.22');
+        c.setAttribute('stroke-width', '0.45');
+        if (c.classList) c.classList.remove('cursor-pointer');
+        const t = c.querySelector('title');
+        if (t) t.textContent = '';
+      } else {
+        c.setAttribute('data-hc-group', g.id);
+        c.setAttribute('data-hc-kind', g.kind);
+        c.setAttribute('data-hc-raw', g.rawId);
+        c.setAttribute('fill', g.color);
+        c.setAttribute('fill-opacity', '1');
+        c.setAttribute('stroke', 'rgba(15,23,42,0.16)');
+        c.setAttribute('stroke-opacity', '1');
+        c.setAttribute('stroke-width', '0.5');
+        if (c.classList) c.classList.add('cursor-pointer');
+        const titleText = `${g.label}: ${g.seats} MV (%${g.pct.toFixed(2)})`;
+        const t = c.querySelector('title');
+        if (t) t.textContent = titleText;
+      }
+
+      if (prevGroup !== nextGroup || prevFill.toLowerCase() !== nextFill.toLowerCase()) {
+        if (c.style && typeof c.style.setProperty === 'function') {
+          c.style.setProperty('--hc-delay', `${Math.min(260, Math.round((shifted.length % 36) * 8 + (idx / Math.max(1, circles.length)) * 120))}ms`);
+        }
+        shifted.push(c);
+      }
+    });
+
+    if (shifted.length > 0) {
+      const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => fn();
+      schedule(() => {
+        shifted.forEach((c) => {
+          if (c.classList) c.classList.add('hc-seat-shift');
+        });
+      });
+    }
+  }
 
   svg.__hcGroups = groupByKey;
   svg.__hcDefaults = { count: defaultCountTxt, label: defaultLabelTxt, sub: defaultSubTxt };
@@ -5817,6 +6181,25 @@ function renderParliamentHemicycle(sim) {
   if (!svg.__hcEventsBound) {
     svg.__hcEventsBound = true;
     let activeKey = null;
+
+    const triggerCenterSwap = () => {
+      const centerG = svg.querySelector('#parliamentHcCenterG');
+      if (!centerG || !centerG.classList) return;
+      centerG.classList.remove('hc-center-swap');
+      const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => fn();
+      schedule(() => centerG.classList.add('hc-center-swap'));
+    };
+
+    const syncLegendActive = (key) => {
+      const leg = document.getElementById('parliamentHcLegend');
+      if (!leg) return;
+      leg.querySelectorAll('button[data-hc-group]').forEach((btn) => {
+        if (btn.classList) {
+          btn.classList.toggle('is-active', Boolean(key && btn.getAttribute('data-hc-group') === key));
+        }
+      });
+    };
+
     const applyHighlight = (key) => {
       if (activeKey === key) return;
       activeKey = key;
@@ -5826,45 +6209,1543 @@ function renderParliamentHemicycle(sim) {
       const labelEl = svg.querySelector('#parliamentHcCenterLabel');
       const subEl = svg.querySelector('#parliamentHcCenterSub');
       const seats = svg.querySelectorAll('circle.hc-seat');
+      syncLegendActive(key);
       if (!key || !gMap[key]) {
-        seats.forEach((c) => { c.style.opacity = '1'; });
+        seats.forEach((c) => {
+          const hasGroup = Boolean(c.getAttribute('data-hc-group'));
+          c.style.opacity = hasGroup ? '1' : '';
+        });
         if (countEl) { countEl.textContent = defs.count; countEl.setAttribute('fill', '#0f172a'); }
         if (labelEl) labelEl.textContent = defs.label;
         if (subEl) subEl.textContent = defs.sub;
+        triggerCenterSwap();
         return;
       }
       const g = gMap[key];
       seats.forEach((c) => {
-        c.style.opacity = c.getAttribute('data-hc-group') === key ? '1' : '0.18';
+        const gId = c.getAttribute('data-hc-group');
+        if (!gId) return;
+        c.style.opacity = gId === key ? '1' : '0.18';
       });
       if (countEl) { countEl.textContent = String(g.seats); countEl.setAttribute('fill', g.color || '#0f172a'); }
       if (labelEl) labelEl.textContent = g.short || g.label;
       if (subEl) subEl.textContent = `${g.label} · %${g.pct.toFixed(2)}`;
+      triggerCenterSwap();
+    };
+
+    const pulseClickedGroup = (groupKey) => {
+      const seats = svg.querySelectorAll('circle.hc-seat');
+      seats.forEach((c) => {
+        if (c.classList) c.classList.remove('hc-seat-clicked');
+      });
+      if (!groupKey) return;
+      const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => fn();
+      schedule(() => {
+        seats.forEach((c) => {
+          const gId = c.getAttribute('data-hc-group');
+          if (!gId) return;
+          if (gId === groupKey) {
+            c.style.opacity = '1';
+            if (c.classList) c.classList.add('hc-seat-clicked');
+          } else {
+            c.style.opacity = '0.22';
+          }
+        });
+      });
+    };
+
+    svg.__hcApplyHighlight = applyHighlight;
+    svg.__hcPulseClickedGroup = pulseClickedGroup;
+    svg.__hcResetClickedState = () => {
+      activeKey = null;
+      syncLegendActive(null);
+      const defs = svg.__hcDefaults || { count: '600', label: 'TBMM', sub: '' };
+      const countEl = svg.querySelector('#parliamentHcCenterCount');
+      const labelEl = svg.querySelector('#parliamentHcCenterLabel');
+      const subEl = svg.querySelector('#parliamentHcCenterSub');
+      if (countEl) { countEl.textContent = defs.count; countEl.setAttribute('fill', '#0f172a'); }
+      if (labelEl) labelEl.textContent = defs.label;
+      if (subEl) subEl.textContent = defs.sub;
+      svg.querySelectorAll('circle.hc-seat').forEach((c) => {
+        if (c.classList) c.classList.remove('hc-seat-clicked');
+        if (c.getAttribute('data-hc-group')) c.style.opacity = '1';
+      });
     };
 
     svg.addEventListener('mouseover', (e) => {
       const target = e.target && e.target.closest ? e.target.closest('circle.hc-seat') : null;
-      applyHighlight(target ? target.getAttribute('data-hc-group') : null);
+      const gId = target ? target.getAttribute('data-hc-group') : null;
+      applyHighlight(gId || null);
     });
-    svg.addEventListener('mouseleave', () => applyHighlight(null));
+    svg.addEventListener('mouseleave', () => {
+      if (!_dpdModalState.open) applyHighlight(null);
+    });
     svg.addEventListener('click', (e) => {
       const target = e.target && e.target.closest ? e.target.closest('circle.hc-seat') : null;
       if (!target) return;
       const kind = target.getAttribute('data-hc-kind');
       const rawId = target.getAttribute('data-hc-raw');
+      const gKey = target.getAttribute('data-hc-group');
       if (!rawId) return;
-      if (kind === 'party' && typeof focusPartyOnMaps === 'function') {
-        focusPartyOnMaps(rawId);
-      } else if (kind === 'alliance') {
-        state.electionView = 'parliament';
-        state.mapMode = 'alliance';
-        state.mapAllianceFocusId = rawId;
-        renderSummaryCards();
-        if (typeof updateMapVisuals === 'function') updateMapVisuals();
+      if (typeof svg.__hcPulseClickedGroup === 'function') {
+        svg.__hcPulseClickedGroup(gKey);
       }
+      openDiagramPartyDetailModal(kind || 'party', rawId);
     });
+  } else if (typeof svg.__hcApplyHighlight === 'function') {
+    svg.__hcApplyHighlight(null);
+  }
+
+  const legEl = document.getElementById('parliamentHcLegend');
+  if (legEl) {
+    if (groups.length === 0) {
+      legEl.innerHTML = '<span class="text-slate-400 font-semibold">Henüz meclis dağılımı hesaplanmadı.</span>';
+    } else {
+      legEl.innerHTML = groups
+        .map(
+          (g) => `
+            <button type="button" data-hc-group="${escapeHtml(g.id)}" data-hc-kind="${g.kind}" data-hc-raw="${escapeHtml(g.rawId)}" class="hc-leg-chip inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200/90 font-bold text-slate-800 cursor-pointer" title="${escapeHtml(`${g.label}: ${g.seats} MV (%${g.pct.toFixed(2)}) — ülke geneli detayları görmek için tıklayın`)}">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.color}"></span>
+              <span>${escapeHtml(g.short)}</span>
+              <span class="text-slate-500 font-semibold tabular-nums">${g.seats}</span>
+            </button>
+          `
+        )
+        .join('');
+    }
+    if (!legEl.__hcLegBound) {
+      legEl.__hcLegBound = true;
+      legEl.addEventListener('mouseover', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('button[data-hc-group]') : null;
+        if (!btn) return;
+        const svgEl = document.getElementById('parliamentHemicycleSvg');
+        if (svgEl && typeof svgEl.__hcApplyHighlight === 'function') {
+          svgEl.__hcApplyHighlight(btn.getAttribute('data-hc-group'));
+        }
+      });
+      legEl.addEventListener('mouseleave', () => {
+        if (_dpdModalState.open) return;
+        const svgEl = document.getElementById('parliamentHemicycleSvg');
+        if (svgEl && typeof svgEl.__hcApplyHighlight === 'function') {
+          svgEl.__hcApplyHighlight(null);
+        }
+      });
+      legEl.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('button[data-hc-raw]') : null;
+        if (!btn) return;
+        const kind = btn.getAttribute('data-hc-kind');
+        const rawId = btn.getAttribute('data-hc-raw');
+        const gKey = btn.getAttribute('data-hc-group');
+        if (!rawId) return;
+        const svgEl = document.getElementById('parliamentHemicycleSvg');
+        if (svgEl && typeof svgEl.__hcPulseClickedGroup === 'function') {
+          svgEl.__hcPulseClickedGroup(gKey);
+        }
+        openDiagramPartyDetailModal(kind || 'party', rawId);
+      });
+    }
   }
 }
+
+let _dpdModalState = {
+  open: false,
+  kind: 'party',
+  rawId: null,
+  filter: 'all',
+  sortBy: 'seats',
+  sortDir: 'desc',
+  search: '',
+  rows: [],
+  color: '#64748b',
+};
+
+function _dpdFormatSignedPct(val) {
+  const n = Number(val) || 0;
+  if (Math.abs(n) < 0.005) return '0.00';
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}`;
+}
+
+function _dpdFormatSignedInt(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n === 0) return '0';
+  return `${n > 0 ? '+' : ''}${n}`;
+}
+
+let _dpdCloseTimer = null;
+
+function closeDiagramPartyDetailModal() {
+  _dpdModalState.open = false;
+  const modal = document.getElementById('diagramPartyDetailModal');
+  const svgEl = document.getElementById('parliamentHemicycleSvg');
+  if (svgEl && typeof svgEl.__hcResetClickedState === 'function') {
+    svgEl.__hcResetClickedState();
+  }
+  if (!modal) return;
+  if (_dpdCloseTimer) {
+    clearTimeout(_dpdCloseTimer);
+    _dpdCloseTimer = null;
+  }
+  modal.classList.remove('is-open');
+  _dpdCloseTimer = setTimeout(() => {
+    if (!_dpdModalState.open) {
+      modal.classList.add('hidden');
+    }
+    _dpdCloseTimer = null;
+  }, 220);
+}
+
+function ensureDiagramPartyDetailModalBound() {
+  const modal = document.getElementById('diagramPartyDetailModal');
+  if (!modal || modal.__dpdBound) return;
+  modal.__dpdBound = true;
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) {
+      closeDiagramPartyDetailModal();
+    }
+  });
+
+  document.getElementById('dpdCloseBtn')?.addEventListener('click', () => {
+    closeDiagramPartyDetailModal();
+  });
+
+  document.getElementById('dpdCompareBtn')?.addEventListener('click', () => {
+    const kind = _dpdModalState.kind;
+    const rawId = _dpdModalState.rawId;
+    closeDiagramPartyDetailModal();
+    if (kind === 'alliance' && rawId) {
+      const pool = _pcGetCandidateEntities(state.sim, 'alliance');
+      const other = pool.find((item) => item.id !== rawId);
+      openPartyCompareModal(other ? [rawId, other.id] : [rawId], 'alliance');
+    } else if (kind === 'party' && rawId) {
+      const pool = _pcGetCandidateEntities(state.sim, 'party');
+      const other = pool.find((item) => item.id !== rawId);
+      openPartyCompareModal(other ? [rawId, other.id] : [rawId], 'party');
+    } else {
+      openPartyCompareModal(null, kind === 'alliance' ? 'alliance' : 'party');
+    }
+  });
+
+  document.getElementById('dpdFocusMapBtn')?.addEventListener('click', () => {
+    const kind = _dpdModalState.kind;
+    const rawId = _dpdModalState.rawId;
+    closeDiagramPartyDetailModal();
+    if (!rawId) return;
+    if (kind === 'party' && typeof focusPartyOnMaps === 'function') {
+      focusPartyOnMaps(rawId);
+    } else if (kind === 'alliance') {
+      state.electionView = 'parliament';
+      state.mapMode = 'alliance';
+      state.mapAllianceFocusId = rawId;
+      renderSummaryCards();
+      if (typeof updateMapVisuals === 'function') updateMapVisuals();
+    }
+  });
+
+  document.getElementById('dpdMetaStrip')?.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('button[data-dpd-open-kind]') : null;
+    if (!btn) return;
+    const nextKind = btn.getAttribute('data-dpd-open-kind');
+    const nextRawId = btn.getAttribute('data-dpd-open-id');
+    if (nextRawId) openDiagramPartyDetailModal(nextKind || 'party', nextRawId);
+  });
+
+  modal.querySelectorAll('button[data-dpd-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextFilter = btn.getAttribute('data-dpd-filter') || 'all';
+      _dpdModalState.filter = nextFilter;
+      renderDiagramPartyDetailTable();
+    });
+  });
+
+  const searchEl = document.getElementById('dpdProvSearch');
+  if (searchEl) {
+    searchEl.addEventListener('input', () => {
+      _dpdModalState.search = searchEl.value || '';
+      renderDiagramPartyDetailTable();
+    });
+  }
+
+  modal.querySelectorAll('th[data-dpd-sort]').forEach((th) => {
+    th.addEventListener('click', () => {
+      const col = th.getAttribute('data-dpd-sort');
+      if (!col) return;
+      if (_dpdModalState.sortBy === col) {
+        _dpdModalState.sortDir = _dpdModalState.sortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        _dpdModalState.sortBy = col;
+        _dpdModalState.sortDir = col === 'name' ? 'asc' : 'desc';
+      }
+      renderDiagramPartyDetailTable();
+    });
+  });
+
+  document.getElementById('dpdProvTableBody')?.addEventListener('click', (e) => {
+    const tr = e.target && e.target.closest ? e.target.closest('tr[data-dpd-prov-id]') : null;
+    if (!tr) return;
+    const provId = Number(tr.getAttribute('data-dpd-prov-id'));
+    if (!Number.isFinite(provId)) return;
+    closeDiagramPartyDetailModal();
+    state.electionView = 'parliament';
+    if (state.mapMode === 'parliament') {
+      state.mapMode = 'winner';
+    }
+    state.selectedProvinceId = provId;
+    state.selectedRegionId = null;
+    state.selectedDistrictId = null;
+    renderSummaryCards();
+    if (typeof updateMapVisuals === 'function') updateMapVisuals();
+    if (typeof renderProvinceDetail === 'function') renderProvinceDetail();
+  });
+}
+
+function renderDiagramPartyDetailTable() {
+  const modal = document.getElementById('diagramPartyDetailModal');
+  if (!modal) return;
+  const { filter, sortBy, sortDir, search, rows, color } = _dpdModalState;
+
+  modal.querySelectorAll('button[data-dpd-filter]').forEach((btn) => {
+    const isActive = btn.getAttribute('data-dpd-filter') === filter;
+    btn.className = isActive
+      ? 'px-2 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer'
+      : 'px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer';
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+
+  modal.querySelectorAll('th[data-dpd-sort]').forEach((th) => {
+    const col = th.getAttribute('data-dpd-sort');
+    const baseLabel = th.getAttribute('data-base-label') || th.textContent.replace(/[▲▼]\s*$/, '').trim();
+    if (!th.getAttribute('data-base-label')) th.setAttribute('data-base-label', baseLabel);
+    if (col === sortBy) {
+      th.textContent = `${baseLabel} ${sortDir === 'asc' ? '▲' : '▼'}`;
+      th.classList.add('text-slate-900');
+    } else {
+      th.textContent = baseLabel;
+      th.classList.remove('text-slate-900');
+    }
+  });
+
+  const q = typeof normalizeTrName === 'function' ? normalizeTrName(search || '') : String(search || '').toLowerCase().trim();
+  let filtered = rows.filter((r) => {
+    if (filter === 'hasSeats' && r.seats <= 0) return false;
+    if (filter === 'won' && !r.isFirst) return false;
+    if (q) {
+      const nName = typeof normalizeTrName === 'function' ? normalizeTrName(r.name) : r.name.toLowerCase();
+      if (!nName.includes(q) && !String(r.plate).includes(q)) return false;
+    }
+    return true;
+  });
+
+  const dir = sortDir === 'asc' ? 1 : -1;
+  filtered.sort((a, b) => {
+    let cmp = 0;
+    if (sortBy === 'name') cmp = a.name.localeCompare(b.name, 'tr');
+    else if (sortBy === 'provMv') cmp = a.provMv - b.provMv;
+    else if (sortBy === 'basePct') cmp = a.basePct - b.basePct;
+    else if (sortBy === 'simPct') cmp = a.simPct - b.simPct;
+    else if (sortBy === 'diffPct') cmp = a.diffPct - b.diffPct;
+    else cmp = a.seats - b.seats;
+    if (cmp === 0) cmp = (b.simPct - a.simPct) || a.name.localeCompare(b.name, 'tr');
+    return cmp * dir;
+  });
+
+  const countEl = document.getElementById('dpdProvCount');
+  if (countEl) countEl.textContent = `${filtered.length} / ${rows.length} il`;
+
+  const tbody = document.getElementById('dpdProvTableBody');
+  if (!tbody) return;
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-400 font-semibold">Seçilen filtreye uygun il bulunamadı.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((r) => {
+      const diffCls = r.diffPct > 0.005 ? 'text-emerald-600' : r.diffPct < -0.005 ? 'text-rose-600' : 'text-slate-400';
+      const seatSharePct = r.provMv > 0 ? Math.min(100, (r.seats / r.provMv) * 100) : 0;
+      return `
+        <tr data-dpd-prov-id="${r.id}" class="hover:bg-slate-50 cursor-pointer transition" title="${escapeHtml(`${r.name} ilini haritada seç`)}">
+          <td class="py-1.5 px-3 whitespace-nowrap">
+            <span class="font-mono text-[10px] text-slate-400 mr-1">${escapeHtml(r.plate)}</span>
+            <span class="font-bold text-slate-900">${escapeHtml(r.name)}</span>
+            ${r.isFirst ? '<span class="ml-1 text-[9px] px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold">1.</span>' : ''}
+          </td>
+          <td class="py-1.5 px-2 text-center font-semibold text-slate-600">${r.provMv}</td>
+          <td class="py-1.5 px-2 text-right font-mono text-slate-500">%${r.basePct.toFixed(2)}</td>
+          <td class="py-1.5 px-2 text-right font-mono font-bold text-slate-900">%${r.simPct.toFixed(2)}</td>
+          <td class="py-1.5 px-2 text-right font-mono font-bold ${diffCls}">${_dpdFormatSignedPct(r.diffPct)}</td>
+          <td class="py-1.5 px-3 text-right whitespace-nowrap">
+            <div class="inline-flex items-center justify-end gap-2">
+              <div class="hidden sm:block w-14 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                <div class="h-full rounded-full" style="width:${seatSharePct.toFixed(1)}%;background:${color}"></div>
+              </div>
+              <span class="font-black ${r.seats > 0 ? 'text-slate-900' : 'text-slate-300'} min-w-[1.5rem] text-right">${r.seats}</span>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+function openDiagramPartyDetailModal(kind, rawId) {
+  const sim = state.sim;
+  const modal = document.getElementById('diagramPartyDetailModal');
+  if (!sim || !modal || !rawId) return;
+  ensureDiagramPartyDetailModalBound();
+
+  const effSeatsTotal = getEffectiveSeatsTotal(sim);
+  const effNatBase = sim.effectiveNationalBase || (typeof computeEffectiveNationalBase === 'function' ? computeEffectiveNationalBase() : {});
+  const baseSeatsMap = state.baseSeats || {};
+  const { stage1: effNatStage1, stage3: effNatStage3 } =
+    typeof getEffectiveNationalStageSeats === 'function'
+      ? getEffectiveNationalStageSeats(sim)
+      : { stage1: sim.stage1SeatsByParty || {}, stage3: sim.nationalRemainderSeats || {} };
+
+  let entityKind = kind === 'alliance' ? 'alliance' : 'party';
+  let title = '';
+  let shortName = '';
+  let color = '#64748b';
+  let memberIds = [];
+  let allianceObj = null;
+  let parentAlliance = null;
+
+  if (entityKind === 'alliance') {
+    allianceObj = (sim.allianceStats || []).find((a) => a.id === rawId) || null;
+    if (!allianceObj) return;
+    memberIds = (allianceObj.members || []).filter(Boolean);
+    title = allianceObj.name || rawId;
+    shortName = allianceObj.name || rawId;
+    color = allianceObj.color || '#64748b';
+  } else {
+    const p = PARTY_MAP[rawId] || getPartyMeta(rawId);
+    if (!p) return;
+    memberIds = [rawId];
+    title = p.name || rawId;
+    shortName = p.short || rawId;
+    color = p.color || '#64748b';
+    parentAlliance = (sim.allianceStats || []).find((a) => (a.members || []).includes(rawId)) || null;
+  }
+
+  const totalSeats = memberIds.reduce((sum, id) => sum + (effSeatsTotal[id] || 0), 0);
+  const baseSeatsTotal = memberIds.reduce((sum, id) => sum + (baseSeatsMap[id] || 0), 0);
+  const seatDiff = totalSeats - baseSeatsTotal;
+  const seatPct = (totalSeats / 600) * 100;
+
+  const natVotePct = entityKind === 'alliance'
+    ? memberIds.reduce((sum, id) => sum + Number(sim.weightedNational?.[id] || 0), 0)
+    : Number(sim.weightedNational?.[rawId] || 0);
+  const natBasePct = memberIds.reduce((sum, id) => sum + Number(effNatBase[id] ?? PARTY_MAP[id]?.base ?? 0), 0);
+  const natVoteDiff = natVotePct - natBasePct;
+
+  const stage1Sum = memberIds.reduce((sum, id) => sum + Number(effNatStage1[id] || 0), 0);
+  const stage3Sum = memberIds.reduce((sum, id) => sum + Number(effNatStage3[id] || 0), 0);
+
+  // Province-level aggregation for exact won/seats/region breakdown
+  const memberSet = new Set(memberIds);
+  const otherAllianceByParty = {};
+  for (const a of sim.allianceStats || []) {
+    if (entityKind === 'alliance' && a.id === rawId) continue;
+    for (const mid of a.members || []) {
+      otherAllianceByParty[mid] = a.id;
+    }
+  }
+
+  let totalValidVotes = 0;
+  let entityValidVotes = 0;
+  let wonProvCount = 0;
+  let seatProvCount = 0;
+  let wonProvSeatTotal = 0;
+  let bestProv = null;
+
+  const regionNames =
+    typeof SIM_GEO_REGIONS !== 'undefined'
+      ? SIM_GEO_REGIONS
+      : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
+  const regionColors = typeof SIM_GEO_REGION_COLORS !== 'undefined' ? SIM_GEO_REGION_COLORS : {};
+  const regionAgg = {};
+  for (const rn of regionNames) {
+    regionAgg[rn] = { name: rn, color: regionColors[rn] || '#64748b', validSum: 0, simWeighted: 0, baseWeighted: 0, seats: 0, totalMv: 0, provCount: 0, wonCount: 0 };
+  }
+
+  const rows = [];
+  for (const prov of PROVINCES) {
+    const res = sim.provinceResults?.[prov.id];
+    const w = Math.max(0, Number(res?.validVotes ?? prov.votes ?? 0));
+    const effPrSeats = res ? getEffectiveUnitSeats(res) : {};
+    const simPct = memberIds.reduce((sum, id) => sum + Number(res?.simVotes?.[id] || 0), 0);
+    const basePct = memberIds.reduce((sum, id) => sum + Number(res?.effBase?.[id] ?? prov.base?.[id] ?? 0), 0);
+    const seats = memberIds.reduce((sum, id) => sum + Number(effPrSeats[id] || 0), 0);
+
+    let isFirst = false;
+    if (res) {
+      if (entityKind === 'party') {
+        isFirst = res.winnerId === rawId;
+      } else {
+        const groupedVotes = {};
+        for (const [pid, pctRaw] of Object.entries(res.simVotes || {})) {
+          const pct = Number(pctRaw || 0);
+          if (memberSet.has(pid)) {
+            groupedVotes.__target = (groupedVotes.__target || 0) + pct;
+          } else {
+            const gKey = otherAllianceByParty[pid] ? `a:${otherAllianceByParty[pid]}` : `p:${pid}`;
+            groupedVotes[gKey] = (groupedVotes[gKey] || 0) + pct;
+          }
+        }
+        const targetVote = groupedVotes.__target || 0;
+        let maxOther = -1;
+        for (const [k, v] of Object.entries(groupedVotes)) {
+          if (k === '__target') continue;
+          if (v > maxOther) maxOther = v;
+        }
+        isFirst = targetVote > 0 && targetVote >= maxOther - 1e-9;
+      }
+    }
+
+    totalValidVotes += w;
+    entityValidVotes += (simPct / 100) * w;
+    if (isFirst) {
+      wonProvCount += 1;
+      wonProvSeatTotal += Number(prov.mv) || 0;
+    }
+    if (seats > 0) seatProvCount += 1;
+    if (!bestProv || simPct > bestProv.simPct) {
+      bestProv = { name: prov.name, simPct, seats };
+    }
+
+    const rName = prov.region || 'Marmara';
+    if (!regionAgg[rName]) {
+      regionAgg[rName] = { name: rName, color: regionColors[rName] || '#64748b', validSum: 0, simWeighted: 0, baseWeighted: 0, seats: 0, totalMv: 0, provCount: 0, wonCount: 0 };
+    }
+    const rg = regionAgg[rName];
+    rg.validSum += w;
+    rg.simWeighted += simPct * w;
+    rg.baseWeighted += basePct * w;
+    rg.seats += seats;
+    rg.totalMv += Number(prov.mv) || 0;
+    rg.provCount += 1;
+    if (isFirst) rg.wonCount += 1;
+
+    rows.push({
+      id: prov.id,
+      plate: prov.plate || String(prov.id).padStart(2, '0'),
+      name: prov.name,
+      region: rName,
+      provMv: Number(prov.mv) || 0,
+      basePct,
+      simPct,
+      diffPct: simPct - basePct,
+      seats,
+      isFirst,
+    });
+  }
+
+  // Update header
+  const badgeEl = document.getElementById('dpdColorBadge');
+  if (badgeEl) badgeEl.style.background = color;
+  const titleEl = document.getElementById('dpdModalTitle');
+  if (titleEl) titleEl.textContent = title;
+  const subEl = document.getElementById('dpdModalSub');
+  if (subEl) {
+    const parts = [entityKind === 'alliance' ? `İttifak · ${memberIds.length} parti` : shortName];
+    if (entityKind === 'party' && parentAlliance) parts.push(`${parentAlliance.name} üyesi`);
+    if (typeof isJointListMergedView === 'function' && hasJointListSeats(sim)) {
+      parts.push(state.jointListSeatView === 'merged' ? 'Ortak Liste: Birleşik' : 'Ortak Liste: Ayrı');
+    }
+    if (state.electionSystem === 'milli_bakiye') parts.push('Milli Bakiye');
+    subEl.textContent = parts.join(' · ');
+  }
+  const compareBtn = document.getElementById('dpdCompareBtn');
+  if (compareBtn) {
+    compareBtn.classList.remove('hidden');
+    compareBtn.title = entityKind === 'alliance'
+      ? 'Bu ittifakı diğer ittifaklarla yan yana karşılaştır'
+      : 'Bu partiyi diğer partilerle yan yana karşılaştır';
+  }
+  const focusBtn = document.getElementById('dpdFocusMapBtn');
+  if (focusBtn) {
+    focusBtn.textContent = entityKind === 'alliance' ? 'İttifak Haritasında Göster' : 'Haritada Göster';
+  }
+
+  // Update KPI cards
+  const kpiGrid = document.getElementById('dpdKpiGrid');
+  if (kpiGrid) {
+    const seatDiffCls = seatDiff > 0 ? 'text-emerald-600' : seatDiff < 0 ? 'text-rose-600' : 'text-slate-500';
+    const voteDiffCls = natVoteDiff > 0.005 ? 'text-emerald-600' : natVoteDiff < -0.005 ? 'text-rose-600' : 'text-slate-500';
+    const approxVotesText = totalValidVotes > 0
+      ? `≈ ${Math.round(entityValidVotes).toLocaleString('tr-TR')} oy`
+      : '—';
+    kpiGrid.innerHTML = `
+      <div class="dpd-kpi-card rounded-xl border border-slate-200/90 bg-slate-50/70 p-3" style="animation-delay:0ms">
+        <div class="text-[10.5px] font-bold text-slate-500 uppercase tracking-wide">Milletvekili</div>
+        <div class="mt-1 flex items-baseline gap-1.5">
+          <span class="text-xl font-black text-slate-900 leading-none">${totalSeats}</span>
+          <span class="text-[11px] font-bold text-slate-500">/ 600</span>
+        </div>
+        <div class="mt-1 text-[10.5px] font-semibold text-slate-600 flex items-center justify-between gap-1">
+          <span>Meclis %${seatPct.toFixed(1)}</span>
+          <span class="${seatDiffCls} font-bold">${_dpdFormatSignedInt(seatDiff)} (baz ${baseSeatsTotal})</span>
+        </div>
+      </div>
+      <div class="dpd-kpi-card rounded-xl border border-slate-200/90 bg-slate-50/70 p-3" style="animation-delay:40ms">
+        <div class="text-[10.5px] font-bold text-slate-500 uppercase tracking-wide">Ulusal Oy Oranı</div>
+        <div class="mt-1 flex items-baseline gap-1.5">
+          <span class="text-xl font-black text-slate-900 leading-none">%${natVotePct.toFixed(2)}</span>
+        </div>
+        <div class="mt-1 text-[10.5px] font-semibold text-slate-600 flex items-center justify-between gap-1">
+          <span class="truncate">${escapeHtml(approxVotesText)}</span>
+          <span class="${voteDiffCls} font-bold shrink-0">${_dpdFormatSignedPct(natVoteDiff)} puan</span>
+        </div>
+      </div>
+      <div class="dpd-kpi-card rounded-xl border border-slate-200/90 bg-slate-50/70 p-3" style="animation-delay:80ms">
+        <div class="text-[10.5px] font-bold text-slate-500 uppercase tracking-wide">1. Olduğu İl</div>
+        <div class="mt-1 flex items-baseline gap-1.5">
+          <span class="text-xl font-black text-slate-900 leading-none">${wonProvCount}</span>
+          <span class="text-[11px] font-bold text-slate-500">/ 81 il</span>
+        </div>
+        <div class="mt-1 text-[10.5px] font-semibold text-slate-600 truncate">
+          ${wonProvCount > 0 ? `Bu iller toplam ${wonProvSeatTotal} MV` : 'Birincilik yok'}
+        </div>
+      </div>
+      <div class="dpd-kpi-card rounded-xl border border-slate-200/90 bg-slate-50/70 p-3" style="animation-delay:120ms">
+        <div class="text-[10.5px] font-bold text-slate-500 uppercase tracking-wide">MV Çıkardığı İl</div>
+        <div class="mt-1 flex items-baseline gap-1.5">
+          <span class="text-xl font-black text-slate-900 leading-none">${seatProvCount}</span>
+          <span class="text-[11px] font-bold text-slate-500">/ 81 il</span>
+        </div>
+        <div class="mt-1 text-[10.5px] font-semibold text-slate-600 truncate">
+          ${bestProv ? `En yüksek: ${escapeHtml(bestProv.name)} (%${bestProv.simPct.toFixed(1)})` : '—'}
+        </div>
+      </div>
+    `;
+  }
+
+  // Optional meta strip: Milli Bakiye stage split & alliance member chips
+  const metaStrip = document.getElementById('dpdMetaStrip');
+  if (metaStrip) {
+    const chips = [];
+    if (state.electionSystem === 'milli_bakiye' && stage3Sum > 0) {
+      chips.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold">1. Aşama: ${stage1Sum} MV</span>`);
+      chips.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-100 border border-indigo-300 text-indigo-950 font-extrabold">Milli Bakiye: +${stage3Sum} MV</span>`);
+    }
+    if (entityKind === 'alliance' && memberIds.length > 0) {
+      chips.push('<span class="text-slate-500 font-bold mr-0.5">Üye partiler:</span>');
+      memberIds.forEach((mid) => {
+        const mp = PARTY_MAP[mid] || getPartyMeta(mid);
+        const mv = effSeatsTotal[mid] || 0;
+        const pct = Number(sim.weightedNational?.[mid] || 0);
+        chips.push(`
+          <button type="button" data-dpd-open-kind="party" data-dpd-open-id="${escapeHtml(mid)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-100 border border-slate-200/90 text-slate-800 font-bold transition cursor-pointer">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${mp.color || '#64748b'}"></span>
+            <span>${escapeHtml(mp.short || mid)}</span>
+            <span class="text-slate-500 font-semibold">${mv} MV · %${pct.toFixed(1)}</span>
+          </button>
+        `);
+      });
+    } else if (entityKind === 'party' && parentAlliance) {
+      chips.push('<span class="text-slate-500 font-bold mr-0.5">İttifak:</span>');
+      chips.push(`
+        <button type="button" data-dpd-open-kind="alliance" data-dpd-open-id="${escapeHtml(parentAlliance.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-100 border border-slate-200/90 text-slate-800 font-bold transition cursor-pointer">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${parentAlliance.color || '#64748b'}"></span>
+          <span>${escapeHtml(parentAlliance.name)}</span>
+          <span class="text-slate-500 font-semibold">detayı →</span>
+        </button>
+      `);
+    }
+    if (chips.length > 0) {
+      metaStrip.innerHTML = chips.join('');
+      metaStrip.classList.remove('hidden');
+    } else {
+      metaStrip.classList.add('hidden');
+      metaStrip.innerHTML = '';
+    }
+  }
+
+  // Update 7 geographic region grid
+  const regMeta = document.getElementById('dpdRegionMeta');
+  if (regMeta) {
+    regMeta.textContent = entityKind === 'alliance' ? 'Toplam ittifak oyu ve vekili' : 'Ağırlıklı oy ortalaması ve vekil sayısı';
+  }
+  const regGrid = document.getElementById('dpdRegionGrid');
+  if (regGrid) {
+    const regList = Object.values(regionAgg);
+    regGrid.innerHTML = regList
+      .map((rg) => {
+        const avgSim = rg.validSum > 0 ? rg.simWeighted / rg.validSum : 0;
+        const avgBase = rg.validSum > 0 ? rg.baseWeighted / rg.validSum : 0;
+        const diff = avgSim - avgBase;
+        const diffCls = diff > 0.005 ? 'text-emerald-600' : diff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+        const barW = Math.min(100, Math.max(0, avgSim));
+        return `
+          <div class="rounded-xl border border-slate-200/90 bg-white p-2.5 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="inline-flex items-center gap-1.5 font-extrabold text-slate-800 text-[11px] truncate">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${rg.color}"></span>
+                <span class="truncate">${escapeHtml(rg.name)}</span>
+              </span>
+              <span class="text-[10.5px] font-black text-slate-900 shrink-0">${rg.seats}<span class="text-slate-400 font-semibold">/${rg.totalMv}</span></span>
+            </div>
+            <div class="flex items-baseline justify-between gap-1.5">
+              <span class="font-mono text-[13px] font-black text-slate-900">%${avgSim.toFixed(2)}</span>
+              <span class="font-mono text-[10px] font-bold ${diffCls}">${_dpdFormatSignedPct(diff)}</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+              <div class="dpd-reg-bar h-full rounded-full" style="width:${barW.toFixed(1)}%;background:${color}"></div>
+            </div>
+            <div class="text-[10px] text-slate-500 font-semibold flex items-center justify-between">
+              <span>${rg.provCount} il</span>
+              <span>${rg.wonCount > 0 ? `${rg.wonCount} ilde 1.` : '1. il yok'}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  _dpdModalState = {
+    open: true,
+    kind: entityKind,
+    rawId,
+    filter: 'all',
+    sortBy: 'seats',
+    sortDir: 'desc',
+    search: '',
+    rows,
+    color,
+  };
+  const searchEl = document.getElementById('dpdProvSearch');
+  if (searchEl) searchEl.value = '';
+  renderDiagramPartyDetailTable();
+  if (_dpdCloseTimer) {
+    clearTimeout(_dpdCloseTimer);
+    _dpdCloseTimer = null;
+  }
+  modal.classList.remove('hidden');
+  if (typeof modal.getBoundingClientRect === 'function') modal.getBoundingClientRect();
+  const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => fn();
+  schedule(() => {
+    if (_dpdModalState.open) modal.classList.add('is-open');
+  });
+}
+
+
+let _pcModalState = {
+  open: false,
+  entityMode: 'party', // 'party' | 'alliance'
+  selectedPartyIds: [],
+  selectedAllianceIds: [],
+  regionMetric: 'vote',
+  filter: 'all',
+  search: '',
+  sortBy: 'margin',
+  sortDir: 'asc',
+};
+let _pcCloseTimer = null;
+
+function _pcGetSelectedIds() {
+  return _pcModalState.entityMode === 'alliance'
+    ? _pcModalState.selectedAllianceIds
+    : _pcModalState.selectedPartyIds;
+}
+
+function _pcSetSelectedIds(ids) {
+  if (_pcModalState.entityMode === 'alliance') {
+    _pcModalState.selectedAllianceIds = ids;
+  } else {
+    _pcModalState.selectedPartyIds = ids;
+  }
+}
+
+function _pcGetCandidateEntities(sim, modeInput = null) {
+  const mode = (modeInput || _pcModalState.entityMode) === 'alliance' ? 'alliance' : 'party';
+  const effSeatsTotal = getEffectiveSeatsTotal(sim);
+  const effNatBase = sim?.effectiveNationalBase || (typeof computeEffectiveNationalBase === 'function' ? computeEffectiveNationalBase() : {});
+  const baseSeatsMap = state.baseSeats || {};
+
+  if (mode === 'alliance') {
+    const alliances = Array.isArray(sim?.allianceStats) ? sim.allianceStats : [];
+    const covered = new Set();
+    const list = alliances.map((a) => {
+      const mems = (a.members || []).filter(Boolean);
+      mems.forEach((m) => covered.add(m));
+      const seats = mems.reduce((acc, m) => acc + (effSeatsTotal[m] || 0), 0);
+      const baseSeats = mems.reduce((acc, m) => acc + (baseSeatsMap[m] || 0), 0);
+      const votePct = mems.reduce((acc, m) => acc + Number(sim?.weightedNational?.[m] || 0), 0);
+      const basePct = mems.reduce((acc, m) => acc + Number(effNatBase[m] ?? PARTY_MAP[m]?.base ?? 0), 0);
+      const memberShorts = mems.map((m) => PARTY_MAP[m]?.short || m).join(', ');
+      return {
+        id: a.id,
+        kind: 'alliance',
+        name: a.name || a.id,
+        short: a.name || a.id,
+        subLabel: `${mems.length} parti · ${memberShorts}`,
+        color: a.color || '#64748b',
+        memberIds: mems,
+        seats,
+        baseSeats,
+        votePct,
+        basePct,
+        isUnaligned: false,
+      };
+    });
+
+    // Tek veya daha fazla ittifak varsa kalan partileri "İttifak Dışı" bloğu olarak ekle
+    if (alliances.length >= 1) {
+      const unalignedMems = PARTIES.filter((p) => !covered.has(p.id) && p.id !== 'diger')
+        .filter((p) => (effSeatsTotal[p.id] || 0) > 0 || Number(sim?.weightedNational?.[p.id] || 0) > 0.05)
+        .map((p) => p.id);
+      if (unalignedMems.length > 0) {
+        const seats = unalignedMems.reduce((acc, m) => acc + (effSeatsTotal[m] || 0), 0);
+        const baseSeats = unalignedMems.reduce((acc, m) => acc + (baseSeatsMap[m] || 0), 0);
+        const votePct = unalignedMems.reduce((acc, m) => acc + Number(sim?.weightedNational?.[m] || 0), 0);
+        const basePct = unalignedMems.reduce((acc, m) => acc + Number(effNatBase[m] ?? PARTY_MAP[m]?.base ?? 0), 0);
+        list.push({
+          id: '__unaligned__',
+          kind: 'alliance',
+          name: 'İttifak Dışı Partiler',
+          short: 'İttifak Dışı',
+          subLabel: `${unalignedMems.length} parti`,
+          color: '#64748b',
+          memberIds: unalignedMems,
+          seats,
+          baseSeats,
+          votePct,
+          basePct,
+          isUnaligned: true,
+        });
+      }
+    }
+
+    return list.sort((a, b) => {
+      if (a.isUnaligned !== b.isUnaligned) return a.isUnaligned ? 1 : -1;
+      return (b.seats - a.seats) || (b.votePct - a.votePct);
+    });
+  }
+
+  const activeSet = new Set((typeof getActiveParties === 'function' ? getActiveParties() : PARTIES).map((p) => p.id));
+  return PARTIES
+    .filter((p) => p.id !== 'diger' && (activeSet.has(p.id) || (effSeatsTotal[p.id] || 0) > 0 || (sim?.weightedNational?.[p.id] || 0) > 0.05))
+    .map((p) => ({
+      id: p.id,
+      kind: 'party',
+      name: p.name || p.id,
+      short: p.short || p.id,
+      subLabel: p.name || p.id,
+      color: p.color || '#64748b',
+      memberIds: [p.id],
+      seats: effSeatsTotal[p.id] || 0,
+      baseSeats: baseSeatsMap[p.id] || 0,
+      votePct: Number(sim?.weightedNational?.[p.id] || 0),
+      basePct: Number(effNatBase[p.id] ?? p.base ?? 0),
+      isUnaligned: false,
+    }))
+    .sort((a, b) => (b.seats - a.seats) || (b.votePct - a.votePct));
+}
+
+function closePartyCompareModal() {
+  _pcModalState.open = false;
+  const modal = document.getElementById('partyCompareModal');
+  if (!modal) return;
+  if (_pcCloseTimer) {
+    clearTimeout(_pcCloseTimer);
+    _pcCloseTimer = null;
+  }
+  modal.classList.remove('is-open');
+  _pcCloseTimer = setTimeout(() => {
+    if (!_pcModalState.open) {
+      modal.classList.add('hidden');
+    }
+    _pcCloseTimer = null;
+  }, 220);
+}
+
+function ensurePartyCompareModalBound() {
+  const modal = document.getElementById('partyCompareModal');
+  if (!modal || modal.__pcBound) return;
+  modal.__pcBound = true;
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closePartyCompareModal();
+  });
+  document.getElementById('pcCloseBtn')?.addEventListener('click', closePartyCompareModal);
+
+  modal.querySelectorAll('button[data-pc-entity]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.getAttribute('data-pc-entity') === 'alliance' ? 'alliance' : 'party';
+      if (_pcModalState.entityMode === nextMode) return;
+      _pcModalState.entityMode = nextMode;
+      renderPartyCompareModal();
+    });
+  });
+
+  document.getElementById('pcPartyChips')?.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('button[data-pc-party-id]') : null;
+    if (!btn) return;
+    const pid = btn.getAttribute('data-pc-party-id');
+    if (!pid) return;
+    const cur = _pcGetSelectedIds().slice();
+    const idx = cur.indexOf(pid);
+    if (idx >= 0) {
+      if (cur.length <= 2) return; // En az 2 öğe seçili kalmalı
+      cur.splice(idx, 1);
+    } else {
+      if (cur.length >= 6) cur.shift(); // En fazla 6 öğe
+      cur.push(pid);
+    }
+    _pcSetSelectedIds(cur);
+    renderPartyCompareModal();
+  });
+
+  modal.querySelectorAll('button[data-pc-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const n = Math.max(2, Math.min(6, Number(btn.getAttribute('data-pc-preset')) || 2));
+      const pool = _pcGetCandidateEntities(state.sim, _pcModalState.entityMode);
+      _pcSetSelectedIds(pool.slice(0, n).map((p) => p.id));
+      renderPartyCompareModal();
+    });
+  });
+
+  modal.querySelectorAll('button[data-pc-metric]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-pc-metric') === 'seats' ? 'seats' : 'vote';
+      _pcModalState.regionMetric = next;
+      renderPartyCompareRegionBars();
+    });
+  });
+
+  modal.querySelectorAll('button[data-pc-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      _pcModalState.filter = btn.getAttribute('data-pc-filter') || 'all';
+      renderPartyCompareProvTable();
+    });
+  });
+
+  const searchEl = document.getElementById('pcProvSearch');
+  if (searchEl) {
+    searchEl.addEventListener('input', () => {
+      _pcModalState.search = searchEl.value || '';
+      renderPartyCompareProvTable();
+    });
+  }
+
+  document.getElementById('pcProvTableHead')?.addEventListener('click', (e) => {
+    const th = e.target && e.target.closest ? e.target.closest('th[data-pc-sort]') : null;
+    if (!th) return;
+    const col = th.getAttribute('data-pc-sort');
+    if (!col) return;
+    if (_pcModalState.sortBy === col) {
+      _pcModalState.sortDir = _pcModalState.sortDir === 'desc' ? 'asc' : 'desc';
+    } else {
+      _pcModalState.sortBy = col;
+      _pcModalState.sortDir = col === 'name' || col === 'margin' ? 'asc' : 'desc';
+    }
+    renderPartyCompareProvTable();
+  });
+
+  document.getElementById('pcProvTableBody')?.addEventListener('click', (e) => {
+    const tr = e.target && e.target.closest ? e.target.closest('tr[data-pc-prov-id]') : null;
+    if (!tr) return;
+    const provId = Number(tr.getAttribute('data-pc-prov-id'));
+    if (!Number.isFinite(provId)) return;
+    closePartyCompareModal();
+    state.electionView = 'parliament';
+    if (state.mapMode === 'parliament') state.mapMode = 'winner';
+    state.selectedProvinceId = provId;
+    state.selectedRegionId = null;
+    state.selectedDistrictId = null;
+    renderSummaryCards();
+    if (typeof updateMapVisuals === 'function') updateMapVisuals();
+    if (typeof renderProvinceDetail === 'function') renderProvinceDetail();
+  });
+}
+
+function _pcComputeData(pool) {
+  const sim = state.sim;
+  if (!sim) return null;
+  const mode = _pcModalState.entityMode;
+  const ids = _pcGetSelectedIds();
+  const poolById = {};
+  pool.forEach((item) => { poolById[item.id] = item; });
+  const selectedItems = ids.map((id) => poolById[id]).filter(Boolean);
+  if (selectedItems.length < 2) return null;
+
+  const regionNames =
+    typeof SIM_GEO_REGIONS !== 'undefined'
+      ? SIM_GEO_REGIONS
+      : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
+  const regionColors = typeof SIM_GEO_REGION_COLORS !== 'undefined' ? SIM_GEO_REGION_COLORS : {};
+
+  const regions = regionNames.map((name) => ({
+    name,
+    color: regionColors[name] || '#64748b',
+    validSum: 0,
+    totalMv: 0,
+    byParty: {},
+  }));
+  const regionByName = {};
+  regions.forEach((rg) => {
+    regionByName[rg.name] = rg;
+    selectedItems.forEach((item) => { rg.byParty[item.id] = { voteSum: 0, seats: 0 }; });
+  });
+
+  const statsById = {};
+  selectedItems.forEach((item) => {
+    statsById[item.id] = {
+      ...item,
+      wonProvs: 0,
+      seatProvs: 0,
+      bestProv: null,
+    };
+  });
+
+  const effSeatsTotal = getEffectiveSeatsTotal(sim);
+  const provRows = [];
+  let headToHeadCount = 0;
+
+  // İttifak modunda 1.'lik kontrolü için tüm gerçek ittifak haritası
+  const allianceByParty = {};
+  for (const a of sim.allianceStats || []) {
+    for (const mid of a.members || []) allianceByParty[mid] = a.id;
+  }
+
+  for (const prov of PROVINCES) {
+    const res = sim.provinceResults?.[prov.id];
+    const w = Math.max(0, Number(res?.validVotes ?? prov.votes ?? 0));
+    const effPrSeats = res ? getEffectiveUnitSeats(res) : {};
+    const rg = regionByName[prov.region || 'Marmara'] || regions[0];
+    if (rg) {
+      rg.validSum += w;
+      rg.totalMv += Number(prov.mv) || 0;
+    }
+
+    const partyData = {};
+    let topId = null;
+    let topVote = -1;
+    let secondVote = -1;
+    let provGroupTopKey = null;
+
+    if (mode === 'alliance' && res) {
+      const grpVotes = {};
+      for (const [pid, pctRaw] of Object.entries(res.simVotes || {})) {
+        if (pid === 'diger') continue;
+        const pct = Number(pctRaw || 0);
+        const gKey = allianceByParty[pid] ? allianceByParty[pid] : '__unaligned__';
+        grpVotes[gKey] = (grpVotes[gKey] || 0) + pct;
+      }
+      let bestG = -1;
+      for (const [k, v] of Object.entries(grpVotes)) {
+        if (v > bestG) { bestG = v; provGroupTopKey = k; }
+      }
+      if (selectedItems.length === 2) {
+        const sortedG = Object.entries(grpVotes).sort((a, b) => b[1] - a[1]);
+        const t2 = new Set(sortedG.slice(0, 2).map((x) => x[0]));
+        if (t2.has(selectedItems[0].id) && t2.has(selectedItems[1].id)) headToHeadCount += 1;
+      }
+    }
+
+    for (const item of selectedItems) {
+      const vote = item.memberIds.reduce((sum, mid) => sum + Number(res?.simVotes?.[mid] || 0), 0);
+      const seat = item.memberIds.reduce((sum, mid) => sum + Number(effPrSeats[mid] || 0), 0);
+      partyData[item.id] = { vote, seat };
+      if (rg && rg.byParty[item.id]) {
+        rg.byParty[item.id].voteSum += vote * w;
+        rg.byParty[item.id].seats += seat;
+      }
+      const isProvFirst = mode === 'alliance' ? provGroupTopKey === item.id : res?.winnerId === item.id;
+      if (isProvFirst) statsById[item.id].wonProvs += 1;
+      if (seat > 0) statsById[item.id].seatProvs += 1;
+      if (!statsById[item.id].bestProv || vote > statsById[item.id].bestProv.vote) {
+        statsById[item.id].bestProv = { name: prov.name, vote };
+      }
+      if (vote > topVote) {
+        secondVote = topVote;
+        topVote = vote;
+        topId = item.id;
+      } else if (vote > secondVote) {
+        secondVote = vote;
+      }
+    }
+
+    const margin = Math.max(0, topVote - Math.max(0, secondVote));
+    if (mode === 'party' && selectedItems.length === 2 && res) {
+      const sortedAll = Object.entries(res.simVotes || {}).sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0));
+      const t2 = new Set(sortedAll.slice(0, 2).map((x) => x[0]));
+      if (t2.has(selectedItems[0].id) && t2.has(selectedItems[1].id)) headToHeadCount += 1;
+    }
+
+    provRows.push({
+      id: prov.id,
+      plate: prov.plate || String(prov.id).padStart(2, '0'),
+      name: prov.name,
+      region: prov.region || 'Marmara',
+      provMv: Number(prov.mv) || 0,
+      winnerId: topId,
+      margin,
+      flipped: Boolean(res?.flipped),
+      partyData,
+    });
+  }
+
+  return {
+    mode,
+    effSeatsTotal,
+    parties: selectedItems.map((item) => statsById[item.id]),
+    regions: regions.map((rg) => {
+      const out = { name: rg.name, color: rg.color, totalMv: rg.totalMv, values: {} };
+      selectedItems.forEach((item) => {
+        const b = rg.byParty[item.id];
+        out.values[item.id] = {
+          vote: rg.validSum > 0 ? b.voteSum / rg.validSum : 0,
+          seats: b.seats,
+        };
+      });
+      return out;
+    }),
+    provRows,
+    headToHeadCount,
+  };
+}
+
+let _pcCachedData = null;
+
+function renderPartyCompareRegionBars() {
+  const modal = document.getElementById('partyCompareModal');
+  const container = document.getElementById('pcRegionBars');
+  if (!modal || !container || !_pcCachedData) return;
+
+  const metric = _pcModalState.regionMetric === 'seats' ? 'seats' : 'vote';
+  modal.querySelectorAll('button[data-pc-metric]').forEach((btn) => {
+    const active = btn.getAttribute('data-pc-metric') === metric;
+    btn.className = active
+      ? 'pc-metric-btn px-2.5 py-0.5 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer'
+      : 'pc-metric-btn px-2.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer';
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const { parties, regions } = _pcCachedData;
+  let globalMax = 1;
+  regions.forEach((rg) => {
+    parties.forEach((p) => {
+      const v = metric === 'seats' ? rg.values[p.id].seats : rg.values[p.id].vote;
+      if (v > globalMax) globalMax = v;
+    });
+  });
+
+  container.innerHTML = regions
+    .map((rg) => {
+      const ranked = parties
+        .map((p) => ({ p, val: metric === 'seats' ? rg.values[p.id].seats : rg.values[p.id].vote }))
+        .sort((a, b) => b.val - a.val);
+      const leaderId = ranked[0]?.val > 0 ? ranked[0].p.id : null;
+
+      const barsHtml = parties
+        .map((p) => {
+          const val = metric === 'seats' ? rg.values[p.id].seats : rg.values[p.id].vote;
+          const pctW = Math.min(100, Math.max(0, (val / globalMax) * 100));
+          const valLabel = metric === 'seats' ? `${val} MV` : `%${val.toFixed(1)}`;
+          const isLeader = p.id === leaderId;
+          return `
+            <div class="grid grid-cols-[84px_1fr_54px] items-center gap-2 text-[10.5px]">
+              <span class="font-bold truncate ${isLeader ? 'text-slate-900' : 'text-slate-600'}" title="${escapeHtml(p.name)}">${escapeHtml(p.short)}</span>
+              <div class="h-2.5 rounded-full bg-slate-100 border border-slate-200/60 overflow-hidden">
+                <div class="pc-bar-fill h-full rounded-full" style="width:${pctW.toFixed(1)}%;background:${p.color};opacity:${isLeader ? '1' : '0.82'}"></div>
+              </div>
+              <span class="font-mono text-right ${isLeader ? 'font-black text-slate-900' : 'font-semibold text-slate-600'}">${valLabel}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="rounded-xl border border-slate-200/80 bg-white/85 p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <span class="inline-flex items-center gap-1.5 font-extrabold text-slate-800">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${rg.color}"></span>
+              <span>${escapeHtml(rg.name)}</span>
+            </span>
+            <span class="text-[10px] font-semibold text-slate-500">Toplam ${rg.totalMv} MV</span>
+          </div>
+          <div class="space-y-1">${barsHtml}</div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderPartyCompareProvTable() {
+  const modal = document.getElementById('partyCompareModal');
+  const thead = document.getElementById('pcProvTableHead');
+  const tbody = document.getElementById('pcProvTableBody');
+  if (!modal || !thead || !tbody || !_pcCachedData) return;
+
+  const { parties, provRows } = _pcCachedData;
+  const { filter, search, sortBy, sortDir } = _pcModalState;
+
+  modal.querySelectorAll('button[data-pc-filter]').forEach((btn) => {
+    const active = btn.getAttribute('data-pc-filter') === filter;
+    btn.className = active
+      ? 'pc-filter-btn px-2 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer'
+      : 'pc-filter-btn px-2 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer';
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const sortArrow = (col) => (sortBy === col ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '');
+  thead.innerHTML = `
+    <tr>
+      <th data-pc-sort="name" class="py-2 px-3 font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">İl${sortArrow('name')}</th>
+      <th data-pc-sort="provMv" class="py-2 px-2 text-center font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">MV${sortArrow('provMv')}</th>
+      ${parties
+        .map(
+          (p) => `
+            <th data-pc-sort="p:${escapeHtml(p.id)}" class="py-2 px-2 text-right font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap" title="${escapeHtml(p.name)}">
+              <span class="inline-flex items-center justify-end gap-1">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${p.color}"></span>
+                <span>${escapeHtml(p.short)}${sortArrow(`p:${p.id}`)}</span>
+              </span>
+            </th>
+          `
+        )
+        .join('')}
+      <th data-pc-sort="margin" class="py-2 px-3 text-right font-bold cursor-pointer hover:text-slate-900 select-none whitespace-nowrap">Fark${sortArrow('margin')}</th>
+    </tr>
+  `;
+
+  const q = typeof normalizeTrName === 'function' ? normalizeTrName(search || '') : String(search || '').toLowerCase().trim();
+  const filtered = provRows.filter((r) => {
+    if (filter === 'close' && r.margin >= 5) return false;
+    if (filter === 'flipped' && !r.flipped) return false;
+    if (q) {
+      const nName = typeof normalizeTrName === 'function' ? normalizeTrName(r.name) : r.name.toLowerCase();
+      if (!nName.includes(q) && !String(r.plate).includes(q)) return false;
+    }
+    return true;
+  });
+
+  const dir = sortDir === 'asc' ? 1 : -1;
+  filtered.sort((a, b) => {
+    let cmp = 0;
+    if (sortBy === 'name') cmp = a.name.localeCompare(b.name, 'tr');
+    else if (sortBy === 'provMv') cmp = a.provMv - b.provMv;
+    else if (sortBy === 'margin') cmp = a.margin - b.margin;
+    else if (sortBy.startsWith('p:')) {
+      const pid = sortBy.slice(2);
+      cmp = (a.partyData[pid]?.vote || 0) - (b.partyData[pid]?.vote || 0);
+    }
+    if (cmp === 0) cmp = a.name.localeCompare(b.name, 'tr');
+    return cmp * dir;
+  });
+
+  const countEl = document.getElementById('pcProvCount');
+  if (countEl) countEl.textContent = `${filtered.length} / ${provRows.length} il`;
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${parties.length + 3}" class="py-6 text-center text-slate-400 font-semibold">Seçilen filtreye uygun il bulunamadı.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((r) => {
+      const winP = parties.find((p) => p.id === r.winnerId) || null;
+      return `
+        <tr data-pc-prov-id="${r.id}" class="hover:bg-slate-50 cursor-pointer transition" title="${escapeHtml(`${r.name} ilini haritada göster`)}">
+          <td class="py-1.5 px-3 whitespace-nowrap">
+            <span class="font-mono text-[10px] text-slate-400 mr-1">${escapeHtml(r.plate)}</span>
+            <span class="font-bold text-slate-900">${escapeHtml(r.name)}</span>
+            ${r.flipped ? '<span class="ml-1 text-[9px] px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold">Değişti</span>' : ''}
+          </td>
+          <td class="py-1.5 px-2 text-center font-semibold text-slate-500">${r.provMv}</td>
+          ${parties
+            .map((p) => {
+              const d = r.partyData[p.id];
+              const isWin = p.id === r.winnerId;
+              return `
+                <td class="py-1.5 px-2 text-right whitespace-nowrap">
+                  <span class="font-mono ${isWin ? 'font-black text-slate-900' : 'font-semibold text-slate-600'}">%${d.vote.toFixed(1)}</span>
+                  <span class="ml-1 inline-block min-w-[1.25rem] text-center px-1 rounded text-[9.5px] font-bold ${d.seat > 0 ? 'text-white' : 'bg-slate-100 text-slate-400'}" style="${d.seat > 0 ? `background:${p.color}` : ''}">${d.seat}</span>
+                </td>
+              `;
+            })
+            .join('')}
+          <td class="py-1.5 px-3 text-right whitespace-nowrap">
+            ${
+              winP
+                ? `<span class="inline-flex items-center gap-1 font-mono font-bold text-slate-800"><span class="w-1.5 h-1.5 rounded-full" style="background:${winP.color}"></span>+${r.margin.toFixed(1)}p</span>`
+                : '<span class="text-slate-400">—</span>'
+            }
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+function renderPartyCompareModal() {
+  const sim = state.sim;
+  const modal = document.getElementById('partyCompareModal');
+  if (!sim || !modal) return;
+
+  const mode = _pcModalState.entityMode === 'alliance' ? 'alliance' : 'party';
+  const isAllianceMode = mode === 'alliance';
+
+  modal.querySelectorAll('button[data-pc-entity]').forEach((btn) => {
+    const active = btn.getAttribute('data-pc-entity') === mode;
+    btn.className = active
+      ? 'pc-entity-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer'
+      : 'pc-entity-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer';
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const titleTextEl = document.getElementById('pcModalTitleText');
+  if (titleTextEl) titleTextEl.textContent = isAllianceMode ? 'İttifak Karşılaştırma' : 'Parti Karşılaştırma';
+
+  const selTitleEl = document.getElementById('pcSelectionTitle');
+  if (selTitleEl) selTitleEl.textContent = isAllianceMode ? 'Karşılaştırılacak İttifaklar' : 'Karşılaştırılacak Partiler';
+
+  const pool = _pcGetCandidateEntities(sim, mode);
+  const emptyEl = document.getElementById('pcEmptyState');
+  const contentEl = document.getElementById('pcContentWrap');
+  if (pool.length < 2) {
+    if (emptyEl) emptyEl.classList.remove('hidden');
+    if (contentEl) contentEl.classList.add('hidden');
+    const subEl = document.getElementById('pcModalSub');
+    if (subEl) subEl.textContent = isAllianceMode ? 'Karşılaştırma için yeterli ittifak yok' : 'Karşılaştırma için yeterli parti yok';
+    return;
+  }
+  if (emptyEl) emptyEl.classList.add('hidden');
+  if (contentEl) contentEl.classList.remove('hidden');
+
+  const validSet = new Set(pool.map((p) => p.id));
+  let sel = _pcGetSelectedIds().filter((id) => validSet.has(id));
+  if (sel.length < 2) {
+    for (const p of pool) {
+      if (sel.length >= 2) break;
+      if (!sel.includes(p.id)) sel.push(p.id);
+    }
+  }
+  _pcSetSelectedIds(sel);
+
+  const subEl = document.getElementById('pcModalSub');
+  if (subEl) {
+    const noun = isAllianceMode ? 'ittifak' : 'parti';
+    const parts = [`${sel.length} ${noun} yan yana karşılaştırılıyor`];
+    if (typeof hasJointListSeats === 'function' && hasJointListSeats(sim)) {
+      parts.push(state.jointListSeatView === 'merged' ? 'Ortak Liste: Birleşik' : 'Ortak Liste: Ayrı');
+    }
+    if (state.electionSystem === 'milli_bakiye') parts.push('Milli Bakiye');
+    subEl.textContent = parts.join(' · ');
+  }
+
+  const hintEl = document.getElementById('pcSelectionHint');
+  if (hintEl) hintEl.textContent = `${sel.length} seçili (2–6)`;
+
+  const chipsEl = document.getElementById('pcPartyChips');
+  if (chipsEl) {
+    chipsEl.innerHTML = pool
+      .map((p) => {
+        const active = sel.includes(p.id);
+        return `
+          <button
+            type="button"
+            data-pc-party-id="${escapeHtml(p.id)}"
+            aria-pressed="${active ? 'true' : 'false'}"
+            title="${escapeHtml(p.subLabel || p.name)}"
+            class="pc-party-chip inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+              active
+                ? 'bg-white text-slate-900 border-slate-900/60 shadow-xs ring-1 ring-slate-900/10'
+                : 'bg-slate-50/70 text-slate-500 border-slate-200/80 hover:bg-white hover:text-slate-800 opacity-80'
+            }"
+          >
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color};opacity:${active ? '1' : '0.45'}"></span>
+            <span>${escapeHtml(p.short)}</span>
+            ${active ? '<span class="text-[9.5px] text-slate-400 font-black">✓</span>' : ''}
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  modal.querySelectorAll('button[data-pc-preset]').forEach((btn) => {
+    const n = Number(btn.getAttribute('data-pc-preset'));
+    const canShow = pool.length >= n || n === 2;
+    btn.classList.toggle('hidden', !canShow);
+    const topN = pool.slice(0, n).map((p) => p.id);
+    const matches = topN.length === sel.length && topN.every((id) => sel.includes(id));
+    btn.className = `${canShow ? '' : 'hidden '}pc-preset-btn px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+      matches ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/70'
+    }`;
+  });
+
+  const data = _pcComputeData(pool);
+  _pcCachedData = data;
+  if (!data) return;
+
+  const { parties, headToHeadCount, effSeatsTotal } = data;
+  const maxSeats = Math.max(...parties.map((p) => p.seats));
+  const maxVote = Math.max(...parties.map((p) => p.votePct));
+
+  const gridEl = document.getElementById('pcSummaryGrid');
+  if (gridEl) {
+    const colsClass =
+      parties.length <= 2
+        ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'
+        : parties.length === 3
+          ? 'grid grid-cols-1 sm:grid-cols-3 gap-2.5'
+          : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5';
+    gridEl.className = colsClass;
+    gridEl.innerHTML = parties
+      .map((p, idx) => {
+        const seatDiff = p.seats - p.baseSeats;
+        const voteDiff = p.votePct - p.basePct;
+        const seatDiffCls = seatDiff > 0 ? 'text-emerald-600' : seatDiff < 0 ? 'text-rose-600' : 'text-slate-400';
+        const voteDiffCls = voteDiff > 0.005 ? 'text-emerald-600' : voteDiff < -0.005 ? 'text-rose-600' : 'text-slate-400';
+        const isTop = p.seats === maxSeats && p.votePct === maxVote;
+        const memberHtml = isAllianceMode && p.memberIds.length > 0
+          ? `<div class="pt-1.5 border-t border-slate-100 flex flex-wrap gap-1">${p.memberIds
+              .map((mid) => {
+                const mp = PARTY_MAP[mid] || getPartyMeta(mid);
+                const ms = effSeatsTotal[mid] || 0;
+                const mv = Number(sim?.weightedNational?.[mid] || 0);
+                return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200/80 text-[9.5px] font-bold text-slate-700"><span class="w-1.5 h-1.5 rounded-full" style="background:${mp?.color || '#64748b'}"></span>${escapeHtml(mp?.short || mid)} <span class="text-slate-500">${ms} · %${mv.toFixed(1)}</span></span>`;
+              })
+              .join('')}</div>`
+          : '';
+        return `
+          <div class="dpd-kpi-card ui-inner-card p-3 space-y-2 relative overflow-hidden" style="animation-delay:${idx * 35}ms">
+            <div class="absolute top-0 left-0 right-0 h-1" style="background:${p.color}"></div>
+            <div class="flex items-start justify-between gap-2 pt-0.5">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${p.color}"></span>
+                  <span class="font-extrabold text-slate-900 truncate text-[12.5px]">${escapeHtml(p.short)}</span>
+                </div>
+                <div class="text-[10px] text-slate-500 truncate">${escapeHtml(p.subLabel || p.name)}</div>
+              </div>
+              ${isTop ? '<span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-extrabold shrink-0">Önde</span>' : ''}
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-0.5">
+              <div>
+                <div class="text-[9.5px] font-bold text-slate-500 uppercase">Ulusal Oy</div>
+                <div class="text-lg font-black text-slate-900 tabular-nums leading-tight">%${p.votePct.toFixed(2)}</div>
+                <div class="text-[10px] font-bold tabular-nums ${voteDiffCls}">${_dpdFormatSignedPct(voteDiff)} puan</div>
+              </div>
+              <div>
+                <div class="text-[9.5px] font-bold text-slate-500 uppercase">Milletvekili</div>
+                <div class="text-lg font-black text-slate-900 tabular-nums leading-tight">${p.seats}<span class="text-[10.5px] font-semibold text-slate-400">/600</span></div>
+                <div class="text-[10px] font-bold tabular-nums ${seatDiffCls}">${_dpdFormatSignedInt(seatDiff)} (baz ${p.baseSeats})</div>
+              </div>
+            </div>
+            <div class="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-600 font-semibold">
+              <span>1. il: <strong class="text-slate-900">${p.wonProvs}</strong></span>
+              <span>MV ili: <strong class="text-slate-900">${p.seatProvs}</strong></span>
+              <span class="truncate">${p.bestProv ? `${escapeHtml(p.bestProv.name)} %${p.bestProv.vote.toFixed(1)}` : '—'}</span>
+            </div>
+            ${memberHtml}
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  const h2hEl = document.getElementById('pcHeadToHeadBox');
+  if (h2hEl) {
+    const sumVote = parties.reduce((acc, p) => acc + p.votePct, 0);
+    const sumSeats = parties.reduce((acc, p) => acc + p.seats, 0);
+    const voteSegs = parties
+      .map((p) => {
+        const w = sumVote > 0 ? (p.votePct / sumVote) * 100 : 0;
+        return `<div class="pc-bar-fill h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden border-r border-white/30 last:border-r-0" style="width:${w.toFixed(2)}%;background:${p.color}" title="${escapeHtml(`${p.short}: %${p.votePct.toFixed(2)} (grup içi pay %${w.toFixed(1)})`)}">${w >= 14 ? `${escapeHtml(p.short)} %${w.toFixed(0)}` : ''}</div>`;
+      })
+      .join('');
+    const seatSegs = parties
+      .map((p) => {
+        const w = sumSeats > 0 ? (p.seats / sumSeats) * 100 : 0;
+        return `<div class="pc-bar-fill h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden border-r border-white/30 last:border-r-0" style="width:${w.toFixed(2)}%;background:${p.color}" title="${escapeHtml(`${p.short}: ${p.seats} MV (grup içi pay %${w.toFixed(1)})`)}">${w >= 14 ? `${escapeHtml(p.short)} ${p.seats}` : ''}</div>`;
+      })
+      .join('');
+
+    const byVote = parties.slice().sort((a, b) => b.votePct - a.votePct);
+    const bySeat = parties.slice().sort((a, b) => b.seats - a.seats);
+    const voteGap = byVote.length >= 2 ? byVote[0].votePct - byVote[1].votePct : 0;
+    const seatGap = bySeat.length >= 2 ? bySeat[0].seats - bySeat[1].seats : 0;
+    const scopeTxt = isAllianceMode ? 'Seçili İttifaklar Arasında' : 'Seçili Partiler Arasında';
+
+    h2hEl.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h4 class="text-[11.5px] font-extrabold text-slate-800 uppercase tracking-wide">Grup İçi Pay &amp; Fark Özeti</h4>
+        <div class="flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold">
+          <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200/80">Toplam: %${sumVote.toFixed(2)} · ${sumSeats} MV</span>
+          <span class="px-2 py-0.5 rounded-md bg-white text-slate-800 border border-slate-200/90">Oy Farkı: ${escapeHtml(byVote[0]?.short || '')} +${voteGap.toFixed(2)}p</span>
+          <span class="px-2 py-0.5 rounded-md bg-white text-slate-800 border border-slate-200/90">Vekil Farkı: ${escapeHtml(bySeat[0]?.short || '')} +${seatGap} MV</span>
+          ${parties.length === 2 ? `<span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-200/80">Doğrudan 1./2. oldukları: ${headToHeadCount} il</span>` : ''}
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-[10.5px] font-bold text-slate-600">
+            <span>Oy Payı (${scopeTxt})</span>
+            <span class="tabular-nums">%${sumVote.toFixed(1)}</span>
+          </div>
+          <div class="h-6 rounded-lg overflow-hidden flex bg-slate-100 border border-slate-200/90 shadow-inner">${voteSegs}</div>
+        </div>
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-[10.5px] font-bold text-slate-600">
+            <span>Milletvekili Payı (${scopeTxt})</span>
+            <span class="tabular-nums">${sumSeats} / 600 MV</span>
+          </div>
+          <div class="h-6 rounded-lg overflow-hidden flex bg-slate-100 border border-slate-200/90 shadow-inner">${seatSegs}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  renderPartyCompareRegionBars();
+  renderPartyCompareProvTable();
+}
+
+function openPartyCompareModal(initialIds = null, entityMode = null) {
+  const sim = state.sim;
+  const modal = document.getElementById('partyCompareModal');
+  if (!sim || !modal) return;
+  ensurePartyCompareModalBound();
+
+  if (entityMode === 'alliance' || entityMode === 'party') {
+    _pcModalState.entityMode = entityMode;
+  }
+
+  const pool = _pcGetCandidateEntities(sim, _pcModalState.entityMode);
+  if (Array.isArray(initialIds) && initialIds.length > 0) {
+    const valid = new Set(pool.map((p) => p.id));
+    const unique = [];
+    initialIds.forEach((id) => {
+      if (valid.has(id) && !unique.includes(id)) unique.push(id);
+    });
+    for (const p of pool) {
+      if (unique.length >= 2) break;
+      if (!unique.includes(p.id)) unique.push(p.id);
+    }
+    _pcSetSelectedIds(unique.slice(0, 6));
+  } else if (_pcGetSelectedIds().length < 2 && pool.length >= 2) {
+    _pcSetSelectedIds(pool.slice(0, 2).map((p) => p.id));
+  }
+
+  _pcModalState.open = true;
+  const searchEl = document.getElementById('pcProvSearch');
+  if (searchEl) searchEl.value = _pcModalState.search || '';
+  renderPartyCompareModal();
+
+  if (_pcCloseTimer) {
+    clearTimeout(_pcCloseTimer);
+    _pcCloseTimer = null;
+  }
+  modal.classList.remove('hidden');
+  if (typeof modal.getBoundingClientRect === 'function') modal.getBoundingClientRect();
+  const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => fn();
+  schedule(() => {
+    if (_pcModalState.open) modal.classList.add('is-open');
+  });
+}
+
+let _lastMapParliamentMode = null;
 
 function renderSummaryCards() {
   const sim = state.sim;
@@ -5940,9 +7821,29 @@ function renderSummaryCards() {
   const focusedGeoReg = isActiveRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : null;
   const levelLabel = isDistLevel ? '973 İlçe' : isActiveRegionMode ? '7 Bölge' : '81 İl';
   const levelUnitLoc = isDistLevel ? '973 ilçedeki' : isActiveRegionMode ? '7 bölgedeki' : '81 ildeki';
+  const isMapParliamentMode = !isPresView && state.mapMode === 'parliament';
+  const hcWrapEl = document.getElementById('parliamentHemicycleWrap');
+  const mapSvgEl = document.getElementById('turkeyMapSvg');
+  const mapZoomEl = document.getElementById('mapZoomControls');
+  const mapStatusEl = document.getElementById('mapStatusBadge');
+  if (hcWrapEl) hcWrapEl.classList.toggle('hidden', !isMapParliamentMode);
+  if (mapSvgEl) mapSvgEl.classList.toggle('hidden', isMapParliamentMode);
+  if (mapZoomEl) mapZoomEl.classList.toggle('hidden', isMapParliamentMode);
+  if (mapStatusEl) mapStatusEl.classList.toggle('hidden', isMapParliamentMode);
+  if (_lastMapParliamentMode !== null && _lastMapParliamentMode !== isMapParliamentMode) {
+    if (isMapParliamentMode) {
+      if (hcWrapEl && typeof triggerMapFade === 'function') triggerMapFade(hcWrapEl, 'map-stage-enter');
+    } else {
+      if (mapSvgEl && typeof triggerMapFade === 'function') triggerMapFade(mapSvgEl, 'map-stage-enter');
+      if (mapZoomEl && typeof triggerMapFade === 'function') triggerMapFade(mapZoomEl, 'map-layer-fade');
+      if (mapStatusEl && typeof triggerMapFade === 'function') triggerMapFade(mapStatusEl, 'map-layer-fade');
+    }
+  }
+  _lastMapParliamentMode = isMapParliamentMode;
+
   const exitZoomBtn = document.getElementById('mapExitProvinceZoomBtn');
   if (exitZoomBtn) {
-    const showExitBtn = Boolean(zoomedProvObj || focusedGeoReg);
+    const showExitBtn = !isMapParliamentMode && Boolean(zoomedProvObj || focusedGeoReg);
     exitZoomBtn.classList.toggle('hidden', !showExitBtn);
     if (zoomedProvObj) {
       exitZoomBtn.textContent = focusedGeoReg
@@ -6046,6 +7947,26 @@ function renderSummaryCards() {
     if (aLeg) aLeg.classList.add('hidden');
     renderMainMapPresLegend();
     renderMainMapRegionLegend();
+  } else if (isMapParliamentMode) {
+    if (mapTitleEl) mapTitleEl.textContent = 'TBMM Parlamento Diyagramı (600 Sandalye)';
+    if (mapSubEl) mapSubEl.textContent = 'Sandalyelerin veya rozetlerin üzerine gelerek dağılımı görün; tıklayarak ilgili parti veya ittifak haritasına geçin.';
+    const wStyle = document.getElementById('mapWinnerStyleWrap');
+    const pSel = document.getElementById('mapPartySelectWrap');
+    const wLeg = document.getElementById('mapWinnerLegendBar');
+    const pLeg = document.getElementById('mapPartyLegendBar');
+    const aLeg = document.getElementById('mapAllianceLegendBar');
+    const tLeg = document.getElementById('mapTurnoutLegendBar');
+    const rLeg = document.getElementById('mapRegionLegendBar');
+    const prLeg = document.getElementById('mapPresLegendBar');
+    if (wStyle) wStyle.classList.add('hidden');
+    if (pSel) pSel.classList.add('hidden');
+    if (wLeg) wLeg.classList.add('hidden');
+    if (pLeg) pLeg.classList.add('hidden');
+    if (aLeg) aLeg.classList.add('hidden');
+    if (tLeg) tLeg.classList.add('hidden');
+    if (rLeg) rLeg.classList.add('hidden');
+    if (prLeg) prLeg.classList.add('hidden');
+    syncMainMapIntensityScaleUI(false, false, 0, 0);
   } else {
     if (mapTitleEl) {
       if (zoomedProvObj) {
@@ -6133,6 +8054,13 @@ function renderSummaryCards() {
           : 'İllerin üzerine gelerek oy ve vekil dağılımını görün; tıklayarak o ile yakınlaşıp ilçelerini haritada inceleyin.';
       }
     }
+    const mayHaveMvIntensityScale =
+      (isMapWinnerMode && winnerStyle === 'intensity') ||
+      isMapPartyMode ||
+      (isMapAllianceMode && Boolean(focusedAllianceObj));
+    if (!mayHaveMvIntensityScale) {
+      syncMainMapIntensityScaleUI(false, false, 0, 0);
+    }
     renderMainMapWinnerLegend();
     renderMainMapPartyLegend();
     renderMainMapAllianceLegend();
@@ -6143,7 +8071,7 @@ function renderSummaryCards() {
 
   const dotSel = document.getElementById('seatDotSizeSelect');
   if (dotSel) {
-    const disableDots = isDistLevel || isActiveRegionMode || isPresView || Boolean(zoomedPid);
+    const disableDots = isDistLevel || isActiveRegionMode || isPresView || Boolean(zoomedPid) || isMapParliamentMode;
     dotSel.disabled = disableDots;
     dotSel.classList.toggle('opacity-50', disableDots);
     dotSel.classList.toggle('cursor-not-allowed', disableDots);
@@ -6156,7 +8084,7 @@ function renderSummaryCards() {
 
   const natDistBar = document.getElementById('nationalDistrictSummaryBar');
   if (natDistBar) {
-    if (!isPresView && isDistLevel && sim.districtSummary) {
+    if (!isPresView && !isMapParliamentMode && isDistLevel && sim.districtSummary) {
       const ds = sim.districtSummary;
       const winHtml = getActiveParties().filter((p) => (ds.winnersCount[p.id] || 0) > 0)
         .sort((a, b) => ds.winnersCount[b.id] - ds.winnersCount[a.id])
@@ -6297,8 +8225,9 @@ function renderSummaryCards() {
     (a, b) => (effSeatsTotal[b.id] || 0) - (effSeatsTotal[a.id] || 0)
   );
 
+  const parlBarEl = document.getElementById('parliamentBar');
   syncStackedBarSegments(
-    document.getElementById('parliamentBar'),
+    parlBarEl,
     seatParties
       .filter((p) => (effSeatsTotal[p.id] || 0) > 0)
       .map((p) => {
@@ -6308,15 +8237,26 @@ function renderSummaryCards() {
           id: p.id,
           pct: wPct,
           color: p.color,
-          title: `${p.name}: ${mv} MV (%${(sim.weightedNational[p.id] || 0).toFixed(2)})`,
+          title: `${p.name}: ${mv} MV (%${(sim.weightedNational[p.id] || 0).toFixed(2)}) — ülke geneli detayları görmek için tıklayın`,
           label: wPct >= 5.2 ? `${p.short} ${mv}` : '',
           className:
-            'h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden vote-dist-segment border-r border-white/25',
+            'h-full flex items-center justify-center text-[10px] font-black text-white overflow-hidden vote-dist-segment border-r border-white/25 cursor-pointer hover:brightness-110 transition-all',
         };
       })
   );
+  if (parlBarEl && !parlBarEl.__dpdBarBound) {
+    parlBarEl.__dpdBarBound = true;
+    parlBarEl.addEventListener('click', (e) => {
+      const seg = e.target && e.target.closest ? e.target.closest('[data-seg-id]') : null;
+      if (!seg) return;
+      const pid = seg.getAttribute('data-seg-id');
+      if (pid) openDiagramPartyDetailModal('party', pid);
+    });
+  }
 
   renderParliamentHemicycle(sim);
+  if (typeof window.renderDiagramOrderSidebar === 'function') window.renderDiagramOrderSidebar(sim);
+  else renderDiagramOrderSidebar(sim);
 
   const parlLegEl = document.getElementById('parliamentLegend');
   if (parlLegEl) {
@@ -10367,15 +12307,15 @@ function renderDemoTierEditorModal(opts = null) {
         </table>
       </div>
       <div id="demoTierMapWrap" class="hidden flex-1 min-h-0 flex flex-col gap-2">
-        <div id="demoTierModalBrushBar" class="flex flex-wrap items-center gap-1.5 px-2.5 py-2 rounded-[10px] bg-slate-50/90 border border-slate-200/90 shrink-0 tabular-nums"></div>
-        <div class="relative flex-1 min-h-[260px] w-full bg-slate-50/70 rounded-[10px] overflow-hidden border border-slate-200/90">
-          <svg id="demoTierModalMapSvg" class="w-full h-full block"></svg>
-          <div class="absolute top-2.5 right-2.5 flex items-center gap-1 bg-white/95 p-1 rounded-[10px] border border-slate-200/90 shadow-sm text-[11px] font-bold">
-            <button id="dtModalZoomInBtn" type="button" class="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-800 flex items-center justify-center" title="Yakınlaştır">+</button>
-            <button id="dtModalZoomOutBtn" type="button" class="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-800 flex items-center justify-center" title="Uzaklaştır">−</button>
-            <button id="dtModalZoomResetBtn" type="button" class="px-1.5 h-6 rounded-md hover:bg-slate-100 text-slate-600 text-[10px]" title="Harita yakınlaştırmasını sıfırla">↺</button>
+        <div id="demoTierModalBrushBar" class="ui-strip flex flex-wrap items-center gap-1.5 px-2.5 py-2 shrink-0 tabular-nums"></div>
+        <div class="map-stage-light relative flex-1 min-h-[260px] w-full rounded-[10px] overflow-hidden border border-slate-200/90">
+          <svg id="demoTierModalMapSvg" class="map-svg-elevated w-full h-full block"></svg>
+          <div class="map-glass-control absolute top-2.5 right-2.5 flex items-center gap-1 p-1 rounded-[10px] text-[11px] font-bold">
+            <button id="dtModalZoomInBtn" type="button" class="w-6 h-6 rounded-md hover:bg-white/70 text-slate-800 flex items-center justify-center transition" title="Yakınlaştır">+</button>
+            <button id="dtModalZoomOutBtn" type="button" class="w-6 h-6 rounded-md hover:bg-white/70 text-slate-800 flex items-center justify-center transition" title="Uzaklaştır">−</button>
+            <button id="dtModalZoomResetBtn" type="button" class="px-1.5 h-6 rounded-md hover:bg-white/70 text-slate-600 text-[10px] transition" title="Harita yakınlaştırmasını sıfırla">↺</button>
           </div>
-          <div id="demoTierModalMapStatus" class="absolute bottom-2.5 left-2.5 text-[10px] font-semibold px-2 py-1 rounded-lg bg-white/95 text-slate-700 border border-slate-200/90 shadow-xs tabular-nums">
+          <div id="demoTierModalMapStatus" class="map-glass-control absolute bottom-2.5 left-2.5 text-[10px] font-semibold px-2 py-1 rounded-lg text-slate-700 tabular-nums">
             —
           </div>
         </div>
