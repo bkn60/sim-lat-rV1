@@ -5524,6 +5524,10 @@ function buildDistrictDemoAdjacencyAndResolvedMap() {
   const allDistData = typeof getProvinceDistrictsDataMap === 'function' ? getProvinceDistrictsDataMap() : null;
   if (!allDistData) return null;
 
+  if (_resolvedDefaultDemoTierMapCache && _resolvedDefaultDemoTierMapRef === allDistData) {
+    return _resolvedDefaultDemoTierMapCache;
+  }
+
   const allDistricts = [];
   const distById = new Map();
   for (const provKey of Object.keys(allDistData)) {
@@ -5538,14 +5542,6 @@ function buildDistrictDemoAdjacencyAndResolvedMap() {
   }
   const distCount = allDistricts.length;
   if (!distCount) return null;
-
-  if (
-    _resolvedDefaultDemoTierMapCache &&
-    _resolvedDefaultDemoTierMapRef === allDistData &&
-    _resolvedDefaultDemoTierMapCount === distCount
-  ) {
-    return _resolvedDefaultDemoTierMapCache;
-  }
 
   // Tüm ilçeler arası sınır komşuluğu (il içi ve iller arası, en az 2 ortak poligon köşesi)
   const vertexToDistIdxs = new Map();

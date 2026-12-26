@@ -15,15 +15,15 @@
   <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 
   <!-- React 18 & Recharts (Seçim Gecesi Canlı Zaman Serisi Grafiği) -->
-  <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/react-is@18/umd/react-is.production.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/prop-types@15/prop-types.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/recharts@2.15.0/umd/Recharts.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/react-is@18/umd/react-is.production.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/prop-types@15/prop-types.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/recharts@2.15.0/umd/Recharts.js"></script>
 
 
   <!-- Özel Stiller -->
-  <link rel="stylesheet" href="css/style.css?v=11.37" />
+  <link rel="stylesheet" href="css/style.css?v=11.47" />
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased min-h-screen flex flex-col">
 
@@ -86,6 +86,18 @@
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-slate-50 text-teal-900 border border-slate-200/90 transition"
         >
           ⚙ Model Ayarları
+        </button>
+        <button
+          id="openExportModalBtn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-indigo-50 text-slate-800 hover:text-indigo-800 border border-slate-200/90 hover:border-indigo-200 transition cursor-pointer"
+          title="Mevcut parlamento dağılımı ve harita görünümünü PNG veya PDF olarak dışa aktar"
+        >
+          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+          <span>Dışa Aktar</span>
         </button>
         <button
           id="topResetAllBtn"
@@ -293,47 +305,6 @@
         <div class="ui-card p-3.5 flex flex-col justify-between">
           <div class="text-[11px] font-bold text-slate-500">İl Birincilikleri</div>
           <div id="kpiProvinceWinners" class="mt-1.5 flex flex-wrap gap-1 text-[10.5px] font-bold tabular-nums">
-            <!-- JS ile doldurulur -->
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ETKİLEŞİMLİ KOALİSYON KURUCU (O AN SİMÜLE EDİLEN TBMM SONUCU) -->
-    <section id="simCoalitionBuilderSection" class="ui-card p-4" aria-label="TBMM Koalisyon Kurucu">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <h2 class="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span>
-            <span>Koalisyon Kurucu (301 / 360 / 400)</span>
-          </h2>
-          <span id="simCoalitionSummaryPill" class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200/90 text-[11px] font-extrabold tabular-nums">—</span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <div class="jl-seat-view-wrap hidden inline-flex items-center gap-1" title="Ortak liste içinden seçilen vekillerin gösterimi">
-            <span class="text-[10px] font-bold text-fuchsia-900">Ortak Liste:</span>
-            <div class="inline-flex ui-segmented text-[10.5px]">
-              <button type="button" data-jl-seat-view="separate" aria-pressed="true" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Ayrı</button>
-              <button type="button" data-jl-seat-view="merged" aria-pressed="false" class="jl-seat-view-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">Birleşik</button>
-            </div>
-          </div>
-          <button id="simCoalitionLeaderBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold border border-slate-200/90 transition">
-            1. Parti
-          </button>
-          <button id="simCoalitionClearBtn" type="button" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 font-bold border border-slate-200/90 transition">
-            Temizle
-          </button>
-          <button id="simCoalitionToggleBtn" type="button" aria-expanded="false" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-bold border border-slate-200/90 transition">
-            <span data-collapse-chevron="coalition" class="sidebar-drawer-chevron text-[10px]">▼</span>
-            <span data-collapse-label="coalition">Aç</span>
-          </button>
-        </div>
-      </div>
-
-      <div id="simCoalitionCollapse" class="sidebar-drawer-body" aria-hidden="true">
-        <div class="sidebar-drawer-inner">
-          <div id="simCoalitionBody" class="space-y-3 pt-3 mt-3 border-t border-slate-100">
             <!-- JS ile doldurulur -->
           </div>
         </div>
@@ -1103,7 +1074,7 @@
                 </div>
 
                 <p class="text-[9.5px] text-slate-500 leading-snug">
-                  Pasif ve sonradan oluşturulanlar dahil tüm partiler listelenir; oklarla veya sürükleyerek sırayı değiştirin. İttifak görünümünde her blok ilk üyesinin sırasına göre yerleşir.
+                  Buradaki sıralama ittifaktan bağımsız ayarlanır (pasif ve yeni partiler dahil). Diyagramda ise aynı ittifaktaki partiler otomatik olarak yan yana ve en büyük partisinin (★) sırasına göre dizilir.
                 </p>
               </div>
             </div>
@@ -1265,6 +1236,19 @@
                 <input id="showProvinceDistrictPanelToggle" type="checkbox" checked class="rounded border-slate-300 text-amber-700" />
                 <span>İlçe Tablosu</span>
               </label>
+
+              <button
+                id="openExportMapBtn"
+                type="button"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-900 hover:text-white border border-slate-200/90 font-bold text-slate-800 shadow-xs transition cursor-pointer"
+                title="Harita ve parlamento görünümünü PNG veya PDF olarak kaydet"
+              >
+                <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                <span>PNG / PDF</span>
+              </button>
             </div>
           </div>
 
@@ -1324,9 +1308,29 @@
                 <div class="hc-stage-fg flex flex-wrap items-center justify-between gap-2 shrink-0">
                   <div class="hc-stage-header inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px]">
                     <span class="font-extrabold text-slate-800">TBMM Parlamento Diyagramı</span>
-                    <span id="parliamentHcMeta" class="text-[10.5px] font-semibold text-slate-500 tabular-nums">600 sandalye · Çoğunluk 301</span>
+                    <span id="parliamentHcMeta" class="text-[10.5px] font-semibold text-slate-500 tabular-nums" title="301: Salt Çoğunluk · 360: Referandum / Erken Seçim · 400: Anayasa Değişikliği">600 sandalye · 301 / 360 / 400</span>
                   </div>
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <div class="inline-flex items-center gap-1">
+                      <button
+                        id="parliamentHcCoalitionToggleBtn"
+                        type="button"
+                        aria-pressed="false"
+                        class="hc-stage-header hc-coal-toggle-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-slate-800 hover:bg-slate-900 hover:text-white transition cursor-pointer"
+                        title="Diyagram üzerinde koltuklara veya etiketlere tıklayarak koalisyon kur"
+                      >
+                        <span class="hc-coal-dot w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
+                        <span>Koalisyon</span>
+                        <span id="parliamentHcCoalitionToggleBadge" class="hidden font-black tabular-nums text-[9.5px] opacity-90"></span>
+                      </button>
+                      <button
+                        id="parliamentHcCoalClearQuickBtn"
+                        type="button"
+                        class="hidden hc-stage-header w-6 h-6 inline-flex items-center justify-center rounded-lg text-[12px] font-black text-indigo-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition cursor-pointer"
+                        title="Oluşturulan koalisyon görünümünü temizle"
+                        aria-label="Oluşturulan koalisyon görünümünü temizle"
+                      >×</button>
+                    </div>
                     <button
                       id="openPartyCompareDiagramBtn"
                       type="button"
@@ -1336,9 +1340,32 @@
                       <span>⇄</span>
                       <span>Karşılaştır</span>
                     </button>
+                    <button
+                      id="openExportDiagramBtn"
+                      type="button"
+                      class="hc-stage-header inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-slate-800 hover:bg-slate-900 hover:text-white transition cursor-pointer"
+                      title="Parlamento diyagramı ve haritayı PNG veya PDF olarak dışa aktar"
+                    >
+                      <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                        <circle cx="12" cy="13" r="4"></circle>
+                      </svg>
+                      <span>Kaydet</span>
+                    </button>
+                    <div id="parliamentHcThresholdSideWrap" class="inline-flex ui-segmented text-[10.5px] shadow-xs" title="360 ve 400 eşik çizgilerinin tarafını seç">
+                      <button type="button" data-hc-thr-side="left" aria-pressed="false" class="hc-thr-side-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">Sol</button>
+                      <button type="button" data-hc-thr-side="right" aria-pressed="true" class="hc-thr-side-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition cursor-pointer">Sağ</button>
+                    </div>
                     <div id="parliamentHcModeWrap" class="hidden inline-flex ui-segmented text-[10.5px] shadow-xs">
                       <button type="button" data-hc-mode="party" class="hc-mode-btn px-2 py-0.5 rounded-md font-bold bg-slate-900 text-white transition">Parti</button>
                       <button type="button" data-hc-mode="alliance" class="hc-mode-btn px-2 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition">İttifak</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="parliamentHcCoalitionBar" class="hc-stage-fg hc-coal-collapse" aria-hidden="true" aria-label="Diyagram koalisyon kurucu araç çubuğu">
+                  <div class="hc-coal-collapse-inner">
+                    <div id="parliamentHcCoalitionBarContent" class="hc-coal-bar mt-1.5 px-2.5 py-1.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[10.5px] tabular-nums">
+                      <!-- JS ile doldurulur -->
                     </div>
                   </div>
                 </div>
@@ -1428,6 +1455,15 @@
 
               <!-- Alt Özet / Vekil Rozetleri -->
               <div id="sidePanelFooter" class="pt-2 border-t border-slate-200/80 space-y-1.5 text-[10.5px]">
+                <!-- JS ile doldurulur -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Diyagram İçi Koalisyon Analizi & Pasta/Radar Grafiği (Sadece Diyagram + Koalisyon modunda görünür) -->
+          <div id="parliamentHcCoalitionPanel" class="hc-coal-collapse" aria-hidden="true" aria-label="Diyagram koalisyon özeti ve pay grafiği">
+            <div class="hc-coal-collapse-inner">
+              <div id="parliamentHcCoalitionPanelContent" class="mt-2.5 space-y-2.5 tabular-nums">
                 <!-- JS ile doldurulur -->
               </div>
             </div>
@@ -2062,6 +2098,159 @@
     </div>
   </div>
 
+  <!-- Ekran Görüntüsü / Dışa Aktarma Modalı (PNG & PDF) -->
+  <div
+    id="exportSnapshotModal"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="exportModalTitle"
+  >
+    <div class="rounded-[14px] w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0 flex-1">
+          <h3 id="exportModalTitle" class="text-sm sm:text-[15px] font-extrabold text-slate-900 flex items-center gap-2">
+            <svg class="w-4 h-4 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+            <span>Parlamento &amp; Harita Ekran Görüntüsü</span>
+          </h3>
+          <p class="text-[11px] text-slate-600 truncate">
+            Mevcut TBMM sandalye dağılımını, koalisyon gruplarını ve harita görünümünü yüksek çözünürlüklü PNG veya PDF olarak dışa aktarın.
+          </p>
+        </div>
+        <button
+          id="closeExportModalBtn"
+          type="button"
+          class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90 transition cursor-pointer shrink-0"
+        >
+          Kapat ✕
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto custom-scroll space-y-3.5 text-xs flex-1 min-h-0">
+        <!-- Ayar Kontrolleri -->
+        <div class="ui-strip p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide">İçerik</span>
+              <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Dışa aktarma kapsamı">
+                <button type="button" data-export-scope="both" aria-pressed="true" class="export-scope-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer">Parlamento + Harita</button>
+                <button type="button" data-export-scope="parliament" aria-pressed="false" class="export-scope-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">Sadece Parlamento</button>
+                <button type="button" data-export-scope="map" aria-pressed="false" class="export-scope-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">Sadece Harita</button>
+              </div>
+            </div>
+
+            <div id="exportLayoutWrap" class="flex items-center gap-1.5">
+              <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide">Düzen</span>
+              <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Düzen yönü">
+                <button type="button" data-export-layout="side" aria-pressed="true" class="export-layout-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer">Yan Yana</button>
+                <button type="button" data-export-layout="stack" aria-pressed="false" class="export-layout-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">Üst Üste</button>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide">Tema</span>
+              <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Görsel teması">
+                <button type="button" data-export-theme="light" aria-pressed="true" class="export-theme-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer">Açık</button>
+                <button type="button" data-export-theme="dark" aria-pressed="false" class="export-theme-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">Koyu</button>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide">Kalite</span>
+              <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Çözünürlük">
+                <button type="button" data-export-scale="1" aria-pressed="false" class="export-scale-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">1x</button>
+                <button type="button" data-export-scale="2" aria-pressed="true" class="export-scale-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer">2x HD</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/70">
+            <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide shrink-0">Boyut</span>
+            <div class="flex flex-wrap items-center gap-1 ui-segmented text-[11px]" role="group" aria-label="Hazır boyut şablonları">
+              <button type="button" data-export-preset="auto" aria-pressed="true" class="export-preset-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer" title="Seçili içeriğe göre en uygun oran">Otomatik</button>
+              <button type="button" data-export-preset="square" aria-pressed="false" class="export-preset-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Instagram gönderi boyutu (1080×1080)">Kare 1:1</button>
+              <button type="button" data-export-preset="story" aria-pressed="false" class="export-preset-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Instagram / WhatsApp hikaye boyutu (1080×1920)">Hikaye 9:16</button>
+              <button type="button" data-export-preset="wide" aria-pressed="false" class="export-preset-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Sunum ve sosyal medya yatay boyut (1280×720)">Sunum 16:9</button>
+              <button type="button" data-export-preset="a4_landscape" aria-pressed="false" class="export-preset-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="A4 Yatay belge oranı (1404×993)">A4 Yatay</button>
+              <button type="button" data-export-preset="a4_portrait" aria-pressed="false" class="export-preset-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="A4 Dikey rapor oranı (993×1404)">A4 Dikey</button>
+            </div>
+            <span id="exportPresetHint" class="text-[10.5px] font-semibold text-slate-500 ml-auto hidden sm:inline"></span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 pt-1 border-t border-slate-200/70">
+            <label class="flex items-center gap-2 flex-1 min-w-[220px]">
+              <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide shrink-0">Başlık</span>
+              <input
+                id="exportTitleInput"
+                type="text"
+                maxlength="80"
+                placeholder="Türkiye Seçim Simülasyonu — Parlamento & Harita"
+                class="w-full px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </label>
+
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none">
+              <input id="exportIncludeSummaryToggle" type="checkbox" checked class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+              <span>Özet &amp; Lejant</span>
+            </label>
+
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none">
+              <input id="exportIncludeFooterToggle" type="checkbox" checked class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+              <span>Tarih &amp; Alt Not</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Canlı Önizleme -->
+        <div class="export-preview-stage rounded-xl border border-slate-200/90 p-3 flex items-center justify-center min-h-[260px] max-h-[54vh] overflow-auto custom-scroll">
+          <canvas id="exportPreviewCanvas" class="max-w-full max-h-[48vh] w-auto h-auto rounded-lg shadow-lg border border-slate-300/60"></canvas>
+        </div>
+      </div>
+
+      <!-- Alt Eylem Çubuğu -->
+      <div class="px-4 py-3 border-t border-slate-200/80 bg-slate-50/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <span id="exportPreviewStatus" class="text-[11px] font-semibold text-slate-600 tabular-nums">Önizleme hazırlanıyor...</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="exportCopyBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-800 border border-slate-200/90 transition cursor-pointer"
+          >
+            <span>Panoya Kopyala</span>
+          </button>
+          <button
+            id="exportDownloadPngBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition cursor-pointer"
+          >
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>PNG İndir</span>
+          </button>
+          <button
+            id="exportDownloadPdfBtn"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition cursor-pointer"
+          >
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="12" y1="18" x2="12" y2="12"></line>
+              <polyline points="9 15 12 18 15 15"></polyline>
+            </svg>
+            <span>PDF İndir</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================================================================== -->
   <!-- 3. SİMÜLASYON MODÜLLERİ (BAĞIMLILIK SIRASIYLA)                        -->
   <!-- ===================================================================== -->
@@ -2069,19 +2258,20 @@
   <script src="js/presidential.js?v=11.12"></script>
   <script src="js/turkey-districts-data.js?v=11.16"></script>
   <script src="js/calc-bases-data.js?v=11.21"></script>
-  <script src="js/state.js?v=11.56"></script>
+  <script src="js/state.js?v=11.61"></script>
   <script src="js/math.js?v=11.9"></script>
-  <script src="js/engine.js?v=11.52"></script>
+  <script src="js/engine.js?v=11.53"></script>
   <script src="js/mc-setup.js?v=1.3"></script>
-  <script src="js/mc-kernel.js?v=1.1"></script>
-  <script src="js/mc-acc.js?v=1.2"></script>
+  <script src="js/mc-kernel.js?v=1.2"></script>
+  <script src="js/mc-acc.js?v=1.3"></script>
   <script src="js/montecarlo.js?v=1.5"></script>
   <script src="js/mc-map.js?v=1.10"></script>
   <script src="js/mc-ui.js?v=1.6"></script>
   <script src="js/turkey-map-data.js?v=11.1"></script>
-  <script src="js/map.js?v=11.27"></script>
-  <script src="js/ui.js?v=11.90"></script>
-  <script src="js/election-night.js?v=1.15"></script>
-  <script src="js/main.js?v=11.70"></script>
+  <script src="js/map.js?v=11.28"></script>
+  <script src="js/ui.js?v=12.08"></script>
+  <script src="js/election-night.js?v=1.16"></script>
+  <script src="js/export.js?v=1.4"></script>
+  <script src="js/main.js?v=11.83"></script>
 </body>
 </html>

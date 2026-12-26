@@ -29,13 +29,20 @@
 body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   background-color: var(--surface-canvas);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background-image:
     radial-gradient(ellipse 62% 42% at 10% 0%, rgba(99, 102, 241, 0.085) 0%, rgba(99, 102, 241, 0) 70%),
     radial-gradient(ellipse 56% 38% at 92% 4%, rgba(14, 165, 233, 0.075) 0%, rgba(14, 165, 233, 0) 68%),
     radial-gradient(ellipse 70% 45% at 50% 100%, rgba(255, 255, 255, 0.65) 0%, rgba(226, 232, 240, 0.25) 100%),
     var(--hc-grid-svg),
     linear-gradient(180deg, #f6f8fc 0%, #eef2f7 46%, #e7edf5 100%);
-  background-attachment: fixed, fixed, fixed, fixed, fixed;
   background-size: 100% 100%, 100% 100%, 100% 100%, 32px 32px, 100% 100%;
 }
 
@@ -60,8 +67,6 @@ body > header {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -150,6 +155,9 @@ body > header {
 .map-stage-dark .map-svg-elevated {
   filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.52)) drop-shadow(0 2px 6px rgba(15, 23, 42, 0.45));
 }
+#turkeyMapSvg.map-dense-districts {
+  filter: none;
+}
 #mapZoomControls,
 #mapStatusBadge,
 .map-glass-control {
@@ -198,7 +206,8 @@ body > header {
 #jointListInspectorModal > div,
 #demoTierEditorModal > div,
 #diagramPartyDetailModal > div,
-#partyCompareModal > div {
+#partyCompareModal > div,
+#exportSnapshotModal > div {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 247, 251, 0.97) 100%);
   border: 1px solid rgba(203, 213, 225, 0.85);
   box-shadow:
@@ -209,7 +218,8 @@ body > header {
 #jointListInspectorModal > div > div:first-child,
 #demoTierEditorModal > div > div:first-child,
 #diagramPartyDetailModal > div > div:first-child,
-#partyCompareModal > div > div:first-child {
+#partyCompareModal > div > div:first-child,
+#exportSnapshotModal > div > div:first-child {
   background-color: #f8fafc;
   background-image:
     radial-gradient(ellipse 55% 120% at 10% 0%, rgba(99, 102, 241, 0.08) 0%, rgba(99, 102, 241, 0) 70%),
@@ -218,6 +228,17 @@ body > header {
     linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(241, 245, 249, 0.90) 100%);
   background-size: 100% 100%, 100% 100%, 24px 24px, 100% 100%;
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.85);
+}
+.export-preview-stage {
+  background-color: #e2e8f0;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.55) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.55) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.55) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.55) 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  box-shadow: inset 0 2px 6px rgba(15, 23, 42, 0.08);
 }
 #dpdKpiGrid > div,
 #dpdRegionGrid > div {
@@ -292,6 +313,12 @@ body > header {
 .en-nat-dist-path,
 .en-focused-dist-path {
   transition: fill 320ms cubic-bezier(0.22, 1, 0.36, 1), fill-opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), stroke 180ms ease, stroke-width 160ms ease, opacity 220ms ease;
+}
+#electionNightView.en-fast-paint .en-prov-path,
+#electionNightView.en-fast-paint .en-reg-union-fill,
+#electionNightView.en-fast-paint .en-nat-dist-path,
+#electionNightView.en-fast-paint .en-focused-dist-path {
+  transition: none !important;
 }
 
 /* Harita ↔ Diyagram, katman (İl / Bölge / İlçe) ve mod / simülasyon geçiş fade efektleri */
@@ -623,6 +650,15 @@ body.sim-pending [data-party-sim] {
   .hc-seat-enter,
   .hc-seat-shift,
   .hc-seat-clicked,
+  .hc-seat-mode-wave,
+  .hc-svg-mode-swap,
+  .hc-coal-collapse,
+  .hc-coal-collapse-inner,
+  .hc-coal-bar,
+  .hc-coal-toggle-btn,
+  .hc-coal-dot,
+  .hc-leg-mode-swap .hc-leg-chip,
+  #parliamentHcCenterCount,
   #diagramPartyDetailModal,
   #diagramPartyDetailModal > div,
   #partyCompareModal,
@@ -630,7 +666,10 @@ body.sim-pending [data-party-sim] {
   .dpd-kpi-card,
   .dpd-reg-bar,
   .pc-bar-fill,
-  .pc-party-chip {
+  .pc-party-chip,
+  .coal-donut-seg,
+  .coal-chart-enter,
+  .coal-radar-poly {
     transition: none !important;
     animation: none !important;
   }
@@ -738,13 +777,14 @@ body.en-tv-mode #enInspectorPanel {
   transform-box: fill-box;
   transform-origin: center;
   transition:
-    fill 420ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    stroke 200ms ease,
-    stroke-width 200ms ease,
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    fill 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .hc-seat:hover {
+  transition-delay: 0ms;
   transform: scale(1.24);
 }
 @keyframes hcSeatEnter {
@@ -834,6 +874,289 @@ body.en-tv-mode #enInspectorPanel {
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08), 0 4px 10px -4px rgba(15, 23, 42, 0.18);
 }
 
+/* Diyagram içi Koalisyon Kurucu */
+.hc-stage {
+  transition: box-shadow 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hc-stage.is-coal-mode {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 0 0 1px rgba(99, 102, 241, 0.24),
+    inset 0 26px 48px -28px rgba(79, 70, 229, 0.16),
+    inset 0 -28px 46px -30px rgba(15, 23, 42, 0.18),
+    inset 18px 0 36px -32px rgba(79, 70, 229, 0.10),
+    inset -18px 0 36px -32px rgba(79, 70, 229, 0.10);
+}
+.hc-coal-toggle-btn {
+  transition:
+    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 220ms ease,
+    border-color 240ms ease,
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hc-coal-toggle-btn:active {
+  transform: scale(0.96);
+}
+.hc-coal-dot {
+  transition:
+    background-color 240ms ease,
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hc-coal-toggle-btn.is-active {
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.9);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.35), 0 0 0 2px rgba(99, 102, 241, 0.28);
+}
+.hc-coal-toggle-btn.is-active .hc-coal-dot {
+  background-color: #818cf8;
+  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.35);
+  transform: scale(1.1);
+}
+.hc-coal-toggle-btn.has-coalition {
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #312e81;
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.16), 0 4px 10px -6px rgba(67, 56, 202, 0.25);
+}
+.hc-coal-toggle-btn.has-coalition:hover {
+  color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.9);
+}
+.hc-coal-toggle-btn.has-coalition .hc-coal-dot {
+  background-color: #4f46e5;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.24);
+}
+.hc-coal-group-arc {
+  transition: opacity 280ms ease;
+}
+.hc-coal-group-tab {
+  transition:
+    background-color 200ms ease,
+    color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 150ms ease;
+}
+.hc-coal-group-tab:active {
+  transform: scale(0.97);
+}
+.hc-coal-grp-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 9999px;
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 1;
+  color: #ffffff;
+}
+.hc-coal-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 140ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+.hc-coal-swatch:hover {
+  transform: scale(1.16);
+}
+.hc-coal-swatch.is-active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #0f172a;
+  transform: scale(1.1);
+}
+.hc-coal-custom-color {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  border: 1px dashed rgba(100, 116, 139, 0.7);
+  padding: 1.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 140ms ease, border-color 160ms ease;
+}
+.hc-coal-custom-color:hover {
+  transform: scale(1.12);
+  border-color: #0f172a;
+}
+.hc-coal-custom-color-dot {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  display: block;
+}
+.hc-leg-chip.is-coal-selected-g2 {
+  background: #881337;
+  color: #ffffff;
+  border-color: #9f1239;
+  box-shadow: 0 3px 10px -4px rgba(159, 18, 57, 0.50);
+}
+.hc-leg-chip.is-coal-selected-g2:hover {
+  background: #9f1239;
+}
+.hc-leg-chip.is-coal-partial-g2 {
+  background: #fff1f2;
+  color: #881337;
+  border-color: #fda4af;
+}
+.hc-leg-chip.is-coal-partial-g2:hover {
+  background: #ffe4e6;
+}
+.hc-leg-chip.is-coal-mixed {
+  background: linear-gradient(90deg, #eef2ff 0%, #fff1f2 100%);
+  color: #1e293b;
+  border-color: #c7d2fe;
+}
+.hc-coal-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  flex-shrink: 0;
+  transition:
+    grid-template-rows 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hc-coal-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+.hc-coal-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+  transform: translateY(-8px) scale(0.985);
+  transform-origin: top center;
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hc-coal-collapse.is-open .hc-coal-collapse-inner {
+  transform: translateY(0) scale(1);
+}
+.hc-coal-bar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.90) 0%, rgba(248, 250, 252, 0.84) 100%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 6px 18px -10px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+#parliamentHcCenterCount {
+  transition: fill 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes hcSvgModeSwap {
+  0% {
+    transform: scale(0.986);
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.hc-svg-mode-swap {
+  animation: hcSvgModeSwap 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes hcSeatModeWave {
+  0% {
+    transform: scale(0.9);
+  }
+  52% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.hc-seat-mode-wave {
+  transition-delay: var(--hc-delay, 0ms);
+  animation: hcSeatModeWave 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--hc-delay, 0ms);
+}
+@keyframes hcLegChipPop {
+  0% {
+    opacity: 0.45;
+    transform: translateY(4px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.hc-leg-mode-swap .hc-leg-chip {
+  animation: hcLegChipPop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--hc-chip-delay, 0ms);
+}
+.hc-seat-coal-on {
+  stroke: rgba(255, 255, 255, 0.88);
+  stroke-width: 0.92;
+}
+.hc-leg-chip.is-coal-selected {
+  background-color: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.35), 0 4px 10px -4px rgba(15, 23, 42, 0.25);
+}
+.hc-leg-chip.is-coal-selected:hover {
+  background-color: #1e293b;
+}
+.hc-leg-chip.is-coal-partial {
+  background-color: #eef2ff;
+  color: #1e1b4b;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.22);
+}
+.hc-leg-chip.is-coal-unselected {
+  background-color: rgba(248, 250, 252, 0.82);
+  color: #64748b;
+  border-color: rgba(203, 213, 225, 0.9);
+  opacity: 0.78;
+}
+.hc-stage:not(.is-coal-mode) .hc-leg-chip.is-coal-unselected {
+  background-color: #f8fafc;
+  color: #1e293b;
+  opacity: 1;
+}
+.hc-leg-chip.is-coal-unselected:hover {
+  opacity: 1;
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: rgba(99, 102, 241, 0.55);
+}
+
+/* Koalisyon Mini Pasta / Radar Grafiği */
+.coal-donut-seg {
+  transition:
+    stroke-dasharray 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
+}
+.coal-radar-poly {
+  transition: all 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes coalChartEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.coal-chart-enter {
+  animation: coalChartEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Parti Detay Modalı: Akıcı açılış / kapanış animasyonu */
 #diagramPartyDetailModal {
   opacity: 0;
@@ -909,5 +1232,54 @@ body.en-tv-mode #enInspectorPanel {
   transition: width 460ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Ekran Görüntüsü / Dışa Aktarma Modalı: Akıcı açılış ve kapanış animasyonu */
+#exportSnapshotModal {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#exportSnapshotModal.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+#exportSnapshotModal > div {
+  opacity: 0;
+  transform: translateY(16px) scale(0.965);
+  transition:
+    transform 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+#exportSnapshotModal.is-open > div {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  #exportSnapshotModal,
+  #exportSnapshotModal > div {
+    transition: none !important;
+  }
+  .seat-count-pop {
+    animation: none !important;
+  }
+}
 
-
+/* TBMM 600 MV rozetleri: Simülasyon çalıştığında hafif vurgu animasyonu */
+@keyframes seatCountPop {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0);
+  }
+  32% {
+    transform: scale(1.06);
+    box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.28);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0);
+  }
+}
+.seat-count-pop {
+  animation: seatCountPop 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center;
+}

@@ -489,6 +489,10 @@ function createMcFastKernel(setup) {
     if (cu.rbmList.length > 0 || cu.rj) provHasRegMerge[cu.provIdx] = 1;
   }
   const anyRegionalMerge = provHasRegMerge.some((x) => x === 1);
+  const unitsByProv = anyRegionalMerge ? Array.from({ length: N_PROV }, () => []) : null;
+  if (unitsByProv) {
+    for (let u = 0; u < N_CONST; u++) unitsByProv[constProvIdx[u]].push(u);
+  }
   const provDistOffsets = new Int32Array(N_PROV);
   const provDistCounts = new Int32Array(N_PROV);
   let totalDistCount = 0;
@@ -615,6 +619,20 @@ function createMcFastKernel(setup) {
   const presDistR2PctA = setup.includeDistricts ? new Float64Array(totalDistCount) : null;
   const presDistR1Winner = new Int16Array(totalDistCount);
   const presDistR2Winner = new Int16Array(totalDistCount);
+  const presDirectByParty = new Int32Array(P).fill(-1);
+  const presPartyToAll = new Int32Array(P).fill(-1);
+  if (pres) {
+    for (let c = 0; c < presC; c++) {
+      const dp = pres.candidates[c].directPartyIdx;
+      if (dp >= 0 && presDirectByParty[dp] < 0) presDirectByParty[dp] = c;
+    }
+    for (let a = 0; a < alliances.length; a++) {
+      for (const m of alliances[a].memberIndices) {
+        if (presPartyToAll[m] < 0) presPartyToAll[m] = a;
+      }
+    }
+  }
+  const presR1Order = new Array(presC);
 
   const mbDistTier = (mv) => (mv === 2 ? 0 : mv === 3 ? 1 : 2);
   const mbDedTier = (mv) => (mv === 3 ? 0 : mv === 2 ? 1 : 2);
@@ -1254,17 +1272,8 @@ function createMcFastKernel(setup) {
     const cands = pres.candidates;
 
     // Parti -> Aday (Direkt / İttifak öncelikli dolaylı / En çok oy)
-    const directByParty = new Int32Array(P).fill(-1);
-    for (let c = 0; c < C; c++) {
-      const dp = cands[c].directPartyIdx;
-      if (dp >= 0 && directByParty[dp] < 0) directByParty[dp] = c;
-    }
-    const partyToAll = new Int32Array(P).fill(-1);
-    for (let a = 0; a < alliances.length; a++) {
-      for (const m of alliances[a].memberIndices) {
-        if (partyToAll[m] < 0) partyToAll[m] = a;
-      }
-    }
+    const directByParty = presDirectByParty;
+    const partyToAll = presPartyToAll;
     for (let p = 0; p < P; p++) {
       if (directByParty[p] >= 0) {
         presHomeCand[p] = directByParty[p];
@@ -1393,11 +1402,11 @@ function createMcFastKernel(setup) {
       presProvR1Winner[i] = winC;
     }
 
-    const r1Order = [];
+    const r1Order = presR1Order;
     for (let c = 0; c < C; c++) {
       const pct = r1TotalValid > 1e-9 ? (presNatR1Counts[c] / r1TotalValid) * 100 : 100 / C;
       presNatR1Pct[c] = pct;
-      r1Order.push(c);
+      r1Order[c] = c;
     }
     r1Order.sort((a, b) => presNatR1Pct[b] - presNatR1Pct[a]);
     const top1 = r1Order[0];
@@ -1687,10 +1696,6 @@ function createMcFastKernel(setup) {
     postProvVotes.set(preProvVotes);
     if (setup.includeDistricts) distPostVotesAll.set(distPreVotesAll);
     if (anyRegionalMerge) {
-      const unitsByProv = [];
-      for (let i = 0; i < N_PROV; i++) unitsByProv.push([]);
-      for (let u = 0; u < N_CONST; u++) unitsByProv[constProvIdx[u]].push(u);
-
       for (let i = 0; i < N_PROV; i++) {
         if (!provHasRegMerge[i]) continue;
         const pUnits = unitsByProv[i];

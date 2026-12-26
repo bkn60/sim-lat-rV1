@@ -3165,12 +3165,18 @@ function showDemoTierDistrictTooltip(event, provId, distId) {
     </div>
   `;
   tooltipEl.classList.remove('hidden');
+  tooltipEl._cachedW = 0;
+  tooltipEl._cachedH = 0;
   moveMapTooltip(event);
 }
 
 function updateMapVisuals() {
   updateMapVisualsBase();
   applyTurnoutMapOverlay();
+  if (mapRuntime?.svg && mapRuntime.nationalDistrictsG) {
+    const isDense = mapRuntime.nationalDistrictsG.style('display') !== 'none';
+    mapRuntime.svg.classed('map-dense-districts', isDense);
+  }
 }
 
 function showMapTooltip(event, provId) {
@@ -3245,6 +3251,8 @@ function showMapTooltip(event, provId) {
       </div>
     `;
     tooltipEl.classList.remove('hidden');
+    tooltipEl._cachedW = 0;
+    tooltipEl._cachedH = 0;
     moveMapTooltip(event);
     return;
   }
@@ -3474,6 +3482,8 @@ function showMapTooltip(event, provId) {
   `;
 
   tooltipEl.classList.remove('hidden');
+  tooltipEl._cachedW = 0;
+  tooltipEl._cachedH = 0;
   moveMapTooltip(event);
 }
 
@@ -3481,11 +3491,18 @@ function moveMapTooltip(event) {
   const tooltipEl = document.getElementById('mapTooltip');
   if (!tooltipEl || tooltipEl.classList.contains('hidden')) return;
   const pad = 14;
-  const rect = tooltipEl.getBoundingClientRect();
+  let w = tooltipEl._cachedW;
+  let h = tooltipEl._cachedH;
+  if (!(w > 0 && h > 0)) {
+    w = tooltipEl.offsetWidth;
+    h = tooltipEl.offsetHeight;
+    tooltipEl._cachedW = w;
+    tooltipEl._cachedH = h;
+  }
   let x = event.clientX + pad;
   let y = event.clientY + pad;
-  if (x + rect.width > window.innerWidth - 8) x = event.clientX - rect.width - pad;
-  if (y + rect.height > window.innerHeight - 8) y = event.clientY - rect.height - pad;
+  if (x + w > window.innerWidth - 8) x = event.clientX - w - pad;
+  if (y + h > window.innerHeight - 8) y = event.clientY - h - pad;
   tooltipEl.style.left = `${Math.max(8, x)}px`;
   tooltipEl.style.top = `${Math.max(8, y)}px`;
 }
@@ -3587,12 +3604,18 @@ function showGeoRegionTooltip(event, regionName) {
     </div>
   `;
   tooltipEl.classList.remove('hidden');
+  tooltipEl._cachedW = 0;
+  tooltipEl._cachedH = 0;
   moveMapTooltip(event);
 }
 
 function hideMapTooltip() {
   const tooltipEl = document.getElementById('mapTooltip');
-  if (tooltipEl) tooltipEl.classList.add('hidden');
+  if (tooltipEl) {
+    tooltipEl.classList.add('hidden');
+    tooltipEl._cachedW = 0;
+    tooltipEl._cachedH = 0;
+  }
 }
 
 function showDistrictTooltip(event, provId, distId, isNational = false) {
@@ -3670,6 +3693,8 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
       </div>
     `;
     tooltipEl.classList.remove('hidden');
+    tooltipEl._cachedW = 0;
+    tooltipEl._cachedH = 0;
     moveMapTooltip(event);
     return;
   }
@@ -3820,6 +3845,8 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
   `;
 
   tooltipEl.classList.remove('hidden');
+  tooltipEl._cachedW = 0;
+  tooltipEl._cachedH = 0;
   moveMapTooltip(event);
 }
 
@@ -3877,25 +3904,43 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
   };
   const baseProv = window.showMapTooltip;
   const baseDist = window.showDistrictTooltip;
+  const refreshEnhancedPos = (event) => {
+    const el = document.getElementById('mapTooltip');
+    if (el) {
+      el._cachedW = 0;
+      el._cachedH = 0;
+    }
+    if (event) moveMapTooltip(event);
+  };
   if (typeof baseProv === 'function') {
     window.showMapTooltip = function (event, provId, ...rest) {
       const r = baseProv.call(this, event, provId, ...rest);
+      let modified = false;
+      const el = document.getElementById('mapTooltip');
+      const beforeLen = el ? el.innerHTML.length : 0;
       insertRegionSummary(provId);
       if (isTurnoutMapActive()) {
         const acc = getTurnoutMapAccessors();
         insertTurnoutLine(acc.label, acc.prov(Number(provId)));
       }
+      if (el && el.innerHTML.length !== beforeLen) modified = true;
+      if (modified) refreshEnhancedPos(event);
       return r;
     };
   }
   if (typeof baseDist === 'function') {
     window.showDistrictTooltip = function (event, provId, distId, ...rest) {
       const r = baseDist.call(this, event, provId, distId, ...rest);
+      let modified = false;
+      const el = document.getElementById('mapTooltip');
+      const beforeLen = el ? el.innerHTML.length : 0;
       insertRegionSummary(provId);
       if (isTurnoutMapActive()) {
         const acc = getTurnoutMapAccessors();
         insertTurnoutLine(acc.label, acc.dist(Number(provId), distId));
       }
+      if (el && el.innerHTML.length !== beforeLen) modified = true;
+      if (modified) refreshEnhancedPos(event);
       return r;
     };
   }

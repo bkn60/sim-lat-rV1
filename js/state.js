@@ -135,8 +135,13 @@ const state = {
   sim: null,
   simHasRun: false, // Simüle Et'e en az bir kez basıldı mı
   simDirty: true,   // Ayarlar son hesaplamadan sonra değişti mi
-  simCoalitionPartyIds: null, // Simülasyon içi koalisyon kurucuda seçili partiler (null -> lider parti)
-  simCoalitionOpen: false,    // Koalisyon kurucu kartı açık/kapalı
+  simCoalitionPartyIds: null, // Aktif koalisyon grubunda seçili partiler (geriye uyumluluk)
+  simCoalitionGroups: null, // Maksimum 2 koalisyon grubu: [{ id, name, partyIds, accent }]
+  simCoalitionActiveGroupId: 'g1', // Diyagramda düzenlenen aktif koalisyon grubu id'si
+  simCoalitionChartMode: 'donut', // Diyagram koalisyon mini grafiği: 'donut' | 'radar'
+  parliamentDiagramCoalitionMode: false, // Diyagram üzerinde doğrudan koalisyon kurma modu
+  parliamentDiagramCoalitionGroupLeft: true, // Koalisyon koltuklarını kanatlarda/solda topla
+  parliamentDiagramThresholdSide: 'right', // 360/400 eşik çizgilerinin tarafı: 'left' | 'right'
   simSwingStudioOpen: false,  // Bölge & Demografi Stüdyosu açık/kapalı
   simSeatBattlesOpen: false,  // D'Hondt Koltuk Yarışları açık/kapalı
   sidebarDrawersOpen: {

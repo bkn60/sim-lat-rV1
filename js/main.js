@@ -1862,9 +1862,6 @@ function updateSimStatusUI(opts = null) {
   if (typeof syncSeatSystemUI === 'function') {
     syncSeatSystemUI();
   }
-  if (pending && !skipSwingRebuild && typeof renderSimCoalitionBuilder === 'function') {
-    renderSimCoalitionBuilder();
-  }
   if (pending) {
     if (!skipSwingRebuild && typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
     if (!skipSwingRebuild && typeof renderSimSeatBattles === 'function') renderSimSeatBattles();
@@ -2000,6 +1997,7 @@ function runSimulationAndRender() {
   }
   state.simHasRun = true; // çizimden önce: sonuç çizen fonksiyonlar bu bayrağa bakar
   state.simDirty = false;
+  if (typeof window.triggerSeatCountUp === 'function') window.triggerSeatCountUp();
   computeAndRenderResults();
   updateSimStatusUI();
 }
@@ -2501,6 +2499,9 @@ function bindAllEvents() {
         setMapLevel('region');
         return;
       }
+      if (nextMode !== 'parliament') {
+        state.lastExportMapMode = nextMode;
+      }
       state.mapMode = nextMode;
       renderSummaryCards();
       updateMapVisuals();
@@ -2619,6 +2620,158 @@ function bindAllEvents() {
       renderParliamentHemicycle(state.sim);
     });
   });
+  document.querySelectorAll('.hc-thr-side-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSide = btn.getAttribute('data-hc-thr-side');
+      if (nextSide !== 'left' && nextSide !== 'right') return;
+      state.parliamentDiagramThresholdSide = nextSide;
+      if (typeof renderParliamentHemicycle === 'function') renderParliamentHemicycle(state.sim);
+    });
+  });
+
+  // Diyagram içi koalisyon kurucu etkileşimleri
+  const syncCoalDiagram = () => {
+    if (typeof renderParliamentHemicycle === 'function') renderParliamentHemicycle(state.sim);
+  };
+  document.getElementById('parliamentHcCoalitionToggleBtn')?.addEventListener('click', () => {
+    if (!state.sim) return;
+    state.parliamentDiagramCoalitionMode = !state.parliamentDiagramCoalitionMode;
+    syncCoalDiagram();
+  });
+  document.getElementById('parliamentHcCoalClearQuickBtn')?.addEventListener('click', () => {
+    if (!state.sim) return;
+    if (typeof clearAllSimCoalitionGroups === 'function') {
+      clearAllSimCoalitionGroups();
+    } else {
+      state.simCoalitionGroups = [{ id: 'g1', name: 'Grup 1', partyIds: [], accent: '#4f46e5' }];
+      state.simCoalitionActiveGroupId = 'g1';
+      state.simCoalitionPartyIds = [];
+    }
+    syncCoalDiagram();
+  });
+  const handleCoalPanelClick = (e) => {
+    if (!state.sim) return;
+    const addGrpBtn = e.target.closest('[data-hc-coal-add-group]');
+    if (addGrpBtn) {
+      if (typeof addSimCoalitionGroup === 'function') addSimCoalitionGroup(state.sim);
+      syncCoalDiagram();
+      return;
+    }
+    const delGrpBtn = e.target.closest('[data-hc-coal-remove-group]');
+    if (delGrpBtn) {
+      const gid = delGrpBtn.getAttribute('data-hc-coal-remove-group');
+      if (gid && typeof removeSimCoalitionGroup === 'function') removeSimCoalitionGroup(gid, state.sim);
+      syncCoalDiagram();
+      return;
+    }
+    const selGrpBtn = e.target.closest('[data-hc-coal-select-group]');
+    if (selGrpBtn) {
+      const gid = selGrpBtn.getAttribute('data-hc-coal-select-group');
+      if (gid && typeof selectSimCoalitionGroup === 'function') selectSimCoalitionGroup(gid, state.sim);
+      syncCoalDiagram();
+      return;
+    }
+    const clearGrpBtn = e.target.closest('[data-hc-coal-clear-group]');
+    if (clearGrpBtn) {
+      const gid = clearGrpBtn.getAttribute('data-hc-coal-clear-group');
+      if (gid && typeof setSimCoalitionGroupParties === 'function') setSimCoalitionGroupParties(gid, [], state.sim);
+      syncCoalDiagram();
+      return;
+    }
+    const chartModeBtn = e.target.closest('[data-sim-coal-chart-mode]');
+    if (chartModeBtn) {
+      const nextMode = chartModeBtn.getAttribute('data-sim-coal-chart-mode');
+      if (nextMode === 'donut' || nextMode === 'radar') {
+        state.simCoalitionChartMode = nextMode;
+        syncCoalDiagram();
+      }
+      return;
+    }
+    const presetBtn = e.target.closest('[data-hc-coal-preset]');
+    if (presetBtn) {
+      const raw = presetBtn.getAttribute('data-hc-coal-preset') || '';
+      const ids = raw.split(',').filter(Boolean);
+      if (typeof setActiveSimCoalitionParties === 'function') {
+        setActiveSimCoalitionParties(ids, state.sim);
+      } else {
+        state.simCoalitionPartyIds = ids;
+      }
+      syncCoalDiagram();
+      return;
+    }
+    if (e.target.closest('[data-hc-coal-group-left]')) {
+      state.parliamentDiagramCoalitionGroupLeft = state.parliamentDiagramCoalitionGroupLeft === false;
+      syncCoalDiagram();
+      return;
+    }
+    if (e.target.closest('#parliamentHcCoalLeaderBtn')) {
+      if (typeof setActiveSimCoalitionLeader === 'function') {
+        setActiveSimCoalitionLeader(state.sim);
+      } else {
+        state.simCoalitionPartyIds = null;
+      }
+      syncCoalDiagram();
+      return;
+    }
+    const togglePartyBtn = e.target.closest('[data-hc-coal-toggle-party]');
+    if (togglePartyBtn) {
+      const pid = togglePartyBtn.getAttribute('data-hc-coal-toggle-party');
+      if (pid && typeof toggleDiagramCoalitionEntity === 'function') {
+        toggleDiagramCoalitionEntity('party', pid, state.sim);
+      }
+      return;
+    }
+    const colorBtn = e.target.closest('[data-hc-coal-set-color]');
+    if (colorBtn) {
+      const gid = colorBtn.getAttribute('data-hc-coal-set-color');
+      const colorHex = colorBtn.getAttribute('data-hc-coal-color');
+      if (gid && colorHex && typeof setSimCoalitionGroupColor === 'function') {
+        setSimCoalitionGroupColor(gid, colorHex, state.sim);
+        syncCoalDiagram();
+      }
+      return;
+    }
+    if (e.target.closest('#parliamentHcCoalClearBtn')) {
+      if (typeof setActiveSimCoalitionParties === 'function') {
+        setActiveSimCoalitionParties([], state.sim);
+      } else {
+        state.simCoalitionPartyIds = [];
+      }
+      syncCoalDiagram();
+    }
+  };
+  const handleCoalPanelChange = (e) => {
+    if (!state.sim) return;
+    const renameInput = e.target.closest && e.target.closest('[data-hc-coal-rename-group]');
+    if (renameInput) {
+      const gid = renameInput.getAttribute('data-hc-coal-rename-group');
+      if (gid && typeof renameSimCoalitionGroup === 'function') {
+        renameSimCoalitionGroup(gid, renameInput.value);
+        syncCoalDiagram();
+      }
+      return;
+    }
+    const colorInput = e.target.closest && e.target.closest('[data-hc-coal-custom-color]');
+    if (colorInput) {
+      const gid = colorInput.getAttribute('data-hc-coal-custom-color');
+      if (gid && typeof setSimCoalitionGroupColor === 'function') {
+        setSimCoalitionGroupColor(gid, colorInput.value, state.sim);
+        syncCoalDiagram();
+      }
+    }
+  };
+  const handleCoalPanelKeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    const renameInput = e.target.closest && e.target.closest('[data-hc-coal-rename-group]');
+    if (renameInput) {
+      e.preventDefault();
+      renameInput.blur();
+    }
+  };
+  document.getElementById('parliamentHcCoalitionBar')?.addEventListener('click', handleCoalPanelClick);
+  document.getElementById('parliamentHcCoalitionPanel')?.addEventListener('click', handleCoalPanelClick);
+  document.getElementById('parliamentHcCoalitionPanel')?.addEventListener('change', handleCoalPanelChange);
+  document.getElementById('parliamentHcCoalitionPanel')?.addEventListener('keydown', handleCoalPanelKeydown);
 
   // Sol panel: Diyagram parti sıralaması kontrolleri (oklar, sürükle-bırak, ters çevir, sıfırla)
   const syncDiagramOrderAndChart = () => {
@@ -2630,18 +2783,18 @@ function bindAllEvents() {
       const nextMode = btn.getAttribute('data-diagram-order-mode');
       if (nextMode !== 'seats' && nextMode !== 'custom') return;
       if (nextMode === 'custom' && (!Array.isArray(state.parliamentDiagramPartyOrder) || state.parliamentDiagramPartyOrder.length === 0)) {
-        state.parliamentDiagramPartyOrder = typeof getResolvedDiagramPartyOrder === 'function'
-          ? getResolvedDiagramPartyOrder(state.sim)
-          : [];
+        state.parliamentDiagramPartyOrder = typeof getIndependentDiagramPartyOrder === 'function'
+          ? getIndependentDiagramPartyOrder(state.sim)
+          : (typeof getResolvedDiagramPartyOrder === 'function' ? getResolvedDiagramPartyOrder(state.sim) : []);
       }
       state.parliamentDiagramOrderMode = nextMode;
       syncDiagramOrderAndChart();
     });
   });
   document.getElementById('diagramOrderReverseBtn')?.addEventListener('click', () => {
-    const cur = typeof getResolvedDiagramPartyOrder === 'function'
-      ? [...getResolvedDiagramPartyOrder(state.sim)]
-      : [];
+    const cur = typeof getIndependentDiagramPartyOrder === 'function'
+      ? [...getIndependentDiagramPartyOrder(state.sim)]
+      : (typeof getResolvedDiagramPartyOrder === 'function' ? [...getResolvedDiagramPartyOrder(state.sim)] : []);
     state.parliamentDiagramOrderMode = 'custom';
     state.parliamentDiagramPartyOrder = cur.reverse();
     syncDiagramOrderAndChart();
@@ -2653,15 +2806,19 @@ function bindAllEvents() {
   });
   const diagListEl = document.getElementById('diagramOrderListContainer');
   if (diagListEl) {
+    const getIndependentCopy = () => (
+      typeof getIndependentDiagramPartyOrder === 'function'
+        ? [...getIndependentDiagramPartyOrder(state.sim)]
+        : (typeof getResolvedDiagramPartyOrder === 'function' ? [...getResolvedDiagramPartyOrder(state.sim)] : [])
+    );
+
     diagListEl.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-diag-move]');
       if (!btn || btn.disabled) return;
       const pid = btn.getAttribute('data-diag-party-id');
       const dir = btn.getAttribute('data-diag-move');
       if (!pid || (dir !== 'up' && dir !== 'down')) return;
-      const cur = typeof getResolvedDiagramPartyOrder === 'function'
-        ? [...getResolvedDiagramPartyOrder(state.sim)]
-        : [];
+      const cur = getIndependentCopy();
       const i = cur.indexOf(pid);
       if (i < 0) return;
       const j = dir === 'up' ? i - 1 : i + 1;
@@ -2709,9 +2866,7 @@ function bindAllEvents() {
       e.preventDefault();
       const targetId = row.getAttribute('data-diag-party-id');
       if (!targetId || targetId === dragPartyId) return;
-      const cur = typeof getResolvedDiagramPartyOrder === 'function'
-        ? [...getResolvedDiagramPartyOrder(state.sim)]
-        : [];
+      const cur = getIndependentCopy();
       const from = cur.indexOf(dragPartyId);
       const to = cur.indexOf(targetId);
       if (from < 0 || to < 0) return;
@@ -2770,43 +2925,6 @@ function bindAllEvents() {
       if (card) focusPartyOnMaps(card.getAttribute('data-national-party-card'));
     });
   }
-
-  // Simülasyon içi koalisyon kurucu etkileşimleri
-  const coalRefresh = () => {
-    if (typeof renderSimCoalitionBuilder === 'function') renderSimCoalitionBuilder();
-  };
-  document.getElementById('simCoalitionToggleBtn')?.addEventListener('click', () => {
-    state.simCoalitionOpen = state.simCoalitionOpen === false;
-    coalRefresh();
-  });
-  document.getElementById('simCoalitionLeaderBtn')?.addEventListener('click', () => {
-    state.simCoalitionPartyIds = null;
-    coalRefresh();
-  });
-  document.getElementById('simCoalitionClearBtn')?.addEventListener('click', () => {
-    state.simCoalitionPartyIds = [];
-    coalRefresh();
-  });
-  document.getElementById('simCoalitionBody')?.addEventListener('click', (e) => {
-    const presetBtn = e.target.closest('[data-sim-coal-preset]');
-    if (presetBtn) {
-      const raw = presetBtn.getAttribute('data-sim-coal-preset') || '';
-      state.simCoalitionPartyIds = raw.split(',').filter(Boolean);
-      coalRefresh();
-      return;
-    }
-    const partyBtn = e.target.closest('[data-sim-coal-party]');
-    if (partyBtn) {
-      const pid = partyBtn.getAttribute('data-sim-coal-party');
-      if (!pid) return;
-      const cur = Array.isArray(state.simCoalitionPartyIds) ? state.simCoalitionPartyIds.slice() : [];
-      const idx = cur.indexOf(pid);
-      if (idx >= 0) cur.splice(idx, 1);
-      else cur.push(pid);
-      state.simCoalitionPartyIds = cur;
-      coalRefresh();
-    }
-  });
 
   // Sol panel çekmeceleri (oy girişi dışındaki tüm özellikler açılıp kapanabilir, başta kapalı)
   const syncSidebarDrawer = (key) => {
@@ -3085,11 +3203,15 @@ function bindAllEvents() {
         if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
       }
     });
+    let demoTierSearchTimer = null;
     demoTierModalEl.addEventListener('input', (e) => {
       const sInp = e.target.closest('#demoTierSearchInput');
       if (!sInp) return;
       state.demoTierSearch = sInp.value;
-      if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+      clearTimeout(demoTierSearchTimer);
+      demoTierSearchTimer = setTimeout(() => {
+        if (typeof renderDemoTierEditorModal === 'function') renderDemoTierEditorModal();
+      }, 110);
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -3104,6 +3226,10 @@ function bindAllEvents() {
         if (pcModal && !pcModal.classList.contains('hidden') && typeof closePartyCompareModal === 'function') {
           closePartyCompareModal();
         }
+        const exModal = document.getElementById('exportSnapshotModal');
+        if (exModal && !exModal.classList.contains('hidden') && typeof closeExportModal === 'function') {
+          closeExportModal();
+        }
       }
     });
   }
@@ -3115,6 +3241,15 @@ function bindAllEvents() {
     if (typeof openPartyCompareModal === 'function') {
       openPartyCompareModal(null, state.parliamentDiagramMode === 'alliance' ? 'alliance' : 'party');
     }
+  });
+  document.getElementById('openExportModalBtn')?.addEventListener('click', () => {
+    if (typeof openExportModal === 'function') openExportModal('both');
+  });
+  document.getElementById('openExportMapBtn')?.addEventListener('click', () => {
+    if (typeof openExportModal === 'function') openExportModal('both');
+  });
+  document.getElementById('openExportDiagramBtn')?.addEventListener('click', () => {
+    if (typeof openExportModal === 'function') openExportModal('both');
   });
 
   const swingCtrlEl = document.getElementById('simSwingControlsContainer');
@@ -3522,17 +3657,25 @@ function bindAllEvents() {
         refreshBattles();
       }
     });
+    let battleSearchTimer = null;
     battlesEl.addEventListener('input', (e) => {
       const sInp = e.target.closest('#simBattleSearchInput');
       if (!sInp) return;
-      const selStart = sInp.selectionStart ?? sInp.value.length;
       state.simBattleSearch = sInp.value;
-      refreshBattles();
-      const nextInp = document.getElementById('simBattleSearchInput');
-      if (nextInp) {
-        nextInp.focus();
-        try { nextInp.setSelectionRange(selStart, selStart); } catch (_) {}
-      }
+      clearTimeout(battleSearchTimer);
+      battleSearchTimer = setTimeout(() => {
+        const active = document.getElementById('simBattleSearchInput');
+        const selStart = active ? (active.selectionStart ?? active.value.length) : state.simBattleSearch.length;
+        const wasFocused = active && document.activeElement === active;
+        refreshBattles();
+        if (wasFocused) {
+          const nextInp = document.getElementById('simBattleSearchInput');
+          if (nextInp) {
+            nextInp.focus();
+            try { nextInp.setSelectionRange(selStart, selStart); } catch (_) {}
+          }
+        }
+      }, 100);
     });
     battlesEl.addEventListener('click', (e) => {
       if (e.target.closest('#simBattleShowAllBtn')) {
@@ -3617,9 +3760,13 @@ function bindAllEvents() {
   });
 
   // 81 il tablosu arama & filtre & Parti/İttifak görünümü
+  let tableSearchTimer = null;
   document.getElementById('tableSearchInput').addEventListener('input', (e) => {
     state.tableSearch = e.target.value;
-    renderTableBody();
+    clearTimeout(tableSearchTimer);
+    tableSearchTimer = setTimeout(() => {
+      renderTableBody();
+    }, 100);
   });
   document.getElementById('tableFilterSelect').addEventListener('change', (e) => {
     state.tableFilter = e.target.value;
@@ -3843,7 +3990,8 @@ function bindAllEvents() {
   const resultFns = [
     'renderSummaryCards', 'updateMapVisuals', 'renderDistrictDemoPanel', 'renderProvinceDetail', 'renderTableBody',
     'renderNationalVotesCard', 'renderMilliBakiyeInspector', 'renderMapSideResultsPanel', 'renderPresidentialTopCard',
-    'renderMainMapWinnerLegend', 'renderMainMapPartyLegend', 'renderMainMapAllianceLegend', 'renderMainMapPresLegend', 'renderParliamentHemicycle',
+    'renderMainMapWinnerLegend', 'renderMainMapPartyLegend', 'renderMainMapAllianceLegend', 'renderMainMapPresLegend', 'renderParliamentHemicycle', 'toggleDiagramCoalitionEntity',
+    'addSimCoalitionGroup', 'removeSimCoalitionGroup', 'selectSimCoalitionGroup', 'setSimCoalitionGroupParties', 'setSimCoalitionGroupColor', 'setActiveSimCoalitionParties', 'setActiveSimCoalitionLeader',
     'showMapTooltip', 'showDistrictTooltip',
   ];
   const liveFns = [
@@ -3855,13 +4003,6 @@ function bindAllEvents() {
   for (const name of resultFns) {
     const orig = window[name];
     if (typeof orig === 'function') window[name] = function (...args) { return withSimState(orig, args); };
-  }
-  const origCoal = window.renderSimCoalitionBuilder;
-  if (typeof origCoal === 'function') {
-    window.renderSimCoalitionBuilder = function (...args) {
-      if (!state.simHasRun) return origCoal.apply(null, args);
-      return withSimState(origCoal, args);
-    };
   }
   for (const sName of ['renderSimSwingStudioShell', 'renderSimSeatBattlesShell', 'renderSimSeatBattles']) {
     const origFn = window[sName];
@@ -3901,6 +4042,7 @@ function safeBoot() {
     document.querySelectorAll('[data-run-sim]').forEach((btn) => btn.addEventListener('click', runSimulationAndRender));
 
     if (typeof initMonteCarloUI === 'function') initMonteCarloUI();
+    if (typeof initExportModal === 'function') initExportModal();
 
     // Ekran düğmeleri (başlıkta: Simülasyon / Model Ayarları / Monte Carlo / Seçim Gecesi)
     document.getElementById('modelSettingsBtn')?.addEventListener('click', () => setAppView('modelSettings'));
