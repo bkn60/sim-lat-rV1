@@ -1,4 +1,4 @@
-# Türkiye Seçim Simülasyonu — v11 (81 İl & 973 İlçe Deneme Sürümü)
+# Türkiye Seçim Simülasyonu
 
 Bu deneme sürümü, önceki tüm özellikleri (2023 Bazlı Kayıp-Paylaşım Swing, 2 Aşamalı Oy Dağıtım Grupları, Dirichlet Belirsizlik + IPF/RAS, İttifak Yönetimi, D'Hondt & 4 Aşamalı SPFA Milli Bakiye) korurken **tüm Türkiye (81 il · 973 ilçe)** ilçe haritası ve ilçe simülasyonu katmanını ekler.
 
