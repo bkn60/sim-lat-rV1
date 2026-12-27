@@ -91,8 +91,8 @@ function ensureMcMapShell(slotEl) {
           <span id="mcMapFocusedProvBadge" class="hidden px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-slate-900 text-white"></span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5">
-          <select id="mcMapModeSel" class="px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600">
+        <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto max-w-full">
+          <select id="mcMapModeSel" class="w-full sm:w-auto max-w-full px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600">
             <option value="winProb">MV: En Olası 1. Parti (Kesinlik Tonlu)</option>
             <option value="flipProb">MV: 2023'ten El Değiştirme İhtimali (%)</option>
             <option value="margin">MV: Çekişme Haritası (Beklenen Fark)</option>
@@ -105,8 +105,8 @@ function ensureMcMapShell(slotEl) {
             <option value="cbMargin">CB: Çekişme Haritası (1. Tur Fark)</option>
           </select>
 
-          <select id="mcMapPartySel" class="hidden px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
-          <select id="mcMapCandSel" class="hidden px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
+          <select id="mcMapPartySel" class="hidden w-full sm:w-auto max-w-full px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
+          <select id="mcMapCandSel" class="hidden w-full sm:w-auto max-w-full px-2.5 py-1.5 rounded-lg border border-slate-200/90 text-xs font-bold bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"></select>
 
           <div class="map-glass-control inline-flex items-center rounded-lg overflow-hidden">
             <button type="button" id="mcMapZoomInBtn" title="Yakınlaş" class="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-white/70 border-r border-slate-200/80 transition">+</button>

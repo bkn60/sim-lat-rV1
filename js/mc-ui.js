@@ -344,9 +344,9 @@ function renderMcControlsHeader(results) {
           <input id="mcNumRunsInput" type="number" min="100" max="50000" step="100" value="${mcUiState.numRuns}" ${running ? 'disabled' : ''} class="w-24 px-2.5 py-1 rounded-lg border border-slate-200/90 text-xs font-bold tabular-nums bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600" />
         </div>
 
-        <div class="md:col-span-3 flex items-center gap-1.5">
+        <div class="md:col-span-3 flex flex-wrap items-center gap-1.5">
           <span class="text-[11px] font-bold text-slate-600">Tohum (Seed):</span>
-          <input id="mcSeedInput" type="number" min="1" value="${mcUiState.baseSeed}" ${running ? 'disabled' : ''} class="w-28 px-2.5 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold tabular-nums bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600" />
+          <input id="mcSeedInput" type="number" min="1" value="${mcUiState.baseSeed}" ${running ? 'disabled' : ''} class="w-24 sm:w-28 max-w-full px-2.5 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold tabular-nums bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600" />
           <button id="mcRandomSeedBtn" type="button" title="Rastgele Seed" ${running ? 'disabled' : ''} class="px-2 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80">↻</button>
         </div>
 
@@ -404,9 +404,9 @@ function renderMcControlsHeader(results) {
           </div>
 
           <div>
-            <div class="flex justify-between items-center gap-1 font-semibold text-slate-800 mb-0.5 tabular-nums">
+            <div class="flex flex-wrap justify-between items-center gap-1 font-semibold text-slate-800 mb-0.5 tabular-nums">
               <span class="inline-flex items-center gap-1 min-w-0">
-                <span class="whitespace-nowrap">İlçe Bazlı Belirsizlik (0–100)</span>
+                <span>İlçe Bazlı Belirsizlik (0–100)</span>
                 <span class="hidden lg:inline text-[9px] font-bold px-1.5 py-0.2 rounded bg-white text-slate-700 border border-slate-200/90 whitespace-nowrap">973 İlçe</span>
               </span>
               <span id="mcUncertaintyDistrictLabel" class="whitespace-nowrap">${mcEsc(formatMcUncertaintyLabel(s.ud))}</span>
@@ -458,11 +458,11 @@ function renderMcSubTabs(results) {
   ].filter((t) => !t.hidden);
 
   return `
-    <div class="flex flex-wrap items-center justify-between gap-2 ui-card px-3.5 py-2.5">
-      <div class="flex flex-wrap items-center gap-1.5">
+    <div class="flex flex-wrap items-center justify-between gap-2 ui-card px-3 sm:px-3.5 py-2.5">
+      <div class="flex items-center gap-1.5 w-full sm:w-auto flex-nowrap sm:flex-wrap overflow-x-auto sm:overflow-visible no-scrollbar pb-0.5 sm:pb-0">
         ${tabs.map((t) => {
           const active = mcUiState.activeTab === t.id;
-          return `<button type="button" data-mc-tab="${t.id}" class="px-3 py-1.5 rounded-[9px] text-xs font-bold transition ${active ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'}">${t.label}</button>`;
+          return `<button type="button" data-mc-tab="${t.id}" class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-[9px] text-xs font-bold transition ${active ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'}">${t.label}</button>`;
         }).join('')}
       </div>
       <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500 tabular-nums">
@@ -1223,7 +1223,7 @@ function renderMcDistrictsTab(results) {
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <input id="mcDistSearchInput" type="text" value="${mcEsc(mcUiState.distSearch)}" placeholder="İlçe veya il ara..." class="px-2.5 py-1 rounded-lg border border-slate-200/90 text-xs w-40 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600" />
-              <select id="mcDistProvSel" class="px-2 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold bg-white max-w-[180px]">
+              <select id="mcDistProvSel" class="px-2 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold bg-white w-full sm:w-auto max-w-full sm:max-w-[180px]">
                 <option value="all" ${mcUiState.distProvFilter === 'all' ? 'selected' : ''}>Tüm İller (973 İlçe)</option>
                 <option value="competitive" ${mcUiState.distProvFilter === 'competitive' ? 'selected' : ''}>En Çekişmeli 25 İlçe</option>
                 ${results.provinces.map((p) => `<option value="${p.idx}" ${String(mcUiState.distProvFilter) === String(p.idx) ? 'selected' : ''}>${p.plate} ${mcEsc(p.name)}</option>`).join('')}
@@ -1330,7 +1330,7 @@ function renderMcDistrictsTab(results) {
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
             <input id="mcDistSearchInput" type="text" value="${mcEsc(mcUiState.distSearch)}" placeholder="İlçe veya il ara..." class="px-2.5 py-1 rounded-lg border border-slate-200/90 text-xs w-40 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600" />
-            <select id="mcDistProvSel" class="px-2 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold bg-white max-w-[180px]">
+            <select id="mcDistProvSel" class="px-2 py-1 rounded-lg border border-slate-200/90 text-xs font-semibold bg-white w-full sm:w-auto max-w-full sm:max-w-[180px]">
               <option value="all" ${mcUiState.distProvFilter === 'all' ? 'selected' : ''}>Tüm İller (973 İlçe)</option>
               <option value="competitive" ${mcUiState.distProvFilter === 'competitive' ? 'selected' : ''}>En Çekişmeli 25 İlçe</option>
               ${results.provinces.map((p) => `<option value="${p.idx}" ${String(mcUiState.distProvFilter) === String(p.idx) ? 'selected' : ''}>${p.plate} ${mcEsc(p.name)}</option>`).join('')}

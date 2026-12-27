@@ -652,6 +652,7 @@ body.sim-pending [data-party-sim] {
   .hc-seat-clicked,
   .hc-seat-mode-wave,
   .hc-svg-mode-swap,
+  .hc-coal-group-arc,
   .hc-coal-collapse,
   .hc-coal-collapse-inner,
   .hc-coal-bar,
@@ -709,7 +710,7 @@ body.en-tv-mode #enTvChyronBar {
   display: flex !important;
 }
 body.en-tv-mode #enMapsStage {
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
 }
 body.en-tv-mode #enInspectorPanel {
   max-height: 440px;
@@ -928,8 +929,17 @@ body.en-tv-mode #enInspectorPanel {
   background-color: #4f46e5;
   box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.24);
 }
+@keyframes hcCoalArcEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
 .hc-coal-group-arc {
-  transition: opacity 280ms ease;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: hcCoalArcEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .hc-coal-group-tab {
   transition:
@@ -1283,3 +1293,345 @@ body.en-tv-mode #enInspectorPanel {
   animation: seatCountPop 520ms cubic-bezier(0.16, 1, 0.3, 1);
   transform-origin: center;
 }
+
+/* ========================================================================= */
+/* MOBİL & TABLET DUYARLI DÜZEN (MASAÜSTÜ GÖRÜNÜMÜ VE İŞLEVLERİ KORUNUR)     */
+/* ========================================================================= */
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.overflow-x-auto,
+.custom-scroll {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Buton ve sürgülerde çift dokunma gecikmesini azalt */
+button,
+[role="button"],
+input[type="range"],
+input[type="checkbox"],
+select,
+.ui-segmented button,
+.hc-leg-chip {
+  touch-action: manipulation;
+}
+
+/* Tooltip dar ekranlarda taşmasın */
+#mapTooltip {
+  max-width: min(17rem, calc(100vw - 16px));
+  word-wrap: break-word;
+}
+
+/* Uzun metodoloji kod parçaları taşmasın */
+#methodologyDrawer code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Tablet ve mobil (<= 1023px) */
+@media (max-width: 1023px) {
+  #mapSideResultsPanel {
+    max-height: 440px;
+  }
+  #enInspectorPanel {
+    max-height: 460px;
+    overflow-x: auto;
+  }
+  body.en-tv-mode #enMapsStage {
+    grid-template-columns: 1fr;
+  }
+  body.en-tv-mode #enInspectorPanel {
+    max-height: 360px;
+  }
+}
+
+/* Mobil telefonlar (<= 767px) */
+@media (max-width: 767px) {
+  /* Üst yapışkan çubuk: ekranı kaplamasın, eylem düğmeleri yatay kaydırılabilir */
+  header > div:first-child {
+    padding-top: 0.55rem;
+    padding-bottom: 0.55rem;
+    gap: 0.5rem;
+  }
+  header h1 {
+    font-size: 0.95rem;
+  }
+  header p {
+    font-size: 10px;
+  }
+  #methodologyDrawer > div {
+    max-height: 62dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  /* Segmented kontrol çubukları: yatay taşma yerine akıcı kaydırma */
+  .ui-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+  }
+  .ui-segmented::-webkit-scrollbar {
+    display: none;
+  }
+  .ui-segmented > button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  /* Boyut şablonları gibi bilinçli flex-wrap segmented kutuları sarılsın */
+  .ui-segmented.flex-wrap {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  /* Harita araç çubuğu kontrolleri ekran genişliğini aşmasın */
+  #parlMapModeControls,
+  #presMapModeControls {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  /* Diyagram modunda mobilde dikey kırpılmayı önle (başlık + koalisyon + SVG + etiketler) */
+  #mapContainer:has(#parliamentHemicycleWrap:not(.hidden)) {
+    aspect-ratio: auto !important;
+    height: auto !important;
+    min-height: 360px !important;
+    overflow: visible !important;
+    background: transparent;
+    border-color: transparent;
+  }
+  #mapContainer:has(#parliamentHemicycleWrap:not(.hidden)) #parliamentHemicycleWrap {
+    height: auto !important;
+    min-height: 360px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(203, 213, 225, 0.9);
+  }
+  #parliamentHemicycleSvg {
+    max-height: 290px;
+    height: auto !important;
+  }
+  #parliamentHcCoalitionBarContent {
+    font-size: 10px;
+    gap: 0.375rem;
+  }
+  #parliamentHcLegend {
+    gap: 0.3rem;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+  .hc-leg-chip {
+    font-size: 10px;
+    padding: 0.25rem 0.45rem;
+  }
+
+  /* Seçim Gecesi araç çubukları ve satır içi kontroller taşmasın */
+  #enLiveSection .inline-flex,
+  #enMvMapBox .inline-flex,
+  #enCbMapBox .inline-flex,
+  #enTimeSeriesCard .inline-flex,
+  #enEmbargoBanner .inline-flex {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  #enLiveSection .inline-flex::-webkit-scrollbar,
+  #enMvMapBox .inline-flex::-webkit-scrollbar,
+  #enCbMapBox .inline-flex::-webkit-scrollbar,
+  #enTimeSeriesCard .inline-flex::-webkit-scrollbar,
+  #enEmbargoBanner .inline-flex::-webkit-scrollbar {
+    display: none;
+  }
+  #enLiveSection .inline-flex > *,
+  #enMvMapBox .inline-flex > *,
+  #enCbMapBox .inline-flex > *,
+  #enTimeSeriesCard .inline-flex > *,
+  #enEmbargoBanner .inline-flex > * {
+    flex-shrink: 0;
+  }
+
+  /* Tam Ekran TV Modu: mobilde güvenli boşluk ve sarılan alt bant */
+  body.en-tv-mode #enStudioContainer {
+    padding: 10px 10px calc(88px + env(safe-area-inset-bottom, 0px)) 10px !important;
+  }
+  body.en-tv-mode #enTvChyronBar {
+    padding: 0.5rem 0.75rem calc(0.5rem + env(safe-area-inset-bottom, 0px)) 0.75rem;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  #enTvChyronBar {
+    padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  #enTvChyronClock {
+    padding-left: 0.5rem;
+  }
+
+  /* Seçim Gecesi kurulum ve canlı KPI okunabilirliği */
+  #enSetupSection {
+    padding: 0.875rem;
+  }
+  #enCountedMvWrap,
+  #enLiveSection .border-l.pl-4 {
+    padding-left: 0.75rem;
+  }
+
+  /* Modallar mobilde güvenli yükseklik ve kenar boşluğu */
+  #jointListInspectorModal > div,
+  #diagramPartyDetailModal > div,
+  #partyCompareModal > div,
+  #exportSnapshotModal > div {
+    max-height: 94dvh !important;
+  }
+  #demoTierEditorModal > div {
+    height: 94dvh !important;
+    max-height: 94dvh !important;
+  }
+  #demoTierModalBody {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Model ayarları, lejant ve min-width korumaları */
+  #modelSettingsView select,
+  #monteCarloView select,
+  #electionNightView select,
+  #presidentialStudioSection select,
+  #mapPartySelect,
+  #presMapCandSelect {
+    max-width: 100%;
+  }
+  #mapLegendBar > div,
+  #mapLegendBar [class*="min-w-[2"],
+  #presStudioBody [class*="min-w-[240px]"],
+  #exportSnapshotModal [class*="min-w-[220px]"] {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    width: 100%;
+  }
+}
+
+/* Küçük telefonlar (<= 639px) */
+@media (max-width: 639px) {
+  /* Ana kart iç boşlukları biraz sıkılaştırılarak yatay alan kazandırılır */
+  main {
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+    padding-top: 0.75rem;
+    padding-bottom: 1rem;
+  }
+  .ui-card {
+    border-radius: 12px;
+  }
+
+  /* Harita yakınlaştırma düğmeleri dokunma dostu boyutta */
+  #mapZoomControls button,
+  #enMvMapBox button[id*="Zoom"],
+  #enCbMapBox button[id*="Zoom"],
+  #demoTierMapWrap button[id*="Zoom"] {
+    min-width: 32px;
+    min-height: 32px;
+    font-size: 13px;
+  }
+  #mcMapCanvasWrap button[id*="Zoom"] {
+    min-height: 32px;
+    padding-left: 0.6rem;
+    padding-right: 0.6rem;
+  }
+
+  /* Harita durum rozeti zoom düğmeleriyle veya kenarlarla çakışmasın */
+  #mapStatusBadge {
+    max-width: calc(100% - 1.25rem);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Üst bildirim şeridi (toast) dar ekranda tam ortada dursun */
+  #toastBanner {
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+
+  /* Ülke geneli oy ve KPI kartları dar ekranda sığsın */
+  #parliamentCardTitle,
+  #presCardTitle {
+    font-size: 0.875rem;
+  }
+  #tableSearchInput,
+  #tableFilterSelect,
+  #dpdProvSearch,
+  #pcProvSearch {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* Dışa aktarma önizleme alanı ve alt eylem düğmeleri */
+  #exportSnapshotModal .export-preview-stage {
+    min-height: 190px;
+    max-height: 44dvh;
+    padding: 0.5rem;
+  }
+  #exportPreviewCanvas {
+    max-height: 40dvh;
+  }
+
+  /* Parlamento diyagramı başlık ve kontrol satırı sıkı ve düzenli */
+  #parliamentHemicycleWrap .hc-stage-header {
+    font-size: 10.5px;
+  }
+  #parliamentHcMeta {
+    display: none;
+  }
+  #parliamentHemicycleSvg {
+    max-height: 245px;
+  }
+
+  /* Seçim Gecesi küçük ekran TV chyron ve zaman serisi */
+  #enTvChyronBar > div:last-child {
+    width: 100%;
+    justify-content: space-between;
+  }
+  #enSetupSection .grid-cols-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #enEmbargoCountdownVal {
+    font-size: 1.5rem;
+  }
+
+  /* Modal başlık ve gövde boşlukları */
+  #jointListInspectorModal .p-4,
+  #demoTierEditorModal .p-4,
+  #diagramPartyDetailModal .p-4,
+  #partyCompareModal .p-4,
+  #exportSnapshotModal .p-4 {
+    padding: 0.75rem;
+  }
+  #diagramPartyDetailModal > div > div:first-child .flex.items-center.gap-1\.5,
+  #partyCompareModal > div > div:first-child .flex.items-center.gap-2,
+  #demoTierEditorModal > div > div:first-child .flex.items-center.gap-2 {
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+

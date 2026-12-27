@@ -2631,6 +2631,7 @@ function bindAllEvents() {
 
   // Diyagram içi koalisyon kurucu etkileşimleri
   const syncCoalDiagram = () => {
+    if (typeof renderDiagramOrderSidebar === 'function') renderDiagramOrderSidebar(state.sim);
     if (typeof renderParliamentHemicycle === 'function') renderParliamentHemicycle(state.sim);
   };
   document.getElementById('parliamentHcCoalitionToggleBtn')?.addEventListener('click', () => {

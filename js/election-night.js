@@ -6442,7 +6442,7 @@ function ensureElectionNightShell() {
           <div class="en-tv-hide flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-800/80 text-xs tabular-nums">
             <button id="enRewindStartBtn" type="button" title="Başa Sar" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold">⏮</button>
             <button id="enStepBackBtn" type="button" title="Geri Sar" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold">⏪</button>
-            <div id="enTimelineScrubWrap" tabindex="0" role="slider" aria-label="Yayın zaman çizelgesi" aria-valuemin="0" aria-valuemax="160" aria-valuenow="0" class="relative flex-1 min-w-[200px] h-7 flex items-center select-none touch-none cursor-pointer group focus:outline-none">
+            <div id="enTimelineScrubWrap" tabindex="0" role="slider" aria-label="Yayın zaman çizelgesi" aria-valuemin="0" aria-valuemax="160" aria-valuenow="0" class="relative flex-1 min-w-[120px] sm:min-w-[200px] h-8 sm:h-7 flex items-center select-none touch-none cursor-pointer group focus:outline-none">
               <div id="enTimelineHoverTip" class="hidden pointer-events-none absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded bg-slate-950/95 border border-slate-700 text-[10.5px] font-mono text-white whitespace-nowrap shadow-md z-20"></div>
               <div class="relative w-full h-2.5 rounded-full bg-slate-800 border border-slate-700/80 overflow-visible">
                 <div id="enTimelineHoverFill" class="hidden pointer-events-none absolute inset-y-0 left-0 rounded-full bg-slate-400/25"></div>
@@ -6717,7 +6717,7 @@ function ensureElectionNightShell() {
                     </div>
                   </div>
                 </div>
-                <div class="map-stage-dark relative w-full aspect-[19/10] min-h-[240px] rounded-xl overflow-hidden border">
+                <div class="map-stage-dark relative w-full aspect-[16/10] sm:aspect-[19/10] min-h-[210px] sm:min-h-[240px] rounded-xl overflow-hidden border">
                   <svg id="enMvMapSvg" class="map-svg-elevated w-full h-full block"></svg>
                   <div class="map-glass-dark-control absolute top-2 right-2 flex items-center gap-1 p-1 rounded-lg text-xs font-bold">
                     <button type="button" id="enMvZoomInBtn" class="w-6 h-6 rounded hover:bg-slate-700/60 text-white transition">+</button>
@@ -6748,7 +6748,7 @@ function ensureElectionNightShell() {
                     </div>
                   </div>
                 </div>
-                <div class="map-stage-dark relative w-full aspect-[19/10] min-h-[240px] rounded-xl overflow-hidden border">
+                <div class="map-stage-dark relative w-full aspect-[16/10] sm:aspect-[19/10] min-h-[210px] sm:min-h-[240px] rounded-xl overflow-hidden border">
                   <svg id="enCbMapSvg" class="map-svg-elevated w-full h-full block"></svg>
                   <div class="map-glass-dark-control absolute top-2 right-2 flex items-center gap-1 p-1 rounded-lg text-xs font-bold">
                     <button type="button" id="enCbZoomInBtn" class="w-6 h-6 rounded hover:bg-slate-700/60 text-white transition">+</button>
@@ -6790,7 +6790,7 @@ function ensureElectionNightShell() {
                 <span id="enTableCountBadge" class="text-[10.5px] font-bold text-slate-400 tabular-nums">—</span>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                <input id="enTableSearchInput" type="text" placeholder="İl, ilçe veya plaka ara..." class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs placeholder:text-slate-500 w-40 sm:w-44" />
+                <input id="enTableSearchInput" type="text" placeholder="İl, ilçe veya plaka ara..." class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs placeholder:text-slate-500 w-full sm:w-44" />
                 <select id="enTableRegionSelect" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs" aria-label="Bölge filtresi">
                   <option value="all">Tüm Bölgeler (7)</option>
                   <option value="Marmara">Marmara</option>
@@ -6862,7 +6862,7 @@ function ensureElectionNightShell() {
 
           <div id="enTsSeriesChipsWrap" class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Grafik parti ve aday çizgisi filtreleri"></div>
 
-          <div id="enRechartsHost" class="w-full h-[280px] min-h-[280px]"></div>
+          <div id="enRechartsHost" class="w-full h-[230px] sm:h-[280px] min-h-[230px] sm:min-h-[280px]"></div>
         </div>
       </div>
 

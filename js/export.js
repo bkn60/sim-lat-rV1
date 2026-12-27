@@ -366,10 +366,21 @@
       });
 
       if (isDark) {
-        clone.querySelectorAll('#parliamentHcGroupArcsG path').forEach((p) => {
-          if (p.getAttribute('stroke') === 'rgba(255,255,255,0.92)') {
-            p.setAttribute('stroke', 'rgba(15,23,42,0.92)');
-          }
+        clone.querySelectorAll('#parliamentHcGroupArcsG path.hc-coal-arc-casing').forEach((p) => {
+          p.setAttribute('stroke', 'rgba(15,23,42,0.94)');
+        });
+        clone.querySelectorAll('#parliamentHcGroupArcsG line.hc-coal-arc-tick-casing').forEach((l) => {
+          l.setAttribute('stroke', 'rgba(15,23,42,0.92)');
+        });
+        clone.querySelectorAll('#parliamentHcGroupArcsG path.hc-coal-arc-glow').forEach((p) => {
+          p.setAttribute('opacity', '0.28');
+        });
+        clone.querySelectorAll('#parliamentHcGroupArcsG path.hc-coal-arc-sheen').forEach((p) => {
+          p.setAttribute('stroke', 'rgba(255,255,255,0.34)');
+        });
+        clone.querySelectorAll('#hcCoalArcShadow feDropShadow').forEach((fe) => {
+          fe.setAttribute('flood-color', '#020617');
+          fe.setAttribute('flood-opacity', '0.48');
         });
       }
 

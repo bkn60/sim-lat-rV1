@@ -23,7 +23,7 @@
 
 
   <!-- Özel Stiller -->
-  <link rel="stylesheet" href="css/style.css?v=11.47" />
+  <link rel="stylesheet" href="css/style.css?v=11.49" />
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased min-h-screen flex flex-col">
 
@@ -46,11 +46,11 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2 flex-wrap">
+      <div class="flex items-center gap-1.5 sm:gap-2 w-full md:w-auto flex-nowrap md:flex-wrap overflow-x-auto md:overflow-visible no-scrollbar pb-0.5 md:pb-0">
         <button
           id="toggleMethodologyBtn"
           type="button"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200/90 transition"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-bold bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200/90 transition shrink-0 whitespace-nowrap"
         >
           <span>Model &amp; Metodoloji</span>
           <span id="methodologyChevron" class="text-[10px] transition-transform">▼</span>
@@ -59,7 +59,7 @@
           id="simulationViewBtn"
           type="button"
           aria-pressed="true"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-indigo-700 hover:bg-indigo-800 text-white border border-indigo-700 transition"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-bold bg-indigo-700 hover:bg-indigo-800 text-white border border-indigo-700 transition shrink-0 whitespace-nowrap"
         >
           ▶ Simülasyon
         </button>
@@ -67,7 +67,7 @@
           id="monteCarloViewBtn"
           type="button"
           aria-pressed="false"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-indigo-50 text-indigo-900 border border-slate-200/90 transition"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-indigo-50 text-indigo-900 border border-slate-200/90 transition shrink-0 whitespace-nowrap"
         >
           📊 Monte Carlo İhtimal
         </button>
@@ -75,7 +75,7 @@
           id="electionNightViewBtn"
           type="button"
           aria-pressed="false"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-rose-50 text-rose-800 border border-slate-200/90 transition"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-rose-50 text-rose-800 border border-slate-200/90 transition shrink-0 whitespace-nowrap"
         >
           📺 Seçim Gecesi
         </button>
@@ -83,14 +83,14 @@
           id="modelSettingsBtn"
           type="button"
           aria-pressed="false"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-slate-50 text-teal-900 border border-slate-200/90 transition"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-slate-50 text-teal-900 border border-slate-200/90 transition shrink-0 whitespace-nowrap"
         >
           ⚙ Model Ayarları
         </button>
         <button
           id="openExportModalBtn"
           type="button"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-indigo-50 text-slate-800 hover:text-indigo-800 border border-slate-200/90 hover:border-indigo-200 transition cursor-pointer"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-indigo-50 text-slate-800 hover:text-indigo-800 border border-slate-200/90 hover:border-indigo-200 transition cursor-pointer shrink-0 whitespace-nowrap"
           title="Mevcut parlamento dağılımı ve harita görünümünü PNG veya PDF olarak dışa aktar"
         >
           <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -102,7 +102,7 @@
         <button
           id="topResetAllBtn"
           type="button"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200/90 hover:border-rose-200 transition"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200/90 hover:border-rose-200 transition shrink-0 whitespace-nowrap"
         >
           ↺ 2023'e Sıfırla
         </button>
@@ -181,7 +181,7 @@
   </header>
 
   <!-- Bildirim Şeridi (alert yerine kullanılır) -->
-  <div id="toastBanner" class="hidden fixed bottom-4 right-4 z-50 max-w-sm bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700"></div>
+  <div id="toastBanner" class="hidden fixed bottom-4 left-4 right-4 sm:left-auto z-50 sm:max-w-sm bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700"></div>
 
   <!-- ===================================================================== -->
   <!-- 2. ANA İÇERİK IZGARA DÜZENİ                                           -->
@@ -1259,7 +1259,7 @@
               <svg id="turkeyMapSvg" class="w-full h-full block"></svg>
 
               <!-- 600 MV Parlamento (Yarım Daire) Diyagramı (Diyagram seçeneği aktifken görünür) -->
-              <div id="parliamentHemicycleWrap" class="hidden hc-stage w-full h-full flex flex-col justify-between p-3 sm:p-4">
+              <div id="parliamentHemicycleWrap" class="hidden hc-stage w-full h-full flex flex-col justify-between p-3 sm:p-4 overflow-hidden rounded-[10px]">
                 <!-- Dekoratif SVG arka plan deseni ve radyal gradyan katmanı -->
                 <svg class="hc-stage-bg" viewBox="0 0 950 500" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
                   <defs>
@@ -1382,7 +1382,7 @@
                 <button id="mapZoomResetBtn" type="button" class="px-1.5 h-6 rounded-md hover:bg-slate-100 text-slate-600 text-[10px]" title="Harita görünümünü ve il yakınlaştırmasını sıfırla">↺</button>
               </div>
 
-              <div id="mapStatusBadge" class="absolute bottom-2.5 left-2.5 text-[10px] font-semibold px-2 py-1 rounded-lg bg-white/95 text-slate-600 border border-slate-200/90 shadow-xs">
+              <div id="mapStatusBadge" class="absolute bottom-2.5 left-2.5 max-w-[calc(100%-1.25rem)] truncate text-[10px] font-semibold px-2 py-1 rounded-lg bg-white/95 text-slate-600 border border-slate-200/90 shadow-xs">
                 Harita yükleniyor...
               </div>
             </div>
@@ -1810,13 +1810,13 @@
   <!-- Harita Hover Tooltip -->
   <div
     id="mapTooltip"
-    class="fixed z-[70] pointer-events-none hidden w-64 bg-slate-900/90 backdrop-blur-md text-white rounded-xl p-3 shadow-xl border border-slate-600/50 text-xs"
+    class="fixed z-[70] pointer-events-none hidden w-64 max-w-[calc(100vw-16px)] bg-slate-900/90 backdrop-blur-md text-white rounded-xl p-3 shadow-xl border border-slate-600/50 text-xs"
   ></div>
 
   <!-- Ulusal Ortak Liste 87 Seçim Çevresi Dağıtım Önizleme / Kanıt Modalı -->
-  <div id="jointListInspectorModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center">
-    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
-      <div class="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-slate-50/80">
+  <div id="jointListInspectorModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-2 sm:p-6 flex items-center justify-center">
+    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-3 sm:px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80">
         <div class="min-w-0">
           <h3 id="jlModalTitle" class="text-sm font-extrabold text-slate-900 truncate flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-fuchsia-600 shrink-0"></span>
@@ -1836,8 +1836,8 @@
 
 
   <!-- İlçe Demografi Kategorileri (Metropol / Şehir / Küçük Şehir / Karma / Kırsal) Düzenleme Modalı -->
-  <div id="demoTierEditorModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center">
-    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-6xl h-[90vh] max-h-[92vh] flex flex-col overflow-hidden">
+  <div id="demoTierEditorModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-2 sm:p-5 flex items-center justify-center">
+    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-6xl h-[92vh] max-h-[94vh] flex flex-col overflow-hidden">
       <div class="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 shrink-0">
         <div class="min-w-0 flex-1">
           <h3 class="text-sm font-extrabold text-slate-900 truncate flex items-center gap-1.5">
@@ -1890,12 +1890,12 @@
   <!-- Parlamento Diyagramı Parti / İttifak Detay Modalı -->
   <div
     id="diagramPartyDetailModal"
-    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-2 sm:p-5 flex items-center justify-center"
     role="dialog"
     aria-modal="true"
     aria-labelledby="dpdModalTitle"
   >
-    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+    <div class="bg-white rounded-[14px] border border-slate-200/90 shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
       <div class="px-4 py-3 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 bg-slate-50/85 shrink-0">
         <div class="min-w-0 flex items-center gap-2.5 flex-1">
           <span id="dpdColorBadge" class="w-4 h-4 rounded-full shrink-0 border border-white shadow-sm bg-slate-400"></span>
@@ -1964,7 +1964,7 @@
           </div>
 
           <div class="border border-slate-200/90 rounded-xl overflow-hidden bg-white">
-            <div class="max-h-72 overflow-y-auto custom-scroll">
+            <div class="max-h-72 overflow-x-auto overflow-y-auto custom-scroll">
               <table class="w-full text-left border-collapse text-[11px]">
                 <thead class="sticky top-0 bg-slate-50/95 backdrop-blur-sm border-b border-slate-200/90 text-slate-600 z-10">
                   <tr>
@@ -1988,7 +1988,7 @@
   <!-- İnteraktif Parti Karşılaştırma Modalı -->
   <div
     id="partyCompareModal"
-    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-2 sm:p-5 flex items-center justify-center"
     role="dialog"
     aria-modal="true"
     aria-labelledby="pcModalTitle"
@@ -2101,7 +2101,7 @@
   <!-- Ekran Görüntüsü / Dışa Aktarma Modalı (PNG & PDF) -->
   <div
     id="exportSnapshotModal"
-    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm p-2 sm:p-5 flex items-center justify-center"
     role="dialog"
     aria-modal="true"
     aria-labelledby="exportModalTitle"
@@ -2133,9 +2133,9 @@
         <!-- Ayar Kontrolleri -->
         <div class="ui-strip p-3 space-y-2.5">
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide">İçerik</span>
-              <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Dışa aktarma kapsamı">
+            <div class="flex flex-wrap items-center gap-1.5 max-w-full">
+              <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide shrink-0">İçerik</span>
+              <div class="inline-flex ui-segmented text-[11px] max-w-full" role="group" aria-label="Dışa aktarma kapsamı">
                 <button type="button" data-export-scope="both" aria-pressed="true" class="export-scope-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer">Parlamento + Harita</button>
                 <button type="button" data-export-scope="parliament" aria-pressed="false" class="export-scope-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">Sadece Parlamento</button>
                 <button type="button" data-export-scope="map" aria-pressed="false" class="export-scope-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">Sadece Harita</button>
@@ -2169,7 +2169,7 @@
 
           <div class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/70">
             <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide shrink-0">Boyut</span>
-            <div class="flex flex-wrap items-center gap-1 ui-segmented text-[11px]" role="group" aria-label="Hazır boyut şablonları">
+            <div class="flex flex-wrap items-center gap-1 ui-segmented text-[11px] max-w-full" role="group" aria-label="Hazır boyut şablonları">
               <button type="button" data-export-preset="auto" aria-pressed="true" class="export-preset-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer" title="Seçili içeriğe göre en uygun oran">Otomatik</button>
               <button type="button" data-export-preset="square" aria-pressed="false" class="export-preset-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Instagram gönderi boyutu (1080×1080)">Kare 1:1</button>
               <button type="button" data-export-preset="story" aria-pressed="false" class="export-preset-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Instagram / WhatsApp hikaye boyutu (1080×1920)">Hikaye 9:16</button>
@@ -2181,14 +2181,14 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-3 pt-1 border-t border-slate-200/70">
-            <label class="flex items-center gap-2 flex-1 min-w-[220px]">
+            <label class="flex items-center gap-2 flex-1 min-w-0 sm:min-w-[220px]">
               <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide shrink-0">Başlık</span>
               <input
                 id="exportTitleInput"
                 type="text"
                 maxlength="80"
                 placeholder="Türkiye Seçim Simülasyonu — Parlamento & Harita"
-                class="w-full px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                class="w-full min-w-0 px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </label>
 
@@ -2265,13 +2265,13 @@
   <script src="js/mc-kernel.js?v=1.2"></script>
   <script src="js/mc-acc.js?v=1.3"></script>
   <script src="js/montecarlo.js?v=1.5"></script>
-  <script src="js/mc-map.js?v=1.10"></script>
-  <script src="js/mc-ui.js?v=1.6"></script>
+  <script src="js/mc-map.js?v=1.11"></script>
+  <script src="js/mc-ui.js?v=1.7"></script>
   <script src="js/turkey-map-data.js?v=11.1"></script>
-  <script src="js/map.js?v=11.28"></script>
-  <script src="js/ui.js?v=12.08"></script>
-  <script src="js/election-night.js?v=1.16"></script>
-  <script src="js/export.js?v=1.4"></script>
-  <script src="js/main.js?v=11.83"></script>
+  <script src="js/map.js?v=11.29"></script>
+  <script src="js/ui.js?v=12.12"></script>
+  <script src="js/election-night.js?v=1.17"></script>
+  <script src="js/export.js?v=1.5"></script>
+  <script src="js/main.js?v=11.84"></script>
 </body>
 </html>

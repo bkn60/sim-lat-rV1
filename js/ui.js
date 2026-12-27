@@ -5913,6 +5913,93 @@ function getResolvedDiagramPartyOrder(sim) {
   return getDiagramAllianceBlocks(sim).flatMap((b) => b.members);
 }
 
+/**
+ * Koalisyon gruplarının diyagramda sol/sağ kanat sıralamasını ittifak bloklarıyla aynı prosedüre göre belirler.
+ * - Her grubun konumu, en büyük üye partisinin (★) sırasına göre belirlenir.
+ * - Otomatik modda koltuk sayısına göre (baseRank), Özel Sıra modunda kullanıcının soldan sağa sırasına göre (rawRank) sıralanır.
+ * - Tamamen koltuksuz/boş gruplar, koltuklu grupların önüne geçmez.
+ */
+function getDiagramCoalitionOrder(sim, coalGroups) {
+  const safeGroups = Array.isArray(coalGroups) ? coalGroups.filter(Boolean) : [];
+  if (safeGroups.length === 0) {
+    return { orderedGroups: [], leftGroup: null, rightGroup: null, metaByParty: {} };
+  }
+  if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
+  const allList = Array.isArray(PARTIES) ? PARTIES : [];
+  const allIds = allList.map((p) => p.id);
+  const allSet = new Set(allIds);
+  const effSeatsTotal = sim ? getEffectiveSeatsTotal(sim) : null;
+  const activeCheck = (pid) => (typeof isPartyActive === 'function' ? isPartyActive(pid) : true);
+
+  const baseOrder = [...allIds].sort((a, b) => {
+    if (effSeatsTotal) {
+      const diff = (effSeatsTotal[b] || 0) - (effSeatsTotal[a] || 0);
+      if (diff !== 0) return diff;
+    }
+    const aActive = activeCheck(a) ? 0 : 1;
+    const bActive = activeCheck(b) ? 0 : 1;
+    if (aActive !== bActive) return aActive - bActive;
+    const pa = allList.findIndex((p) => p.id === a);
+    const pb = allList.findIndex((p) => p.id === b);
+    return pa - pb;
+  });
+  const baseRank = {};
+  baseOrder.forEach((pid, i) => { baseRank[pid] = i; });
+
+  const rawOrder = getIndependentDiagramPartyOrder(sim);
+  const rawRank = {};
+  rawOrder.forEach((pid, i) => { rawRank[pid] = i; });
+  const isCustom = state.parliamentDiagramOrderMode === 'custom';
+
+  const ranked = safeGroups.map((grp) => {
+    const validIds = (Array.isArray(grp.selectedIds) ? grp.selectedIds : []).filter((id) => allSet.has(id));
+    const seatedIds = effSeatsTotal ? validIds.filter((id) => (effSeatsTotal[id] || 0) > 0) : validIds;
+    const pool = seatedIds.length > 0 ? seatedIds : validIds;
+    pool.sort((x, y) => (baseRank[x] ?? 999) - (baseRank[y] ?? 999));
+    const anchorId = pool[0] || null;
+    const sortKey = anchorId === null
+      ? 99999
+      : (isCustom ? (rawRank[anchorId] ?? 999) : (baseRank[anchorId] ?? 999));
+    return {
+      grp,
+      anchorId,
+      hasSeats: grp.sumSeats > 0 ? 0 : 1,
+      sortKey,
+      anchorBaseRank: anchorId === null ? 99999 : (baseRank[anchorId] ?? 999),
+      slot: grp.slot ?? 0,
+    };
+  });
+
+  ranked.sort((a, b) =>
+    (a.hasSeats - b.hasSeats) ||
+    (a.sortKey - b.sortKey) ||
+    (a.anchorBaseRank - b.anchorBaseRank) ||
+    (a.slot - b.slot)
+  );
+
+  const orderedGroups = ranked.map((r) => r.grp);
+  const leftId = orderedGroups[0] ? orderedGroups[0].id : null;
+  const metaByParty = {};
+  for (const r of ranked) {
+    const validIds = (Array.isArray(r.grp.selectedIds) ? r.grp.selectedIds : []).filter((id) => allSet.has(id));
+    for (const mid of validIds) {
+      metaByParty[mid] = {
+        group: r.grp,
+        isAnchor: mid === r.anchorId,
+        memberCount: validIds.length,
+        side: orderedGroups.length >= 2 ? (r.grp.id === leftId ? 'left' : 'right') : 'left',
+      };
+    }
+  }
+
+  return {
+    orderedGroups,
+    leftGroup: orderedGroups[0] || null,
+    rightGroup: orderedGroups[1] || null,
+    metaByParty,
+  };
+}
+
 function renderDiagramOrderSidebar(sim) {
   if (typeof syncCustomPartyRegistry === 'function') syncCustomPartyRegistry();
   const listEl = document.getElementById('diagramOrderListContainer');
@@ -5950,6 +6037,18 @@ function renderDiagramOrderSidebar(sim) {
     }
   }
 
+  const hasStoredCoalForSidebar =
+    Boolean(sim) && (
+      (Array.isArray(state.simCoalitionGroups) && state.simCoalitionGroups.length >= 2 && state.simCoalitionGroups.some((g) => Array.isArray(g.partyIds) && g.partyIds.length > 0))
+    );
+  const coalSidebarData = hasStoredCoalForSidebar && typeof getSimCoalitionGroupsData === 'function'
+    ? getSimCoalitionGroupsData(sim, false)
+    : null;
+  const coalSidebarOrder = coalSidebarData && coalSidebarData.groups.length === 2 && coalSidebarData.hasAnySelection
+    ? getDiagramCoalitionOrder(sim, coalSidebarData.groups)
+    : null;
+  const coalMetaByParty = coalSidebarOrder ? coalSidebarOrder.metaByParty : {};
+
   const rowsHtml = independentIds
     .map((pid, idx) => {
       const p = PARTY_MAP[pid];
@@ -5958,6 +6057,7 @@ function renderDiagramOrderSidebar(sim) {
       const isActive = typeof isPartyActive === 'function' ? isPartyActive(pid) : true;
       const isCustomPartyFlag = Boolean(p.isCustom);
       const allMeta = metaByParty[pid] || null;
+      const cMeta = coalMetaByParty[pid] || null;
       const isFirst = idx === 0;
       const isLast = idx === independentIds.length - 1;
       const statusBadge = isCustomPartyFlag
@@ -5968,6 +6068,10 @@ function renderDiagramOrderSidebar(sim) {
       const allianceBadge = allMeta
         ? `<span class="inline-flex items-center gap-0.5 px-1 py-px rounded text-[8.5px] font-bold shrink-0 leading-tight border max-w-[78px]" style="background:${_diagHexRgba(allMeta.alliance.color, 0.10)}; border-color:${_diagHexRgba(allMeta.alliance.color, 0.35)}; color:#334155;" title="${escapeHtml(allMeta.alliance.name || allMeta.alliance.id)}${allMeta.isAnchor ? ' · En büyük üye (★), ittifakın diyagram sırasını belirler' : ' · Diyagramda en büyük üyesinin yanına yerleşir'}"><span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${escapeHtml(allMeta.alliance.color || '#64748b')}"></span><span class="truncate">${escapeHtml(allMeta.alliance.name || allMeta.alliance.id)}</span>${allMeta.isAnchor ? '<span class="text-emerald-700 shrink-0">★</span>' : ''}</span>`
         : '';
+      const coalSideLabel = cMeta ? (cMeta.side === 'left' ? 'Sol' : 'Sağ') : '';
+      const coalBadge = cMeta
+        ? `<span class="inline-flex items-center gap-0.5 px-1 py-px rounded text-[8.5px] font-bold shrink-0 leading-tight border max-w-[66px]" style="background:${_diagHexRgba(cMeta.group.accent, 0.10)}; border-color:${_diagHexRgba(cMeta.group.accent, 0.4)}; color:#1e293b;" title="${escapeHtml(cMeta.group.name)} (${coalSideLabel} kanat)${cMeta.isAnchor ? ' · En büyük üye (★), grubun sağ/sol kanadını belirler' : ' · Diyagramda en büyük üyesinin bulunduğu kanada yerleşir'}"><span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${escapeHtml(cMeta.group.accent)}"></span><span class="truncate">${escapeHtml(cMeta.group.name)}</span>${cMeta.isAnchor ? '<span class="text-amber-600 shrink-0">★</span>' : ''}</span>`
+        : '';
       const borderLeftStyle = allMeta
         ? `border-left: 3px solid ${escapeHtml(allMeta.alliance.color || '#64748b')};`
         : '';
@@ -5977,7 +6081,7 @@ function renderDiagramOrderSidebar(sim) {
           style="${borderLeftStyle}"
           draggable="true"
           data-diag-party-id="${escapeHtml(pid)}"
-          title="${escapeHtml(p.name || p.short || pid)}${allMeta ? ` · ${escapeHtml(allMeta.alliance.name || allMeta.alliance.id)}` : ''}"
+          title="${escapeHtml(p.name || p.short || pid)}${allMeta ? ` · ${escapeHtml(allMeta.alliance.name || allMeta.alliance.id)}` : ''}${cMeta ? ` · ${escapeHtml(cMeta.group.name)} (${coalSideLabel})` : ''}"
         >
           <div class="flex items-center gap-1.5 min-w-0">
             <span class="text-slate-400 cursor-grab select-none text-[11px] leading-none" title="Sürükleyerek sırala">⋮⋮</span>
@@ -5986,6 +6090,7 @@ function renderDiagramOrderSidebar(sim) {
             <span class="font-bold ${!isActive ? 'text-slate-600' : 'text-slate-800'} truncate">${escapeHtml(p.short)}</span>
             ${statusBadge}
             ${allianceBadge}
+            ${coalBadge}
           </div>
           <div class="flex items-center gap-1 shrink-0 tabular-nums">
             <span class="text-[10px] font-semibold ${seats > 0 ? 'text-slate-600' : 'text-slate-400'} mr-0.5">${seats} MV</span>
@@ -6022,6 +6127,22 @@ function renderDiagramOrderSidebar(sim) {
         </div>
       `;
     }
+  }
+  if (coalSidebarOrder && coalSidebarOrder.leftGroup && coalSidebarOrder.rightGroup) {
+    const lg = coalSidebarOrder.leftGroup;
+    const rg = coalSidebarOrder.rightGroup;
+    previewHtml += `
+      <div class="mt-2 pt-2 border-t border-slate-200/75 px-1">
+        <div class="text-[8.5px] font-bold text-slate-500 uppercase tracking-wide mb-1">Koalisyon kanatları (★ sırasına göre)</div>
+        <div class="flex flex-wrap items-center gap-1 leading-tight text-[8.5px] font-bold">
+          <span class="inline-flex items-center gap-1 px-1.5 py-px rounded border" style="background:${_diagHexRgba(lg.accent, 0.10)}; border-color:${_diagHexRgba(lg.accent, 0.4)}; color:#1e293b;">Sol: ${escapeHtml(lg.name)} (${lg.sumSeats})</span>
+          <span class="text-slate-300">›</span>
+          <span class="text-slate-500 font-semibold">Tarafsız</span>
+          <span class="text-slate-300">›</span>
+          <span class="inline-flex items-center gap-1 px-1.5 py-px rounded border" style="background:${_diagHexRgba(rg.accent, 0.10)}; border-color:${_diagHexRgba(rg.accent, 0.4)}; color:#1e293b;">Sağ: ${escapeHtml(rg.name)} (${rg.sumSeats})</span>
+        </div>
+      </div>
+    `;
   }
 
   listEl.innerHTML = rowsHtml + previewHtml;
@@ -6061,6 +6182,15 @@ function coalDarkenHex(hex, factor = 0.62) {
   const r = Math.max(0, Math.round(parseInt(safe.slice(1, 3), 16) * factor));
   const g = Math.max(0, Math.round(parseInt(safe.slice(3, 5), 16) * factor));
   const b = Math.max(0, Math.round(parseInt(safe.slice(5, 7), 16) * factor));
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+function coalLightenHex(hex, amount = 0.22) {
+  const safe = sanitizeCoalGroupColor(hex, '#4f46e5');
+  const t = Math.max(0, Math.min(1, amount));
+  const r = Math.min(255, Math.round(parseInt(safe.slice(1, 3), 16) + (255 - parseInt(safe.slice(1, 3), 16)) * t));
+  const g = Math.min(255, Math.round(parseInt(safe.slice(3, 5), 16) + (255 - parseInt(safe.slice(3, 5), 16)) * t));
+  const b = Math.min(255, Math.round(parseInt(safe.slice(5, 7), 16) + (255 - parseInt(safe.slice(5, 7), 16)) * t));
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
@@ -6131,6 +6261,58 @@ function buildCoalitionGroupSummary(group, slot, items, byId) {
   };
 }
 
+/**
+ * Aktif ittifaklardan parti -> ittifak grubu eşlemesini üretir.
+ * Aynı ittifaktaki tüm geçerli partiler tek bir bölünmez birim kabul edilir.
+ */
+function getCoalitionAllianceUnitMap(validById = null) {
+  const alliances = Array.isArray(state.alliances) ? state.alliances : [];
+  const byParty = {};
+  const claimed = new Set();
+  for (const a of alliances) {
+    if (!a || !a.id) continue;
+    const members = [];
+    const seen = new Set();
+    for (const mid of Array.isArray(a.members) ? a.members : []) {
+      if (!mid || seen.has(mid) || claimed.has(mid)) continue;
+      if (validById && !validById[mid]) continue;
+      seen.add(mid);
+      claimed.add(mid);
+      members.push(mid);
+    }
+    if (members.length < 2) continue;
+    const unit = {
+      id: a.id,
+      name: String(a.name || a.id).trim(),
+      color: a.color || '#64748b',
+      members,
+    };
+    for (const mid of members) {
+      byParty[mid] = unit;
+    }
+  }
+  return byParty;
+}
+
+function expandCoalitionIdsByAlliance(partyIds, validById = null, unitMap = null) {
+  const map = unitMap || getCoalitionAllianceUnitMap(validById);
+  const out = [];
+  const seen = new Set();
+  for (const id of Array.isArray(partyIds) ? partyIds : []) {
+    if (!id || (validById && !validById[id])) continue;
+    const unit = map[id];
+    const groupIds = unit ? unit.members : [id];
+    for (const gid of groupIds) {
+      if (validById && !validById[gid]) continue;
+      if (!seen.has(gid)) {
+        seen.add(gid);
+        out.push(gid);
+      }
+    }
+  }
+  return out;
+}
+
 function getSimCoalitionGroupsData(sim, allowInit = true) {
   const safeSim = sim || state.sim;
   if (!safeSim) {
@@ -6140,10 +6322,12 @@ function getSimCoalitionGroupsData(sim, allowInit = true) {
       groups: [],
       activeGroup: null,
       ownerByPartyId: {},
+      allianceUnitByParty: {},
       hasAnySelection: false,
     };
   }
   const { items, byId } = buildCoalitionItems(safeSim);
+  const allianceUnitByParty = getCoalitionAllianceUnitMap(byId);
 
   const hasExistingGroups = Array.isArray(state.simCoalitionGroups) && state.simCoalitionGroups.length > 0;
   if (!hasExistingGroups && allowInit) {
@@ -6154,6 +6338,7 @@ function getSimCoalitionGroupsData(sim, allowInit = true) {
       const firstWithSeat = items.find((it) => it.seats > 0) || items[0];
       initIds = firstWithSeat ? [firstWithSeat.id] : [];
     }
+    initIds = expandCoalitionIdsByAlliance(initIds, byId, allianceUnitByParty);
     state.simCoalitionGroups = [{
       id: 'g1',
       name: COAL_GROUP_THEMES[0].defaultName,
@@ -6174,17 +6359,24 @@ function getSimCoalitionGroupsData(sim, allowInit = true) {
       }]
       : []);
 
-  // Aynı partinin iki grupta birden olmasını engelle (ilk grup sahibi olur)
+  // Aynı partinin veya aynı ittifaktaki partilerin farklı gruplara bölünmesini engelle (ilk grup sahibi olur)
   const claimed = new Set();
   const ownerByPartyId = {};
   rawGroups = rawGroups.map((g, slot) => {
     const theme = getCoalitionGroupTheme(slot);
     const cleaned = [];
     for (const id of Array.isArray(g.partyIds) ? g.partyIds : []) {
-      if (byId[id] && !claimed.has(id)) {
-        claimed.add(id);
-        ownerByPartyId[id] = slot;
-        cleaned.push(id);
+      if (!byId[id] || claimed.has(id)) continue;
+      const unit = allianceUnitByParty[id];
+      const unitMembers = unit ? unit.members : [id];
+      // İttifakın herhangi bir üyesi önceki bir grupta sahiplenilmişse tüm ittifak o gruba aittir
+      if (unitMembers.some((mid) => claimed.has(mid))) continue;
+      for (const mid of unitMembers) {
+        if (byId[mid] && !claimed.has(mid)) {
+          claimed.add(mid);
+          ownerByPartyId[mid] = slot;
+          cleaned.push(mid);
+        }
       }
     }
     return {
@@ -6213,6 +6405,7 @@ function getSimCoalitionGroupsData(sim, allowInit = true) {
     groups: summaries,
     activeGroup,
     ownerByPartyId,
+    allianceUnitByParty,
     hasAnySelection,
   };
 }
@@ -6308,7 +6501,7 @@ function setSimCoalitionGroupParties(groupId, partyIds, sim) {
   const gd = getSimCoalitionGroupsData(safeSim, true);
   const target = state.simCoalitionGroups.find((g) => g.id === groupId);
   if (!target) return;
-  const cleanIds = Array.from(new Set((partyIds || []).filter((id) => Boolean(gd.byId[id]))));
+  const cleanIds = expandCoalitionIdsByAlliance(partyIds, gd.byId, gd.allianceUnitByParty);
   const cleanSet = new Set(cleanIds);
   for (const g of state.simCoalitionGroups) {
     if (g.id === groupId) {
@@ -6358,12 +6551,10 @@ function toggleDiagramCoalitionEntity(kind, rawId, sim) {
   const curSet = new Set(gd.activeGroup.selectedIds);
 
   if (kind === 'alliance') {
-    const aObj = (safeSim.allianceStats || []).find((a) => a.id === rawId);
+    const aObj = (state.alliances || []).find((a) => a.id === rawId)
+      || (safeSim.allianceStats || []).find((a) => a.id === rawId);
     if (!aObj) return;
-    const effSeats = getEffectiveSeatsTotal(safeSim);
-    const allMems = (aObj.members || []).filter((id) => Boolean(gd.byId[id]));
-    const activeMems = allMems.filter((id) => (effSeats[id] || 0) > 0);
-    const targetMems = activeMems.length ? activeMems : allMems;
+    const targetMems = (aObj.members || []).filter((id) => Boolean(gd.byId[id]));
     if (!targetMems.length) return;
     const allSelected = targetMems.every((id) => curSet.has(id));
     if (allSelected) {
@@ -6372,11 +6563,21 @@ function toggleDiagramCoalitionEntity(kind, rawId, sim) {
       targetMems.forEach((id) => curSet.add(id));
     }
   } else {
-    if (curSet.has(rawId)) curSet.delete(rawId);
-    else curSet.add(rawId);
+    const unit = gd.allianceUnitByParty ? gd.allianceUnitByParty[rawId] : null;
+    const targetMems = unit ? unit.members.filter((id) => Boolean(gd.byId[id])) : (gd.byId[rawId] ? [rawId] : []);
+    if (!targetMems.length) return;
+    const allSelected = targetMems.every((id) => curSet.has(id));
+    if (allSelected) {
+      targetMems.forEach((id) => curSet.delete(id));
+    } else {
+      targetMems.forEach((id) => curSet.add(id));
+    }
   }
 
   setSimCoalitionGroupParties(activeId, Array.from(curSet), safeSim);
+  if (typeof renderDiagramOrderSidebar === 'function') {
+    renderDiagramOrderSidebar(safeSim);
+  }
   if (typeof window !== 'undefined' && typeof window.renderParliamentHemicycle === 'function') {
     window.renderParliamentHemicycle(safeSim);
   } else {
@@ -6412,9 +6613,13 @@ function renderParliamentHemicycle(sim) {
   const coalGroups = coalGroupsData ? coalGroupsData.groups : [];
   const activeCoalGroup = coalGroupsData ? coalGroupsData.activeGroup : null;
   const ownerByPartyId = coalGroupsData ? coalGroupsData.ownerByPartyId : {};
+  const allianceUnitByParty = coalGroupsData ? (coalGroupsData.allianceUnitByParty || {}) : {};
   const hasTwoCoalGroups = coalGroups.length === 2;
   const g1Data = coalGroups[0] || null;
   const g2Data = coalGroups[1] || null;
+  const coalOrder = hasTwoCoalGroups ? getDiagramCoalitionOrder(sim, coalGroups) : null;
+  const leftCoalGroup = hasTwoCoalGroups && coalOrder ? coalOrder.leftGroup : g1Data;
+  const rightCoalGroup = hasTwoCoalGroups && coalOrder ? coalOrder.rightGroup : null;
   const coalData = activeCoalGroup
     ? {
       items: coalGroupsData.items,
@@ -6592,13 +6797,21 @@ function renderParliamentHemicycle(sim) {
 
   let g1TotalSeats = 0;
   let g2TotalSeats = 0;
+  let leftCoalTotalSeats = 0;
+  let rightCoalTotalSeats = 0;
   if (showCoalOnDiagram && groupCoalLeft) {
-    if (hasTwoCoalGroups) {
-      // Grup 1 sol kanatta, tarafsızlar ortada, Grup 2 sağ kanatta kesintisiz dizilir
+    if (hasTwoCoalGroups && leftCoalGroup && rightCoalGroup) {
+      // İttifak prosedürüyle aynı şekilde en büyük üye partisinin (★) sırasına göre
+      // öndeki grup sol kanatta, tarafsızlar ortada, arkadaki grup sağ kanatta kesintisiz dizilir
+      const leftSlot = leftCoalGroup.slot;
+      const rightSlot = rightCoalGroup.slot;
       for (const g of groups) {
-        for (let k = 0; k < g.g1Seats; k++) {
-          seatMeta.push({ ...g, inCoalSeat: true, coalSlot: 0 });
-          g1TotalSeats++;
+        const cnt = leftSlot === 0 ? g.g1Seats : g.g2Seats;
+        for (let k = 0; k < cnt; k++) {
+          seatMeta.push({ ...g, inCoalSeat: true, coalSlot: leftSlot });
+          leftCoalTotalSeats++;
+          if (leftSlot === 0) g1TotalSeats++;
+          else g2TotalSeats++;
         }
       }
       for (const g of groups) {
@@ -6608,9 +6821,12 @@ function renderParliamentHemicycle(sim) {
         }
       }
       for (const g of groups) {
-        for (let k = 0; k < g.g2Seats; k++) {
-          seatMeta.push({ ...g, inCoalSeat: true, coalSlot: 1 });
-          g2TotalSeats++;
+        const cnt = rightSlot === 0 ? g.g1Seats : g.g2Seats;
+        for (let k = 0; k < cnt; k++) {
+          seatMeta.push({ ...g, inCoalSeat: true, coalSlot: rightSlot });
+          rightCoalTotalSeats++;
+          if (rightSlot === 0) g1TotalSeats++;
+          else g2TotalSeats++;
         }
       }
     } else {
@@ -6619,6 +6835,7 @@ function renderParliamentHemicycle(sim) {
         for (let k = 0; k < g.g1Seats; k++) {
           seatMeta.push({ ...g, inCoalSeat: true, coalSlot: 0 });
           g1TotalSeats++;
+          leftCoalTotalSeats++;
         }
       }
       for (const g of groups) {
@@ -6665,25 +6882,25 @@ function renderParliamentHemicycle(sim) {
     : `Sınırlar: ${thresholds.map((t) => t.count).join(' / ')}`;
 
   if (showCoalOnDiagram && g1Data) {
-    if (hasTwoCoalGroups && (g1Data.selected.length > 0 || g2Data.selected.length > 0)) {
-      const s1 = g1Data.sumSeats;
-      const s2 = g2Data.sumSeats;
-      const remSeats = Math.max(0, totalSeats - s1 - s2);
-      defaultCountTxt = `${s1} — ${s2}`;
+    if (hasTwoCoalGroups && leftCoalGroup && rightCoalGroup && (leftCoalGroup.selected.length > 0 || rightCoalGroup.selected.length > 0)) {
+      const sL = leftCoalGroup.sumSeats;
+      const sR = rightCoalGroup.sumSeats;
+      const remSeats = Math.max(0, totalSeats - sL - sR);
+      defaultCountTxt = `${sL} — ${sR}`;
       defaultCountSize = 28;
-      if (s1 > s2) {
-        defaultCountFill = g1Data.accent;
-        const majNote = s1 >= constitutionNum ? ' (Anayasa)' : s1 >= referendumNum ? ' (Referandum)' : s1 >= majorityNum ? ' (Salt Çoğunluk)' : '';
-        defaultLabelTxt = `${g1Data.name} Önde (+${s1 - s2})${majNote}`;
-      } else if (s2 > s1) {
-        defaultCountFill = g2Data.accent;
-        const majNote = s2 >= constitutionNum ? ' (Anayasa)' : s2 >= referendumNum ? ' (Referandum)' : s2 >= majorityNum ? ' (Salt Çoğunluk)' : '';
-        defaultLabelTxt = `${g2Data.name} Önde (+${s2 - s1})${majNote}`;
+      if (sL > sR) {
+        defaultCountFill = leftCoalGroup.accent;
+        const majNote = sL >= constitutionNum ? ' (Anayasa)' : sL >= referendumNum ? ' (Referandum)' : sL >= majorityNum ? ' (Salt Çoğunluk)' : '';
+        defaultLabelTxt = `${leftCoalGroup.name} Önde (+${sL - sR})${majNote}`;
+      } else if (sR > sL) {
+        defaultCountFill = rightCoalGroup.accent;
+        const majNote = sR >= constitutionNum ? ' (Anayasa)' : sR >= referendumNum ? ' (Referandum)' : sR >= majorityNum ? ' (Salt Çoğunluk)' : '';
+        defaultLabelTxt = `${rightCoalGroup.name} Önde (+${sR - sL})${majNote}`;
       } else {
         defaultCountFill = '#334155';
-        defaultLabelTxt = s1 > 0 ? 'İki Grup Eşit' : 'Gruplar İçin Parti Seçin';
+        defaultLabelTxt = sL > 0 ? 'İki Grup Eşit' : 'Gruplar İçin Parti Seçin';
       }
-      defaultSubTxt = `${g1Data.name}: %${g1Data.sumPct.toFixed(1)} · ${g2Data.name}: %${g2Data.sumPct.toFixed(1)} · Tarafsız: ${remSeats} MV`;
+      defaultSubTxt = `${leftCoalGroup.name}: %${leftCoalGroup.sumPct.toFixed(1)} · ${rightCoalGroup.name}: %${rightCoalGroup.sumPct.toFixed(1)} · Tarafsız: ${remSeats} MV`;
     } else if (coalData) {
       const cs = coalData.sumSeats;
       const selCount = coalData.selected.length;
@@ -6871,7 +7088,7 @@ function renderParliamentHemicycle(sim) {
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
             }"
-            title="${hasTwoCoalGroups ? 'Grup 1 koltuklarını sol kanatta, Grup 2 koltuklarını sağ kanatta topla' : 'Seçili koalisyon koltuklarını sol kanatta toplayarak 301 / 360 / 400 çizgileriyle doğrudan karşılaştır'}"
+            title="${escapeHtml(hasTwoCoalGroups ? `Koalisyon gruplarını en büyük üye partisinin (★) sırasına göre kanatlarda topla (Sol: ${leftCoalGroup ? leftCoalGroup.name : '—'} · Sağ: ${rightCoalGroup ? rightCoalGroup.name : '—'})` : 'Seçili koalisyon koltuklarını sol kanatta toplayarak 301 / 360 / 400 çizgileriyle doğrudan karşılaştır')}"
           >
             ${hasTwoCoalGroups ? 'Kanatlarda Topla' : 'Sola Topla'}
           </button>
@@ -6964,12 +7181,14 @@ function renderParliamentHemicycle(sim) {
 
       let summaryStripHtml = '';
       if (hasTwoCoalGroups) {
-        const s1 = g1Data.sumSeats;
-        const s2 = g2Data.sumSeats;
-        const remSeats = Math.max(0, totalSeats - s1 - s2);
-        const pct1 = totalSeats > 0 ? (s1 / totalSeats) * 100 : 0;
-        const pct2 = totalSeats > 0 ? (s2 / totalSeats) * 100 : 0;
-        const pctRem = Math.max(0, 100 - pct1 - pct2);
+        const barLeftGrp = leftCoalGroup || g1Data;
+        const barRightGrp = rightCoalGroup || g2Data;
+        const sL = barLeftGrp.sumSeats;
+        const sR = barRightGrp.sumSeats;
+        const remSeats = Math.max(0, totalSeats - sL - sR);
+        const pctL = totalSeats > 0 ? (sL / totalSeats) * 100 : 0;
+        const pctR = totalSeats > 0 ? (sR / totalSeats) * 100 : 0;
+        const pctRem = Math.max(0, 100 - pctL - pctR);
         const majLinePct = (majorityNum / Math.max(1, layoutSeatsCount)) * 100;
 
         const renderGroupCard = (grp) => {
@@ -7032,20 +7251,20 @@ function renderParliamentHemicycle(sim) {
         summaryStripHtml = `
           <div class="ui-strip px-3 py-2.5 space-y-2 text-[11px]">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-              ${renderGroupCard(g1Data)}
-              ${renderGroupCard(g2Data)}
+              ${renderGroupCard(barLeftGrp)}
+              ${renderGroupCard(barRightGrp)}
             </div>
             <div>
               <div class="relative h-2.5 rounded-full overflow-hidden bg-slate-200/80 flex" aria-label="İki koalisyon grubu sandalye karşılaştırması">
-                <div style="width:${pct1.toFixed(2)}%;background:${g1Data.accent}" class="h-full transition-all duration-300"></div>
+                <div style="width:${pctL.toFixed(2)}%;background:${barLeftGrp.accent}" class="h-full transition-all duration-300"></div>
                 <div style="width:${pctRem.toFixed(2)}%" class="h-full bg-slate-200/90 transition-all duration-300"></div>
-                <div style="width:${pct2.toFixed(2)}%;background:${g2Data.accent}" class="h-full transition-all duration-300"></div>
+                <div style="width:${pctR.toFixed(2)}%;background:${barRightGrp.accent}" class="h-full transition-all duration-300"></div>
                 <div class="absolute top-0 bottom-0 w-0.5 bg-slate-900" style="left:${majLinePct.toFixed(2)}%" title="${majorityNum} MV salt çoğunluk"></div>
               </div>
               <div class="mt-1 flex items-center justify-between text-[9.5px] font-bold text-slate-500 tabular-nums">
-                <span style="color:${g1Data.accent}">${escapeHtml(g1Data.name)}: ${s1} MV</span>
+                <span style="color:${barLeftGrp.accent}">${escapeHtml(barLeftGrp.name)}: ${sL} MV</span>
                 <span class="text-slate-600">Tarafsız: ${remSeats} MV · Çoğunluk: ${majorityNum}</span>
-                <span style="color:${g2Data.accent}">${escapeHtml(g2Data.name)}: ${s2} MV</span>
+                <span style="color:${barRightGrp.accent}">${escapeHtml(barRightGrp.name)}: ${sR} MV</span>
               </div>
             </div>
           </div>
@@ -7140,11 +7359,13 @@ function renderParliamentHemicycle(sim) {
                   ? '<span class="text-[9.5px] font-black text-white/90">✓</span>'
                   : '<span class="text-[9.5px] font-black text-slate-400">+</span>');
               const pctCls = (isG1 || isG2) ? 'text-white/80' : 'text-slate-500';
-              const actionTxt = inAct
+              const aUnit = allianceUnitByParty[it.id] || null;
+              const allNote = aUnit ? ` (${aUnit.name} ile birlikte)` : '';
+              const actionTxt = (inAct
                 ? `${actName} grubundan çıkar`
                 : (hasTwoCoalGroups && (isG1 || isG2))
                   ? `${isG1 ? g1Data.name : g2Data.name}'den ${actName} grubuna taşı`
-                  : `${actName} grubuna ekle`;
+                  : `${actName} grubuna ekle`) + allNote;
               return `
                 <button
                   type="button"
@@ -7292,18 +7513,31 @@ function renderParliamentHemicycle(sim) {
 
   const buildGroupArcsHtml = () => {
     if (!showCoalOnDiagram || !groupCoalLeft) return '';
-    const rArc = layout.rOuter + 8.5;
-    const drawArc = (startCount, endCount, color, labelTxt) => {
+    const rArc = layout.rOuter + 11.2;
+    const rSheen = rArc + 1.15;
+    const rTickIn = layout.rOuter + 5.2;
+    const rTickOut = rArc - 2.6;
+    const defsParts = [
+      '<filter id="hcCoalArcShadow" x="-6%" y="-8%" width="112%" height="122%"><feDropShadow dx="0" dy="1.2" stdDeviation="1.6" flood-color="#0f172a" flood-opacity="0.22" /></filter>',
+    ];
+    const drawArc = (startCount, endCount, color, labelTxt, gradKey) => {
       if (endCount <= startCount) return '';
       const t1 = getThresholdAngle(Math.max(0, startCount));
       const t2 = getThresholdAngle(Math.min(layoutSeatsCount, endCount));
-      if (Math.abs(t1 - t2) < 0.004) return '';
+      const span = Math.abs(t1 - t2);
+      if (span < 0.004) return '';
+      const safeCol = sanitizeCoalGroupColor(color, '#4f46e5');
+      const colDeep = coalDarkenHex(safeCol, 0.82);
+      const colBright = coalLightenHex(safeCol, 0.24);
+      const gradId = `hcCoalArcGrad_${gradKey}`;
       const x1 = layout.cx + rArc * Math.cos(t1);
       const y1 = layout.cy - rArc * Math.sin(t1);
       const x2 = layout.cx + rArc * Math.cos(t2);
       const y2 = layout.cy - rArc * Math.sin(t2);
-      const rTickIn = layout.rOuter + 3.5;
-      const rTickOut = rArc + 2.2;
+      const sx1 = layout.cx + rSheen * Math.cos(t1);
+      const sy1 = layout.cy - rSheen * Math.sin(t1);
+      const sx2 = layout.cx + rSheen * Math.cos(t2);
+      const sy2 = layout.cy - rSheen * Math.sin(t2);
       const tx1a = layout.cx + rTickIn * Math.cos(t1);
       const ty1a = layout.cy - rTickIn * Math.sin(t1);
       const tx1b = layout.cx + rTickOut * Math.cos(t1);
@@ -7313,24 +7547,46 @@ function renderParliamentHemicycle(sim) {
       const tx2b = layout.cx + rTickOut * Math.cos(t2);
       const ty2b = layout.cy - rTickOut * Math.sin(t2);
       const arcD = `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rArc.toFixed(1)} ${rArc.toFixed(1)} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      const sheenD = `M ${sx1.toFixed(1)} ${sy1.toFixed(1)} A ${rSheen.toFixed(1)} ${rSheen.toFixed(1)} 0 0 1 ${sx2.toFixed(1)} ${sy2.toFixed(1)}`;
+      defsParts.push(
+        `<linearGradient id="${gradId}" gradientUnits="userSpaceOnUse" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}">
+          <stop offset="0%" stop-color="${colDeep}" />
+          <stop offset="48%" stop-color="${safeCol}" />
+          <stop offset="100%" stop-color="${colBright}" />
+        </linearGradient>`
+      );
+      const capsHtml = span >= 0.045
+        ? `<circle class="hc-coal-arc-cap" cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="1.35" fill="#ffffff" fill-opacity="0.92" />
+           <circle class="hc-coal-arc-cap" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="1.35" fill="#ffffff" fill-opacity="0.92" />`
+        : '';
       return `
-        <g class="hc-coal-group-arc">
+        <g class="hc-coal-group-arc" filter="url(#hcCoalArcShadow)">
           <title>${escapeHtml(labelTxt)}</title>
-          <path d="${arcD}" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="5.2" stroke-linecap="round" />
-          <path d="${arcD}" fill="none" stroke="${color}" stroke-width="3.4" stroke-linecap="round" opacity="0.96" />
-          <line x1="${tx1a.toFixed(1)}" y1="${ty1a.toFixed(1)}" x2="${tx1b.toFixed(1)}" y2="${ty1b.toFixed(1)}" stroke="${color}" stroke-width="2" stroke-linecap="round" opacity="0.92" />
-          <line x1="${tx2a.toFixed(1)}" y1="${ty2a.toFixed(1)}" x2="${tx2b.toFixed(1)}" y2="${ty2b.toFixed(1)}" stroke="${color}" stroke-width="2" stroke-linecap="round" opacity="0.92" />
+          <path class="hc-coal-arc-glow" d="${arcD}" fill="none" stroke="${safeCol}" stroke-width="10.4" stroke-linecap="round" opacity="0.14" />
+          <line class="hc-coal-arc-tick-casing" x1="${tx1a.toFixed(1)}" y1="${ty1a.toFixed(1)}" x2="${tx1b.toFixed(1)}" y2="${ty1b.toFixed(1)}" stroke="rgba(255,255,255,0.92)" stroke-width="3.2" stroke-linecap="round" />
+          <line class="hc-coal-arc-tick-casing" x1="${tx2a.toFixed(1)}" y1="${ty2a.toFixed(1)}" x2="${tx2b.toFixed(1)}" y2="${ty2b.toFixed(1)}" stroke="rgba(255,255,255,0.92)" stroke-width="3.2" stroke-linecap="round" />
+          <line class="hc-coal-arc-tick" x1="${tx1a.toFixed(1)}" y1="${ty1a.toFixed(1)}" x2="${tx1b.toFixed(1)}" y2="${ty1b.toFixed(1)}" stroke="${safeCol}" stroke-width="1.65" stroke-linecap="round" opacity="0.92" />
+          <line class="hc-coal-arc-tick" x1="${tx2a.toFixed(1)}" y1="${ty2a.toFixed(1)}" x2="${tx2b.toFixed(1)}" y2="${ty2b.toFixed(1)}" stroke="${safeCol}" stroke-width="1.65" stroke-linecap="round" opacity="0.92" />
+          <path class="hc-coal-arc-casing" d="${arcD}" fill="none" stroke="rgba(255,255,255,0.95)" stroke-width="8.4" stroke-linecap="round" />
+          <path class="hc-coal-arc-band" d="${arcD}" fill="none" stroke="url(#${gradId})" stroke-width="5.8" stroke-linecap="round" opacity="0.98" />
+          <path class="hc-coal-arc-sheen" d="${sheenD}" fill="none" stroke="rgba(255,255,255,0.44)" stroke-width="1.35" stroke-linecap="round" />
+          ${capsHtml}
         </g>
       `;
     };
     const parts = [];
-    if (g1Data && g1TotalSeats > 0) {
-      parts.push(drawArc(0, g1TotalSeats, g1Data.accent, `${g1Data.name}: ${g1Data.sumSeats} MV`));
+    if (hasTwoCoalGroups) {
+      if (leftCoalGroup && leftCoalTotalSeats > 0) {
+        parts.push(drawArc(0, leftCoalTotalSeats, leftCoalGroup.accent, `${leftCoalGroup.name}: ${leftCoalGroup.sumSeats} MV`, 'left'));
+      }
+      if (rightCoalGroup && rightCoalTotalSeats > 0) {
+        parts.push(drawArc(layoutSeatsCount - rightCoalTotalSeats, layoutSeatsCount, rightCoalGroup.accent, `${rightCoalGroup.name}: ${rightCoalGroup.sumSeats} MV`, 'right'));
+      }
+    } else if (g1Data && g1TotalSeats > 0) {
+      parts.push(drawArc(0, g1TotalSeats, g1Data.accent, `${g1Data.name}: ${g1Data.sumSeats} MV`, 'single'));
     }
-    if (hasTwoCoalGroups && g2Data && g2TotalSeats > 0) {
-      parts.push(drawArc(layoutSeatsCount - g2TotalSeats, layoutSeatsCount, g2Data.accent, `${g2Data.name}: ${g2Data.sumSeats} MV`));
-    }
-    return parts.join('');
+    if (!parts.length) return '';
+    return `<defs>${defsParts.join('')}</defs>${parts.join('')}`;
   };
 
   const canReuseSeats =
@@ -7349,12 +7605,14 @@ function renderParliamentHemicycle(sim) {
     if (!g) return '';
     if (isCoalMode) {
       const actName = activeCoalGroup ? activeCoalGroup.name : 'Koalisyon';
-      if (g.inCoalAll) return ` · ${actName} grubundan çıkarmak için tıklayın`;
+      const aUnit = g.kind === 'party' ? (allianceUnitByParty[g.rawId] || null) : null;
+      const allNote = aUnit ? ` (${aUnit.name} ile birlikte)` : '';
+      if (g.inCoalAll) return ` · ${actName} grubundan çıkarmak için tıklayın${allNote}`;
       if (hasTwoCoalGroups && (g.coalOwner === 'g1' || g.coalOwner === 'g2')) {
         const other = g.coalOwner === 'g1' ? g1Data : g2Data;
-        return ` · ${other.name} grubunda (${actName} grubuna taşımak için tıklayın)`;
+        return ` · ${other.name} grubunda (${actName} grubuna taşımak için tıklayın${allNote})`;
       }
-      return ` · ${actName} grubuna eklemek için tıklayın`;
+      return ` · ${actName} grubuna eklemek için tıklayın${allNote}`;
     }
     if (showCoalOnDiagram) {
       if (g.coalOwner === 'g1' && g1Data) return ` · ${g1Data.name} grubunda`;
@@ -7838,8 +8096,10 @@ function renderParliamentHemicycle(sim) {
             let tip = '';
             if (isCoalMode) {
               const actName = activeCoalGroup ? activeCoalGroup.name : 'Koalisyon';
+              const aUnit = g.kind === 'party' ? (allianceUnitByParty[g.rawId] || null) : null;
+              const allNote = aUnit ? ` (${aUnit.name} ile birlikte)` : '';
               const action = g.inCoalAll ? `${actName} grubundan çıkarmak` : `${actName} grubuna eklemek/taşımak`;
-              tip = `${g.label}: ${g.seats} MV (%${g.pct.toFixed(2)}) — ${action} için tıklayın (detay: Shift+Tık)`;
+              tip = `${g.label}: ${g.seats} MV (%${g.pct.toFixed(2)}) — ${action} için tıklayın${allNote} (detay: Shift+Tık)`;
             } else {
               const ownerNote = isG1Solid
                 ? `${g1Data.name}'de · `
@@ -13371,11 +13631,39 @@ function renderDistrictDemoPanel() {
  *************************************************************************/
 function solveSimMinimalCoalitions(seatItems) {
   const active = (seatItems || [])
-    .filter((it) => it.seats > 0 && it.id !== 'diger')
-    .slice(0, 16);
-  const N = active.length;
+    .filter((it) => it.seats > 0 && it.id !== 'diger');
   const min301 = [];
   const min360 = [];
+  if (active.length === 0) return { min301, min360 };
+
+  // Aynı ittifaktaki partileri tek bölünmez blok olarak birleştir ki hazır öneriler ittifakı bölmesin
+  const validById = Object.fromEntries(active.map((it) => [it.id, it]));
+  const unitMap = getCoalitionAllianceUnitMap(validById);
+  const seenUnit = new Set();
+  const units = [];
+  for (const it of active) {
+    const aUnit = unitMap[it.id];
+    if (aUnit) {
+      if (seenUnit.has(aUnit.id)) continue;
+      seenUnit.add(aUnit.id);
+      const memItems = aUnit.members.map((id) => validById[id]).filter(Boolean);
+      if (memItems.length === 0) continue;
+      units.push({
+        members: memItems,
+        seats: memItems.reduce((s, m) => s + (m.seats || 0), 0),
+        pct: memItems.reduce((s, m) => s + (m.pct || 0), 0),
+      });
+    } else {
+      units.push({
+        members: [it],
+        seats: it.seats || 0,
+        pct: it.pct || 0,
+      });
+    }
+    if (units.length >= 16) break;
+  }
+
+  const N = units.length;
   if (N === 0) return { min301, min360 };
 
   const totalMasks = 1 << N;
@@ -13387,7 +13675,7 @@ function solveSimMinimalCoalitions(seatItems) {
     let count = 0;
     for (let i = 0; i < N; i++) {
       if (mask & (1 << i)) {
-        sum += active[i].seats;
+        sum += units[i].seats;
         count++;
       }
     }
@@ -13411,8 +13699,10 @@ function solveSimMinimalCoalitions(seatItems) {
         let pctSum = 0;
         for (let i = 0; i < N; i++) {
           if (h.mask & (1 << i)) {
-            members.push(active[i]);
-            pctSum += active[i].pct || 0;
+            for (const m of units[i].members) {
+              members.push(m);
+            }
+            pctSum += units[i].pct || 0;
           }
         }
         minimal.push({ mask: h.mask, sum: h.sum, pctSum, count: h.count, members });
@@ -14134,13 +14424,13 @@ function renderDemoTierEditorModal(opts = null) {
           id="demoTierSearchInput"
           type="search"
           placeholder="İlçe veya il ara..."
-          class="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11.5px] font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+          class="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[160px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11.5px] font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-400"
         />
-        <select id="demoTierRegionSelect" aria-label="Bölge filtresi" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800">
+        <select id="demoTierRegionSelect" aria-label="Bölge filtresi" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800 max-w-full">
           <option value="all">Tüm Bölgeler</option>
           ${regionOpts}
         </select>
-        <select id="demoTierProvinceSelect" aria-label="İl filtresi" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800 max-w-[165px]">
+        <select id="demoTierProvinceSelect" aria-label="İl filtresi" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800 max-w-full sm:max-w-[165px]">
           <option value="all">Tüm İller (81)</option>
           ${provOpts}
         </select>
@@ -14153,7 +14443,7 @@ function renderDemoTierEditorModal(opts = null) {
         </button>
       </div>
       <div id="demoTierBulkStrip" class="hidden flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-50/70 border border-indigo-200/80 text-[11px] shrink-0"></div>
-      <div id="demoTierListWrap" class="flex-1 min-h-0 overflow-y-auto custom-scroll border border-slate-200/90 rounded-[10px]">
+      <div id="demoTierListWrap" class="flex-1 min-h-0 overflow-x-auto overflow-y-auto custom-scroll border border-slate-200/90 rounded-[10px]">
         <table class="w-full text-left border-collapse text-[11px]">
           <thead class="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs border-b border-slate-200 text-[10px] font-extrabold text-slate-600 uppercase tracking-wide">
             <tr>
@@ -15326,7 +15616,7 @@ function renderSimSeatBattles() {
         <input id="simBattleCloseOnlyChk" type="checkbox" ${closeOnly ? 'checked' : ''} class="accent-rose-600" />
         <span>&lt;1,5 %p</span>
       </label>
-      <input id="simBattleSearchInput" type="search" value="${escapeHtml(searchRaw)}" placeholder="İl, çevre veya ilçe ara..." class="flex-1 min-w-[150px] text-xs font-semibold bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-slate-900 placeholder:text-slate-400" />
+      <input id="simBattleSearchInput" type="search" value="${escapeHtml(searchRaw)}" placeholder="İl, çevre veya ilçe ara..." class="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[150px] text-xs font-semibold bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-slate-900 placeholder:text-slate-400" />
     </div>
 
     ${sb.isStage1Note ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] font-semibold text-amber-900">Not: Milli Bakiye seçili olduğu için bu tablo 1. Aşama D'Hondt çevre marjlarını gösterir; kesin koltuklar ulusal bakiye ile tamamlanır.</div>` : ''}

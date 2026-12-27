@@ -3489,7 +3489,13 @@ function showMapTooltip(event, provId) {
 
 function moveMapTooltip(event) {
   const tooltipEl = document.getElementById('mapTooltip');
-  if (!tooltipEl || tooltipEl.classList.contains('hidden')) return;
+  if (!tooltipEl || tooltipEl.classList.contains('hidden') || !event) return;
+  const src =
+    (event.touches && event.touches[0]) ||
+    (event.changedTouches && event.changedTouches[0]) ||
+    event;
+  const cx = Number.isFinite(src.clientX) ? src.clientX : 16;
+  const cy = Number.isFinite(src.clientY) ? src.clientY : 16;
   const pad = 14;
   let w = tooltipEl._cachedW;
   let h = tooltipEl._cachedH;
@@ -3499,12 +3505,17 @@ function moveMapTooltip(event) {
     tooltipEl._cachedW = w;
     tooltipEl._cachedH = h;
   }
-  let x = event.clientX + pad;
-  let y = event.clientY + pad;
-  if (x + w > window.innerWidth - 8) x = event.clientX - w - pad;
-  if (y + h > window.innerHeight - 8) y = event.clientY - h - pad;
-  tooltipEl.style.left = `${Math.max(8, x)}px`;
-  tooltipEl.style.top = `${Math.max(8, y)}px`;
+  const vw = window.innerWidth || 360;
+  const vh = window.innerHeight || 640;
+  const effW = Math.min(w, Math.max(120, vw - 16));
+  let x = cx + pad;
+  let y = cy + pad;
+  if (x + effW > vw - 8) x = cx - effW - pad;
+  if (y + h > vh - 8) y = cy - h - pad;
+  x = Math.max(8, Math.min(x, vw - effW - 8));
+  y = Math.max(8, Math.min(y, Math.max(8, vh - h - 8)));
+  tooltipEl.style.left = `${x}px`;
+  tooltipEl.style.top = `${y}px`;
 }
 
 function showGeoRegionTooltip(event, regionName) {
