@@ -77,6 +77,14 @@ function mcToneBadgeClass(prob) {
   return 'bg-slate-50 text-slate-500 border-slate-200/80';
 }
 
+function mcUiIsDiger(e) {
+  return Boolean(e && (e.id === 'diger' || e.id === 'solo_diger'));
+}
+
+function mcUiDigerLastCmp(a, b) {
+  return (mcUiIsDiger(a) ? 1 : 0) - (mcUiIsDiger(b) ? 1 : 0);
+}
+
 function getMcEntityViewForItem(results, item, scope) {
   const blocks = Array.isArray(results?.blocks) ? results.blocks : null;
   const isAllianceMode = mcUiState.entityViewMode === 'alliance' && blocks && blocks.length > 0;
@@ -109,10 +117,12 @@ function getMcEntityViewForItem(results, item, scope) {
   const firstVoteProb = blocks.map((b) => (b.partyIdx >= 0 ? (item.firstVoteProb?.[b.partyIdx] || 0) : 0));
   let topWinnerIdx = blocks.findIndex((b) => b.partyIdx === item.topWinnerIdx);
   if (topWinnerIdx < 0) {
-    topWinnerIdx = 0;
-    for (let b = 1; b < firstVoteProb.length; b++) {
-      if (firstVoteProb[b] > firstVoteProb[topWinnerIdx]) topWinnerIdx = b;
+    let bestIdx = -1;
+    for (let b = 0; b < firstVoteProb.length; b++) {
+      if (mcUiIsDiger(blocks[b]) && blocks.length > 1) continue;
+      if (bestIdx < 0 || firstVoteProb[b] > firstVoteProb[bestIdx]) bestIdx = b;
     }
+    topWinnerIdx = bestIdx >= 0 ? bestIdx : 0;
   }
   let win2023Idx = item.allianceWin2023Idx;
   if (win2023Idx === undefined || win2023Idx === null) {
@@ -481,9 +491,12 @@ function renderMcSubTabs(results) {
 function renderMcTbmmTab(results) {
   const sortedParties = results.parties
     .slice()
-    .sort((a, b) => b.seatStats.mean - a.seatStats.mean || b.voteStats.mean - a.voteStats.mean);
+    .sort((a, b) => mcUiDigerLastCmp(a, b) || (b.seatStats.mean - a.seatStats.mean) || (b.voteStats.mean - a.voteStats.mean));
 
-  const topSeatLeader = results.parties.slice().sort((a, b) => b.firstSeatProb - a.firstSeatProb)[0];
+  const nonDigerParties = results.parties.filter((p) => !mcUiIsDiger(p));
+  const topSeatLeader = (nonDigerParties.length > 0 ? nonDigerParties : results.parties)
+    .slice()
+    .sort((a, b) => b.firstSeatProb - a.firstSeatProb)[0];
   const anyMaj301 = results.parties.reduce((acc, p) => acc + p.maj301Prob, 0);
 
   // Histogram seçici için öğeler
@@ -675,7 +688,7 @@ function renderMcTbmmTab(results) {
             <p class="text-[11px] text-slate-500">Partileri seçerek birlikte meclis çoğunluğu (301), referandum (360) ve anayasa (400) olasılıklarını hesaplayın.</p>
           </div>
           <div class="flex flex-wrap gap-1.5">
-            ${results.parties.map((p) => {
+            ${results.parties.filter((p) => !mcUiIsDiger(p)).map((p) => {
               const sel = validCoalitionIndices.includes(p.idx);
               return `<button type="button" data-mc-coal-party="${p.idx}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition ${sel ? 'bg-slate-900 text-white border-slate-900 shadow-xs' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200/90'}">
                 <span class="w-2 h-2 rounded-full" style="background:${mcEsc(p.color)}"></span>
@@ -1103,7 +1116,7 @@ function renderMcProvincesTab(results) {
                 const topTip = getMcEntityTooltip(results, topP);
                 const seatChips = ev.stats
                   .map((st, eIdx) => ({ p: ev.entities[eIdx], pr: st?.probAtLeast1 || 0 }))
-                  .filter((x) => x.p && x.pr >= 1)
+                  .filter((x) => x.p && !mcUiIsDiger(x.p) && x.pr >= 1)
                   .sort((a, b) => b.pr - a.pr)
                   .slice(0, 5);
                 return `

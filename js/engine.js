@@ -8,6 +8,23 @@ function getThresholdPct() {
   return Number.isFinite(v) && v >= 0 ? v : 7;
 }
 
+function isDigerEntityId(id) {
+  return id === 'diger' || id === 'solo_diger';
+}
+
+function pickNonDigerWinner(ranked, fallback = null) {
+  if (!Array.isArray(ranked) || ranked.length === 0) return fallback;
+  return ranked.find((x) => x && !isDigerEntityId(x.id)) || ranked[0] || fallback;
+}
+
+function sortRankedWithDigerLast(arr, valGetter = (x) => x.val) {
+  return arr.sort((a, b) => {
+    const dCmp = (isDigerEntityId(a?.id) ? 1 : 0) - (isDigerEntityId(b?.id) ? 1 : 0);
+    if (dCmp !== 0) return dCmp;
+    return valGetter(b) - valGetter(a);
+  });
+}
+
 function buildElectionEntities(nationalPctObj, thresholdEnabled, alliances, allianceMode, thresholdPctInput = null, activePartiesInput = null) {
   const activeParties = Array.isArray(activePartiesInput) && activePartiesInput.length > 0
     ? activePartiesInput
@@ -3389,8 +3406,10 @@ function applyDisplayBases2023(sim) {
       item.base = eb[item.id] || 0;
       item.diff = item.val - item.base;
     }
-    let best = ids[0];
-    for (const pid of ids) if ((eb[pid] || 0) > (eb[best] || 0)) best = pid;
+    const candIds = ids.filter((id) => !isDigerEntityId(id));
+    const poolIds = candIds.length > 0 ? candIds : ids;
+    let best = poolIds[0];
+    for (const pid of poolIds) if ((eb[pid] || 0) > (eb[best] || 0)) best = pid;
     res.baseWinnerId = best;
     res.flipped = res.winnerId !== best;
     const ebGCache = new Map();
@@ -4536,20 +4555,24 @@ function computeDistrictSimulation(provId, provSimVotes, layerResults, districtU
       weightedVoteSums[p.id] += ((simVotes[p.id] || 0) / 100) * dist.votes;
     }
 
-    const ranked = activeParties.map((p) => ({
-      id: p.id,
-      val: simVotes[p.id] || 0,
-      base: distEffBaseById[dist.id][p.id] || 0,
-      diff: (simVotes[p.id] || 0) - (distEffBaseById[dist.id][p.id] || 0),
-    })).sort((a, b) => b.val - a.val);
+    const ranked = sortRankedWithDigerLast(
+      activeParties.map((p) => ({
+        id: p.id,
+        val: simVotes[p.id] || 0,
+        base: distEffBaseById[dist.id][p.id] || 0,
+        diff: (simVotes[p.id] || 0) - (distEffBaseById[dist.id][p.id] || 0),
+      }))
+    );
 
-    const baseRanked = activeParties.map((p) => ({
-      id: p.id,
-      val: distEffBaseById[dist.id][p.id] || 0,
-    })).sort((a, b) => b.val - a.val);
+    const baseRanked = sortRankedWithDigerLast(
+      activeParties.map((p) => ({
+        id: p.id,
+        val: distEffBaseById[dist.id][p.id] || 0,
+      }))
+    );
 
-    const winnerId = ranked[0].id;
-    const baseWinnerId = baseRanked[0].id;
+    const winnerId = pickNonDigerWinner(ranked)?.id;
+    const baseWinnerId = pickNonDigerWinner(baseRanked)?.id;
     const flipped = winnerId !== baseWinnerId;
 
     districtWinnersCount[winnerId] = (districtWinnersCount[winnerId] || 0) + 1;
@@ -5998,13 +6021,15 @@ function rebalanceDistrictSimToProvince(
       weightedVoteSums[p.id] += ((simVotes[p.id] || 0) / 100) * dist.votes;
     }
 
-    dr.ranked = activeParties.map((p) => ({
-      id: p.id,
-      val: simVotes[p.id] || 0,
-      base: dr.effBase[p.id] || 0,
-      diff: (simVotes[p.id] || 0) - (dr.effBase[p.id] || 0),
-    })).sort((a, b) => b.val - a.val);
-    dr.winnerId = dr.ranked[0].id;
+    dr.ranked = sortRankedWithDigerLast(
+      activeParties.map((p) => ({
+        id: p.id,
+        val: simVotes[p.id] || 0,
+        base: dr.effBase[p.id] || 0,
+        diff: (simVotes[p.id] || 0) - (dr.effBase[p.id] || 0),
+      }))
+    );
+    dr.winnerId = pickNonDigerWinner(dr.ranked)?.id;
     dr.flipped = dr.winnerId !== dr.baseWinnerId;
 
     districtWinnersCount[dr.winnerId] = (districtWinnersCount[dr.winnerId] || 0) + 1;
@@ -6600,20 +6625,24 @@ function runSimulationCore(njlPlansInput = null) {
       weightedVoteSums[p.id] += ((simVotes[p.id] || 0) / 100) * prov.votes;
     }
 
-    const ranked = activeParties.map((p) => ({
-      id: p.id,
-      val: simVotes[p.id] || 0,
-      base: provEffBaseById[prov.id][p.id] || 0,
-      diff: (simVotes[p.id] || 0) - (provEffBaseById[prov.id][p.id] || 0),
-    })).sort((a, b) => b.val - a.val);
+    const ranked = sortRankedWithDigerLast(
+      activeParties.map((p) => ({
+        id: p.id,
+        val: simVotes[p.id] || 0,
+        base: provEffBaseById[prov.id][p.id] || 0,
+        diff: (simVotes[p.id] || 0) - (provEffBaseById[prov.id][p.id] || 0),
+      }))
+    );
 
-    const baseRanked = activeParties.map((p) => ({
-      id: p.id,
-      val: provEffBaseById[prov.id][p.id] || 0,
-    })).sort((a, b) => b.val - a.val);
+    const baseRanked = sortRankedWithDigerLast(
+      activeParties.map((p) => ({
+        id: p.id,
+        val: provEffBaseById[prov.id][p.id] || 0,
+      }))
+    );
 
-    const winnerId = ranked[0].id;
-    const baseWinnerId = baseRanked[0].id;
+    const winnerId = pickNonDigerWinner(ranked)?.id;
+    const baseWinnerId = pickNonDigerWinner(baseRanked)?.id;
     const flipped = winnerId !== baseWinnerId;
 
     provinceWinnersCount[winnerId] = (provinceWinnersCount[winnerId] || 0) + 1;
@@ -6723,6 +6752,7 @@ function runSimulationCore(njlPlansInput = null) {
                 dr.ranked.push({ id: pid, val: 0, base: 0, diff: 0 });
               }
             }
+            sortRankedWithDigerLast(dr.ranked);
           }
         }
       }
@@ -6844,13 +6874,15 @@ function runSimulationCore(njlPlansInput = null) {
             if (!dr.preRegionalSimVotes) dr.preRegionalSimVotes = { ...dr.simVotes };
             for (const rbm of drRbms) applyRegionalMergeToVoteObj(dr.simVotes, rbm);
             if (drRj) applyRegionalMergeToVoteObj(dr.simVotes, drRj);
-            dr.ranked = activeParties.map((p) => ({
-              id: p.id,
-              val: dr.simVotes[p.id] || 0,
-              base: dr.effBase[p.id] || 0,
-              diff: (dr.simVotes[p.id] || 0) - (dr.effBase[p.id] || 0),
-            })).sort((a, b) => b.val - a.val);
-            dr.winnerId = dr.ranked[0].id;
+            dr.ranked = sortRankedWithDigerLast(
+              activeParties.map((p) => ({
+                id: p.id,
+                val: dr.simVotes[p.id] || 0,
+                base: dr.effBase[p.id] || 0,
+                diff: (dr.simVotes[p.id] || 0) - (dr.effBase[p.id] || 0),
+              }))
+            );
+            dr.winnerId = pickNonDigerWinner(dr.ranked)?.id;
             dr.flipped = dr.winnerId !== dr.baseWinnerId;
           }
           dSim.districtWinnersCount[dr.winnerId] = (dSim.districtWinnersCount[dr.winnerId] || 0) + 1;
@@ -6900,13 +6932,15 @@ function runSimulationCore(njlPlansInput = null) {
             }
           }
         }
-        res.ranked = activeParties.map((p) => ({
-          id: p.id,
-          val: res.simVotes[p.id] || 0,
-          base: res.effBase[p.id] || 0,
-          diff: (res.simVotes[p.id] || 0) - (res.effBase[p.id] || 0),
-        })).sort((a, b) => b.val - a.val);
-        res.winnerId = res.ranked[0].id;
+        res.ranked = sortRankedWithDigerLast(
+          activeParties.map((p) => ({
+            id: p.id,
+            val: res.simVotes[p.id] || 0,
+            base: res.effBase[p.id] || 0,
+            diff: (res.simVotes[p.id] || 0) - (res.effBase[p.id] || 0),
+          }))
+        );
+        res.winnerId = pickNonDigerWinner(res.ranked)?.id;
         res.flipped = res.winnerId !== res.baseWinnerId;
       }
     }
@@ -7256,20 +7290,24 @@ function runSimulationCore(njlPlansInput = null) {
 
       for (const unit of pUnits) {
         const uOut = unitOutputs[unit.id];
-        const regRanked = activeParties.map((p) => ({
-          id: p.id,
-          val: unit.simVotes[p.id] || 0,
-          base: unit.baseVotes[p.id] || 0,
-          diff: (unit.simVotes[p.id] || 0) - (unit.baseVotes[p.id] || 0),
-        })).sort((a, b) => b.val - a.val);
+        const regRanked = sortRankedWithDigerLast(
+          activeParties.map((p) => ({
+            id: p.id,
+            val: unit.simVotes[p.id] || 0,
+            base: unit.baseVotes[p.id] || 0,
+            diff: (unit.simVotes[p.id] || 0) - (unit.baseVotes[p.id] || 0),
+          }))
+        );
 
-        const regBaseRanked = activeParties.map((p) => ({
-          id: p.id,
-          val: unit.baseVotes[p.id] || 0,
-        })).sort((a, b) => b.val - a.val);
+        const regBaseRanked = sortRankedWithDigerLast(
+          activeParties.map((p) => ({
+            id: p.id,
+            val: unit.baseVotes[p.id] || 0,
+          }))
+        );
 
-        const regWinnerId = regRanked[0].id;
-        const regBaseWinnerId = regBaseRanked[0].id;
+        const regWinnerId = pickNonDigerWinner(regRanked)?.id;
+        const regBaseWinnerId = pickNonDigerWinner(regBaseRanked)?.id;
 
         const regObj = {
           id: unit.regionId,

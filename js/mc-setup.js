@@ -50,6 +50,7 @@ function buildMcSetup(options = {}) {
   const allPartyIds = activeParties.map((p) => p.id);
   const partyIdxById = Object.fromEntries(allPartyIds.map((id, i) => [id, i]));
   const P = allPartyIds.length;
+  const digerIdx = partyIdxById.diger !== undefined ? partyIdxById.diger : -1;
 
   const njlActivePartnerInfo =
     typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo(allPartyIds) : {};
@@ -99,6 +100,7 @@ function buildMcSetup(options = {}) {
     });
   }
   const B = blocks.length;
+  const soloDigerBlockIdx = blocks.findIndex((b) => b.id === 'solo_diger' || (digerIdx >= 0 && b.partyIdx === digerIdx));
 
   // 2023 karşılaştırma bazları (el değiştirme oranı için)
   const prov2023Winners = new Int16Array(PROVINCES.length);
@@ -107,15 +109,17 @@ function buildMcSetup(options = {}) {
   for (let i = 0; i < PROVINCES.length; i++) {
     const eb = computeEffectiveRegionBase(PROVINCES[i].base, allPartyIds);
     prov2023EffBase.push(eb);
-    let best = 0;
-    for (let p = 1; p < P; p++) {
+    let best = digerIdx === 0 && P > 1 ? 1 : 0;
+    for (let p = 0; p < P; p++) {
+      if (p === digerIdx && P > 1) continue;
       if ((eb[allPartyIds[p]] || 0) > (eb[allPartyIds[best]] || 0)) best = p;
     }
     prov2023Winners[i] = best;
 
-    let bestB = 0;
+    let bestB = soloDigerBlockIdx === 0 && B > 1 ? 1 : 0;
     let bestBV = -1;
     for (let b = 0; b < B; b++) {
+      if (b === soloDigerBlockIdx && B > 1) continue;
       let bv = 0;
       const mis = blocks[b].memberIndices;
       for (let k = 0; k < mis.length; k++) bv += eb[allPartyIds[mis[k]]] || 0;
@@ -248,13 +252,15 @@ function buildMcSetup(options = {}) {
         const dSaved = saved.find((s) => s[0] === d);
         const origBase2023 = dSaved ? dSaved[1] : d.base;
         const eb2023 = computeEffectiveRegionBase(origBase2023, allPartyIds);
-        let win2023 = 0;
-        for (let p = 1; p < P; p++) {
+        let win2023 = digerIdx === 0 && P > 1 ? 1 : 0;
+        for (let p = 0; p < P; p++) {
+          if (p === digerIdx && P > 1) continue;
           if ((eb2023[allPartyIds[p]] || 0) > (eb2023[allPartyIds[win2023]] || 0)) win2023 = p;
         }
-        let blockWin2023 = 0;
+        let blockWin2023 = soloDigerBlockIdx === 0 && B > 1 ? 1 : 0;
         let bestDistBV = -1;
         for (let b = 0; b < B; b++) {
+          if (b === soloDigerBlockIdx && B > 1) continue;
           let bv = 0;
           const mis = blocks[b].memberIndices;
           for (let k = 0; k < mis.length; k++) bv += eb2023[allPartyIds[mis[k]]] || 0;
@@ -449,6 +455,8 @@ function buildMcSetup(options = {}) {
     P,
     S,
     B,
+    digerIdx,
+    soloDigerBlockIdx,
     blocks,
     provinces: PROVINCES.map((pr, i) => ({
       id: pr.id,

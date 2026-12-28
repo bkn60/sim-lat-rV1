@@ -116,6 +116,7 @@ const state = {
   drawCount: 0,
   mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'region' | 'turnout' | 'parliament'
   mapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity' (Kazanan modu alt görünümleri)
+  mapAllianceStyle: 'default', // 'default' | 'solid' | 'intensity' (İttifak kazanan modu alt görünümleri)
   mapIntensityScale: { mode: 'auto', min: null, max: null, curve: 'linear' }, // TBMM yoğunluk haritaları özel skala ayarları
   mapPartyId: 'akp',      // Tek parti / oy değişimi ana haritada seçili parti
   mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si

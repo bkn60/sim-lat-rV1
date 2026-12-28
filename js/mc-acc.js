@@ -258,9 +258,15 @@ function recordMcDraw(acc, setup, draw) {
   const dConstVotes = draw.constVotes;
   const dConstSeats = draw.constSeats;
 
+  const digerIdx = setup.digerIdx !== undefined ? setup.digerIdx : (setup.allPartyIds ? setup.allPartyIds.indexOf('diger') : -1);
+  const soloDigerBIdx = setup.soloDigerBlockIdx !== undefined
+    ? setup.soloDigerBlockIdx
+    : (Array.isArray(setup.blocks) ? setup.blocks.findIndex((b) => b.id === 'solo_diger' || (digerIdx >= 0 && b.partyIdx === digerIdx)) : -1);
+  const fallbackP = digerIdx === 0 && P > 1 ? 1 : 0;
+
   // Ulusal oy & koltuk
   const nOff = idx * P;
-  let topVoteP = 0;
+  let topVoteP = fallbackP;
   let topVoteV = -1;
   let topSeatV = -1;
   let topSeatCount = 0;
@@ -274,22 +280,24 @@ function recordMcDraw(acc, setup, draw) {
     if (s >= 301) acc.maj301Counts[p]++;
     if (s >= 360) acc.maj360Counts[p]++;
     if (s >= 400) acc.maj400Counts[p]++;
-    if (v > topVoteV) {
-      topVoteV = v;
-      topVoteP = p;
-    }
-    if (s > topSeatV) {
-      topSeatV = s;
-      topSeatCount = 1;
-      soloSeatWinner = p;
-    } else if (s === topSeatV && s > 0) {
-      topSeatCount++;
+    if (p !== digerIdx || P === 1) {
+      if (v > topVoteV) {
+        topVoteV = v;
+        topVoteP = p;
+      }
+      if (s > topSeatV) {
+        topSeatV = s;
+        topSeatCount = 1;
+        soloSeatWinner = p;
+      } else if (s === topSeatV && s > 0) {
+        topSeatCount++;
+      }
     }
   }
   acc.natVoteFirstCounts[topVoteP]++;
   if (topSeatV > 0) {
     for (let p = 0; p < P; p++) {
-      if ((draw.natSeats[p] || 0) === topSeatV) acc.natSeatFirstCounts[p]++;
+      if ((p !== digerIdx || P === 1) && (draw.natSeats[p] || 0) === topSeatV) acc.natSeatFirstCounts[p]++;
     }
     if (topSeatCount === 1 && soloSeatWinner >= 0) acc.natSeatSoloFirstCounts[soloSeatWinner]++;
   }
@@ -341,7 +349,7 @@ function recordMcDraw(acc, setup, draw) {
     const pmfBase = provPmfOffsets[i] * P;
     let v1 = -1;
     let v2 = -1;
-    let winV = 0;
+    let winV = fallbackP;
     let sTop = 0;
     for (let p = 0; p < P; p++) {
       const v = dProvVotes[pOff + p] || 0;
@@ -355,26 +363,28 @@ function recordMcDraw(acc, setup, draw) {
       if (bin < 0) bin = 0;
       else if (bin >= MC_PROV_BINS) bin = MC_PROV_BINS - 1;
       provVoteBins[cell * MC_PROV_BINS + bin]++;
-      if (v > v1) {
-        v2 = v1;
-        v1 = v;
-        winV = p;
-      } else if (v > v2) {
-        v2 = v;
+      if (p !== digerIdx || P === 1) {
+        if (v > v1) {
+          v2 = v1;
+          v1 = v;
+          winV = p;
+        } else if (v > v2) {
+          v2 = v;
+        }
       }
       provSeatSum[cell] += s;
       provSeatSumSq[cell] += s * s;
       if (s > provSeatMax[cell]) provSeatMax[cell] = s;
       const cs = s <= mv ? s : mv;
       provSeatPmf[pmfBase + p * (mv + 1) + cs]++;
-      if (s > sTop) sTop = s;
+      if ((p !== digerIdx || P === 1) && s > sTop) sTop = s;
     }
     provFirstVoteCounts[pOff + winV]++;
     if (winV !== setup.provinces[i].win2023) provFlipCounts[i]++;
     provMarginSum[i] += Math.max(0, v1 - (v2 < 0 ? 0 : v2));
     if (sTop > 0) {
       for (let p = 0; p < P; p++) {
-        if ((dProvSeats[pOff + p] || 0) === sTop) provFirstSeatCounts[pOff + p]++;
+        if ((p !== digerIdx || P === 1) && (dProvSeats[pOff + p] || 0) === sTop) provFirstSeatCounts[pOff + p]++;
       }
     }
   }
@@ -398,7 +408,7 @@ function recordMcDraw(acc, setup, draw) {
     const pmfBase = constPmfOffsets[u] * P;
     let v1 = -1;
     let v2 = -1;
-    let winV = 0;
+    let winV = fallbackP;
     for (let p = 0; p < P; p++) {
       const v = dConstVotes[uOff + p] || 0;
       const s = dConstSeats[uOff + p] || 0;
@@ -411,12 +421,14 @@ function recordMcDraw(acc, setup, draw) {
       if (bin < 0) bin = 0;
       else if (bin >= MC_PROV_BINS) bin = MC_PROV_BINS - 1;
       constVoteBins[cell * MC_PROV_BINS + bin]++;
-      if (v > v1) {
-        v2 = v1;
-        v1 = v;
-        winV = p;
-      } else if (v > v2) {
-        v2 = v;
+      if (p !== digerIdx || P === 1) {
+        if (v > v1) {
+          v2 = v1;
+          v1 = v;
+          winV = p;
+        } else if (v > v2) {
+          v2 = v;
+        }
       }
       constSeatSum[cell] += s;
       constSeatSumSq[cell] += s * s;
@@ -449,7 +461,7 @@ function recordMcDraw(acc, setup, draw) {
         const dOff = gIdx * P;
         let v1 = -1;
         let v2 = -1;
-        let winV = 0;
+        let winV = fallbackP;
         for (let p = 0; p < P; p++) {
           const cell = dOff + p;
           const v = dDistVotes[cell] || 0;
@@ -461,12 +473,14 @@ function recordMcDraw(acc, setup, draw) {
           if (bin < 0) bin = 0;
           else if (bin >= MC_DIST_BINS) bin = MC_DIST_BINS - 1;
           distVoteBins[cell * MC_DIST_BINS + bin]++;
-          if (v > v1) {
-            v2 = v1;
-            v1 = v;
-            winV = p;
-          } else if (v > v2) {
-            v2 = v;
+          if (p !== digerIdx || P === 1) {
+            if (v > v1) {
+              v2 = v1;
+              v1 = v;
+              winV = p;
+            } else if (v > v2) {
+              v2 = v;
+            }
           }
         }
         distFirstVoteCounts[dOff + winV]++;
@@ -481,6 +495,7 @@ function recordMcDraw(acc, setup, draw) {
     const bAcc = acc.blocks;
     const B = bAcc.B;
     const blocks = setup.blocks;
+    const fallbackB = soloDigerBIdx === 0 && B > 1 ? 1 : 0;
     if (!_mcAccBlockSeatTmp || _mcAccBlockSeatTmp.length < B) _mcAccBlockSeatTmp = new Int32Array(B);
     const bSeatTmp = _mcAccBlockSeatTmp;
     const bProvVoteSum = bAcc.provVoteSum;
@@ -500,7 +515,7 @@ function recordMcDraw(acc, setup, draw) {
       const pmfBase = provPmfOffsets[i] * B;
       let v1 = -1;
       let v2 = -1;
-      let winB = 0;
+      let winB = fallbackB;
       let sTop = 0;
       for (let b = 0; b < B; b++) {
         const mis = blocks[b].memberIndices;
@@ -521,26 +536,28 @@ function recordMcDraw(acc, setup, draw) {
         if (bin < 0) bin = 0;
         else if (bin >= MC_PROV_BINS) bin = MC_PROV_BINS - 1;
         bProvVoteBins[cell * MC_PROV_BINS + bin]++;
-        if (v > v1) {
-          v2 = v1;
-          v1 = v;
-          winB = b;
-        } else if (v > v2) {
-          v2 = v;
+        if (b !== soloDigerBIdx || B === 1) {
+          if (v > v1) {
+            v2 = v1;
+            v1 = v;
+            winB = b;
+          } else if (v > v2) {
+            v2 = v;
+          }
         }
         bProvSeatSum[cell] += s;
         bProvSeatSumSq[cell] += s * s;
         if (s > bProvSeatMax[cell]) bProvSeatMax[cell] = s;
         const cs = s <= mv ? s : mv;
         bProvSeatPmf[pmfBase + b * (mv + 1) + cs]++;
-        if (s > sTop) sTop = s;
+        if ((b !== soloDigerBIdx || B === 1) && s > sTop) sTop = s;
       }
       bAcc.provFirstVoteCounts[bOff + winB]++;
       if (winB !== setup.provinces[i].blockWin2023) bAcc.provFlipCounts[i]++;
       bAcc.provMarginSum[i] += Math.max(0, v1 - (v2 < 0 ? 0 : v2));
       if (sTop > 0) {
         for (let b = 0; b < B; b++) {
-          if (bSeatTmp[b] === sTop) bAcc.provFirstSeatCounts[bOff + b]++;
+          if ((b !== soloDigerBIdx || B === 1) && bSeatTmp[b] === sTop) bAcc.provFirstSeatCounts[bOff + b]++;
         }
       }
     }
@@ -561,7 +578,7 @@ function recordMcDraw(acc, setup, draw) {
       const pmfBase = constPmfOffsets[u] * B;
       let v1 = -1;
       let v2 = -1;
-      let winB = 0;
+      let winB = fallbackB;
       for (let b = 0; b < B; b++) {
         const mis = blocks[b].memberIndices;
         let v = 0;
@@ -580,12 +597,14 @@ function recordMcDraw(acc, setup, draw) {
         if (bin < 0) bin = 0;
         else if (bin >= MC_PROV_BINS) bin = MC_PROV_BINS - 1;
         bConstVoteBins[cell * MC_PROV_BINS + bin]++;
-        if (v > v1) {
-          v2 = v1;
-          v1 = v;
-          winB = b;
-        } else if (v > v2) {
-          v2 = v;
+        if (b !== soloDigerBIdx || B === 1) {
+          if (v > v1) {
+            v2 = v1;
+            v1 = v;
+            winB = b;
+          } else if (v > v2) {
+            v2 = v;
+          }
         }
         bConstSeatSum[cell] += s;
         bConstSeatSumSq[cell] += s * s;
@@ -618,7 +637,7 @@ function recordMcDraw(acc, setup, draw) {
           const bOff = gIdx * B;
           let v1 = -1;
           let v2 = -1;
-          let winB = 0;
+          let winB = fallbackB;
           for (let b = 0; b < B; b++) {
             const mis = blocks[b].memberIndices;
             let v = 0;
@@ -632,12 +651,14 @@ function recordMcDraw(acc, setup, draw) {
             if (bin < 0) bin = 0;
             else if (bin >= MC_DIST_BINS) bin = MC_DIST_BINS - 1;
             bdVoteBins[cell * MC_DIST_BINS + bin]++;
-            if (v > v1) {
-              v2 = v1;
-              v1 = v;
-              winB = b;
-            } else if (v > v2) {
-              v2 = v;
+            if (b !== soloDigerBIdx || B === 1) {
+              if (v > v1) {
+                v2 = v1;
+                v1 = v;
+                winB = b;
+              } else if (v > v2) {
+                v2 = v;
+              }
             }
           }
           bdFirstCounts[bOff + winB]++;

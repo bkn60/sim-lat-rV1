@@ -1543,6 +1543,7 @@ select,
 
   /* Harita yakınlaştırma düğmeleri dokunma dostu boyutta */
   #mapZoomControls button,
+  #pcMapZoomControls button,
   #enMvMapBox button[id*="Zoom"],
   #enCbMapBox button[id*="Zoom"],
   #demoTierMapWrap button[id*="Zoom"] {

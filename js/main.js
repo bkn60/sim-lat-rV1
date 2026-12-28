@@ -219,7 +219,7 @@ function resolveSimOrLiveParty(partyId) {
 }
 
 function setMainMapParty(partyId) {
-  if (!resolveSimOrLiveParty(partyId)) return;
+  if (partyId === 'diger' || !resolveSimOrLiveParty(partyId)) return;
   state.mapPartyId = partyId;
   if (state.mapMode !== 'partyDelta') state.mapMode = 'party';
   renderSummaryCards();
@@ -228,6 +228,10 @@ function setMainMapParty(partyId) {
 }
 
 function focusPartyOnMaps(partyId) {
+  if (partyId === 'diger') {
+    if (typeof showToast === 'function') showToast('Diğer oylar haritada odaklanamaz.');
+    return;
+  }
   const partyMeta = resolveSimOrLiveParty(partyId);
   if (!partyMeta) return;
   const alreadyFocused =
@@ -1649,6 +1653,7 @@ function applyPreset(presetName) {
     state.alliances = [];
     state.allianceMode = 'thresholdOnly';
     state.mapWinnerStyle = 'default';
+    state.mapAllianceStyle = 'default';
     state.presMapWinnerStyle = 'default';
     state.mapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
     state.presMapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
@@ -2513,8 +2518,15 @@ function bindAllEvents() {
     btn.addEventListener('click', () => {
       const nextStyle = btn.getAttribute('data-winner-style');
       if (nextStyle !== 'default' && nextStyle !== 'solid' && nextStyle !== 'intensity') return;
-      state.mapMode = 'winner';
-      state.mapWinnerStyle = nextStyle;
+      if (state.mapMode === 'alliance') {
+        state.mapAllianceStyle = nextStyle;
+        if (state.mapAllianceFocusId && state.mapAllianceFocusId !== 'all') {
+          state.mapAllianceFocusId = 'all';
+        }
+      } else {
+        state.mapMode = 'winner';
+        state.mapWinnerStyle = nextStyle;
+      }
       renderSummaryCards();
       updateMapVisuals();
       renderProvinceDetail();
@@ -3241,6 +3253,11 @@ function bindAllEvents() {
   document.getElementById('openPartyCompareDiagramBtn')?.addEventListener('click', () => {
     if (typeof openPartyCompareModal === 'function') {
       openPartyCompareModal(null, state.parliamentDiagramMode === 'alliance' ? 'alliance' : 'party');
+    }
+  });
+  document.getElementById('openPartyCompareMapBtn')?.addEventListener('click', () => {
+    if (typeof openPartyCompareModal === 'function') {
+      openPartyCompareModal(null, state.mapMode === 'alliance' ? 'alliance' : 'party');
     }
   });
   document.getElementById('openExportModalBtn')?.addEventListener('click', () => {

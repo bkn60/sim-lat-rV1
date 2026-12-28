@@ -401,6 +401,8 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
   const P = acc.P;
   const A = acc.A;
   const pct = (c) => (N > 0 ? (c / N) * 100 : 0);
+  const digerIdx = setup.digerIdx !== undefined ? setup.digerIdx : (setup.allPartyIds ? setup.allPartyIds.indexOf('diger') : -1);
+  const fallbackP = digerIdx === 0 && P > 1 ? 1 : 0;
 
   const parties = setup.parties.map((meta, p) => {
     const voteStats = mcExactStatsFromStrided(acc.natVoteArr, N, P, p);
@@ -453,6 +455,10 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
   }));
   const bAcc = acc.blocks;
   const B = bAcc ? bAcc.B : blocks.length;
+  const soloDigerBIdx = setup.soloDigerBlockIdx !== undefined
+    ? setup.soloDigerBlockIdx
+    : blocks.findIndex((b) => b.id === 'solo_diger' || (digerIdx >= 0 && b.partyIdx === digerIdx));
+  const fallbackB = soloDigerBIdx === 0 && B > 1 ? 1 : 0;
 
   const qFromSorted = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))))];
   const statsFromFloatArr = (arr) => {
@@ -496,9 +502,9 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
     for (let i = 0; i < N; i++) {
       const baseOff = i * P;
       let bestV = -1;
-      let bestVIdx = 0;
+      let bestVIdx = fallbackB;
       let bestS = -1;
-      let bestSIdx = 0;
+      let bestSIdx = fallbackB;
       for (let b = 0; b < B; b++) {
         const mems = blocks[b].memberIndices || [];
         let vs = 0;
@@ -510,8 +516,10 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
         }
         bVotesPerDraw[b][i] = vs;
         bSeatsPerDraw[b][i] = ss;
-        if (vs > bestV) { bestV = vs; bestVIdx = b; }
-        if (ss > bestS) { bestS = ss; bestSIdx = b; }
+        if (b !== soloDigerBIdx || B === 1) {
+          if (vs > bestV) { bestV = vs; bestVIdx = b; }
+          if (ss > bestS) { bestS = ss; bestSIdx = b; }
+        }
         if (ss >= 301) bMaj301Counts[b]++;
         if (ss >= 360) bMaj360Counts[b]++;
       }
@@ -545,7 +553,7 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
     const mv = pr.mv;
     const pmfBase = acc.provPmfOffsets[i] * P;
     const partyStats = [];
-    let bestWinP = 0;
+    let bestWinP = fallbackP;
     let bestWinC = -1;
     const firstVoteProb = new Array(P);
     const firstSeatProb = new Array(P);
@@ -553,7 +561,7 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       const fv = pct(acc.provFirstVoteCounts[pOff + p]);
       firstVoteProb[p] = fv;
       firstSeatProb[p] = pct(acc.provFirstSeatCounts[pOff + p]);
-      if (acc.provFirstVoteCounts[pOff + p] > bestWinC) {
+      if ((p !== digerIdx || P === 1) && acc.provFirstVoteCounts[pOff + p] > bestWinC) {
         bestWinC = acc.provFirstVoteCounts[pOff + p];
         bestWinP = p;
       }
@@ -598,12 +606,12 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       allianceBlockStats = [];
       allianceFirstVoteProb = new Array(B);
       allianceFirstSeatProb = new Array(B);
-      let bestWinB = 0;
+      let bestWinB = fallbackB;
       let bestWinBC = -1;
       for (let b = 0; b < B; b++) {
         allianceFirstVoteProb[b] = pct(bAcc.provFirstVoteCounts[bOff + b]);
         allianceFirstSeatProb[b] = pct(bAcc.provFirstSeatCounts[bOff + b]);
-        if (bAcc.provFirstVoteCounts[bOff + b] > bestWinBC) {
+        if ((b !== soloDigerBIdx || B === 1) && bAcc.provFirstVoteCounts[bOff + b] > bestWinBC) {
           bestWinBC = bAcc.provFirstVoteCounts[bOff + b];
           bestWinB = b;
         }
@@ -670,12 +678,12 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
     const mv = cu.mv;
     const pmfBase = acc.constPmfOffsets[u] * P;
     const partyStats = [];
-    let bestWinP = 0;
+    let bestWinP = fallbackP;
     let bestWinC = -1;
     const firstVoteProb = new Array(P);
     for (let p = 0; p < P; p++) {
       firstVoteProb[p] = pct(acc.constFirstVoteCounts[uOff + p]);
-      if (acc.constFirstVoteCounts[uOff + p] > bestWinC) {
+      if ((p !== digerIdx || P === 1) && acc.constFirstVoteCounts[uOff + p] > bestWinC) {
         bestWinC = acc.constFirstVoteCounts[uOff + p];
         bestWinP = p;
       }
@@ -717,11 +725,11 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       const bPmfBase = acc.constPmfOffsets[u] * B;
       allianceBlockStats = [];
       allianceFirstVoteProb = new Array(B);
-      let bestWinB = 0;
+      let bestWinB = fallbackB;
       let bestWinBC = -1;
       for (let b = 0; b < B; b++) {
         allianceFirstVoteProb[b] = pct(bAcc.constFirstVoteCounts[bOff + b]);
-        if (bAcc.constFirstVoteCounts[bOff + b] > bestWinBC) {
+        if ((b !== soloDigerBIdx || B === 1) && bAcc.constFirstVoteCounts[bOff + b] > bestWinBC) {
           bestWinBC = bAcc.constFirstVoteCounts[bOff + b];
           bestWinB = b;
         }
@@ -809,11 +817,11 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
         const dOff = gIdx * P;
         const firstVoteProb = new Array(P);
         const partyStats = new Array(P);
-        let bestWinP = 0;
+        let bestWinP = fallbackP;
         let bestWinC = -1;
         for (let p = 0; p < P; p++) {
           firstVoteProb[p] = pct(dAcc.distFirstVoteCounts[dOff + p]);
-          if (dAcc.distFirstVoteCounts[dOff + p] > bestWinC) {
+          if ((p !== digerIdx || P === 1) && dAcc.distFirstVoteCounts[dOff + p] > bestWinC) {
             bestWinC = dAcc.distFirstVoteCounts[dOff + p];
             bestWinP = p;
           }
@@ -838,11 +846,11 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
           const bOff = gIdx * B;
           allianceFirstVoteProb = new Array(B);
           allianceBlockStats = new Array(B);
-          let bestWinB = 0;
+          let bestWinB = fallbackB;
           let bestWinBC = -1;
           for (let b = 0; b < B; b++) {
             allianceFirstVoteProb[b] = pct(bdAcc.distFirstVoteCounts[bOff + b]);
-            if (bdAcc.distFirstVoteCounts[bOff + b] > bestWinBC) {
+            if ((b !== soloDigerBIdx || B === 1) && bdAcc.distFirstVoteCounts[bOff + b] > bestWinBC) {
               bestWinBC = bdAcc.distFirstVoteCounts[bOff + b];
               bestWinB = b;
             }

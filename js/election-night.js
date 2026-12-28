@@ -15,6 +15,23 @@ const EN_BROADCAST_CHAOS_COEFF = 0.14; // Arka plan belirsizlik / kaos katsayıs
 let enBroadcastSeq = 0;
 const EN_BASE_PARTIES_FALLBACK = typeof PARTIES !== 'undefined' ? PARTIES : [];
 
+function enIsDigerId(id) {
+  return id === 'diger' || id === 'solo_diger';
+}
+
+function enDigerLastCmpById(aId, bId) {
+  return (enIsDigerId(aId) ? 1 : 0) - (enIsDigerId(bId) ? 1 : 0);
+}
+
+function enPickNonDiger(list) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (item && !enIsDigerId(item.id)) return item;
+  }
+  return list[0] || null;
+}
+
 const EN_GEO_REGIONS = [
   { id: 'Marmara', short: 'Marmara', color: '#38bdf8' },
   { id: 'Ege', short: 'Ege', color: '#60a5fa' },
@@ -1024,7 +1041,7 @@ class EnDistMvResult {
         base: effBase[p.id] || 0,
         diff: (simVotes[p.id] || 0) - (effBase[p.id] || 0),
       }))
-      .sort((a, b) => b.val - a.val);
+      .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.val - a.val);
     this._ranked = arr;
     return arr;
   }
@@ -1256,7 +1273,11 @@ function buildElectionNightBroadcast(options = {}) {
         region: prov.region || 'Marmara',
         votes,
         mvEffBase: { ...effBase },
-        mvBaseWinnerId: dr?.baseWinnerId || pRes?.baseWinnerId || activePartyIds[0],
+        mvBaseWinnerId: (dr?.baseWinnerId && !enIsDigerId(dr.baseWinnerId))
+          ? dr.baseWinnerId
+          : (pRes?.baseWinnerId && !enIsDigerId(pRes.baseWinnerId))
+            ? pRes.baseWinnerId
+            : (activePartyIds.find((pid) => !enIsDigerId(pid)) || activePartyIds[0]),
       };
       districts.push(item);
       distById[item.id] = item;
@@ -1308,9 +1329,12 @@ function buildElectionNightBroadcast(options = {}) {
   }
   const activeWaveRegions = Object.keys(effWaveByRegion);
   const activeShockRegions = Object.keys(effShockByRegion);
-  const rawShockParty = options.regionalShockPartyId || enState.regionalShockPartyId || activePartyIds[0] || 'chp';
+  const nonDigerSimIds = simPartyIds.filter((pid) => !enIsDigerId(pid));
+  const rawShockParty = options.regionalShockPartyId || enState.regionalShockPartyId || nonDigerSimIds[0] || activePartyIds[0] || 'chp';
   const mappedShockParty = njlPartnerMap[rawShockParty] || rawShockParty;
-  const effShockPartyId = simPartyIds.includes(mappedShockParty) ? mappedShockParty : (simPartyIds[0] || null);
+  const effShockPartyId = (simPartyIds.includes(mappedShockParty) && (nonDigerSimIds.length === 0 || !enIsDigerId(mappedShockParty)))
+    ? mappedShockParty
+    : (nonDigerSimIds[0] || simPartyIds[0] || null);
 
   if (hasMv || activeMvBiasIds.length > 0 || activeMvEarlyIds.length > 0 || activeShockRegions.length > 0) {
     reconcileDistrictTargetsToUnits(districts, mvTargetsByDist, units, mvUnitTargets, simPartyIds);
@@ -2734,7 +2758,7 @@ function computeEnLiveProjection(bc, frame) {
           };
         })
         .filter(Boolean)
-        .sort((a, b) => b.projSeats - a.projSeats || b.projPct - a.projPct);
+        .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.projSeats - a.projSeats || b.projPct - a.projPct);
     };
 
     const buildAllianceProjItems = (seatMapByPid, basePartyItems) => {
@@ -2789,7 +2813,7 @@ function computeEnLiveProjection(bc, frame) {
         if (coveredAll.has(pi.id)) continue;
         out.push({ ...pi, id: `solo_${pi.id}` });
       }
-      out.sort((a, b) => b.projSeats - a.projSeats || b.projPct - a.projPct);
+      out.sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.projSeats - a.projSeats || b.projPct - a.projPct);
       return out;
     };
 
@@ -2798,7 +2822,8 @@ function computeEnLiveProjection(bc, frame) {
     const rawPartyItems = buildPartyProjItems(sweepRawSeatsByPid, false);
     const rawAllianceItems = buildAllianceProjItems(sweepRawSeatsByPid, rawPartyItems);
 
-    const topTwo = partyItems.slice(0, 2);
+    const nonDigerPartyItems = partyItems.filter((it) => !enIsDigerId(it.id));
+    const topTwo = (nonDigerPartyItems.length > 0 ? nonDigerPartyItems : partyItems).slice(0, 2);
     const avgHalfWidth = topTwo.length > 0
       ? topTwo.reduce((acc, it) => acc + Math.max(0, (it.pctHigh - it.pctLow) * 0.5), 0) / topTwo.length
       : 0;
@@ -2815,8 +2840,8 @@ function computeEnLiveProjection(bc, frame) {
       rawAllianceItems,
       uncertaintyHalfPct: avgHalfWidth,
       uncertaintyHalfSeats: Math.round(avgSeatHalf),
-      leaderMajorityProb: partyItems[0]?.majorityProb || 0,
-      allianceLeaderMajorityProb: allianceItems[0]?.majorityProb || 0,
+      leaderMajorityProb: enPickNonDiger(partyItems)?.majorityProb || 0,
+      allianceLeaderMajorityProb: enPickNonDiger(allianceItems)?.majorityProb || 0,
     };
   }
 
@@ -3146,14 +3171,18 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
         const effO = o >= 1 - 1e-9 ? 1 : o;
         evalDistrictShareToArray(mvCumByIdx[i], simK, effO, scratchMvArr);
         const simVotes = {};
-        let bestId = simPartyIds[0] || activePartyIds[0];
+        let bestId = null;
         let bestVal = -1;
+        let fallbackId = simPartyIds[0] || activePartyIds[0];
+        let fallbackVal = -1;
         for (let k = 0; k < simK; k++) {
           const pid = simPartyIds[k];
           const val = scratchMvArr[k];
           simVotes[pid] = val;
-          if (val > bestVal) { bestVal = val; bestId = pid; }
+          if (val > fallbackVal) { fallbackVal = val; fallbackId = pid; }
+          if (!enIsDigerId(pid) && val > bestVal) { bestVal = val; bestId = pid; }
         }
+        if (!bestId) bestId = fallbackId;
         for (let j = 0; j < njlPairs.length; j++) simVotes[njlPairs[j]] = 0;
         const res = new EnDistMvResult(
           effO,
@@ -3162,7 +3191,7 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
           dMeta.mvEffBase,
           bestId,
           dMeta.mvBaseWinnerId,
-          Boolean(bestId && bestId !== dMeta.mvBaseWinnerId),
+          Boolean(bestId && !enIsDigerId(bestId) && dMeta.mvBaseWinnerId && !enIsDigerId(dMeta.mvBaseWinnerId) && bestId !== dMeta.mvBaseWinnerId),
           parties,
         );
         if (effO === 1 && broadcast.fullMvDistCache) broadcast.fullMvDistCache[i] = res;
@@ -3409,7 +3438,10 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
         }
       }
       const effBase = broadcast.sim.provinceResults?.[prov.id]?.effBase || {};
-      const baseWinnerId = broadcast.sim.provinceResults?.[prov.id]?.baseWinnerId || activePartyIds[0];
+      const rawBaseW = broadcast.sim.provinceResults?.[prov.id]?.baseWinnerId;
+      const baseWinnerId = (rawBaseW && !enIsDigerId(rawBaseW))
+        ? rawBaseW
+        : (activePartyIds.find((pid) => !enIsDigerId(pid)) || activePartyIds[0]);
       const ranked = parties
         .map((p) => ({
           id: p.id,
@@ -3419,13 +3451,15 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
           seats: pSeats[p.id] || 0,
           rawSeats: pSeatsRaw[p.id] || 0,
         }))
-        .sort((a, b) => b.val - a.val);
+        .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.val - a.val);
       const openPct = meta.totalMvVotes > 0 ? (pOpenV / meta.totalMvVotes) * 100 : 0;
-      const winnerId = pOpenV > 1e-9 ? (ranked[0]?.id || activePartyIds[0]) : null;
-      const flipped = Boolean(winnerId && winnerId !== baseWinnerId);
+      const winnerId = pOpenV > 1e-9 ? (enPickNonDiger(ranked)?.id || activePartyIds[0]) : null;
+      const flipped = Boolean(winnerId && !enIsDigerId(winnerId) && baseWinnerId && !enIsDigerId(baseWinnerId) && winnerId !== baseWinnerId);
       if (pOpenV > 1e-9) {
         openProvincesCount += 1;
-        provinceWinnersCount[winnerId] = (provinceWinnersCount[winnerId] || 0) + 1;
+        if (winnerId && !enIsDigerId(winnerId)) {
+          provinceWinnersCount[winnerId] = (provinceWinnersCount[winnerId] || 0) + 1;
+        }
         if (flipped) flippedProvincesCount += 1;
       }
       provinceResults[prov.id] = {
@@ -3479,7 +3513,7 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
           passed: p.id !== 'diger' && (!thresholdEnabled || pct >= thresholdPct || Boolean(entityCtx.thresholdIgnored)),
         });
       }
-      out.sort((a, b) => b.seats - a.seats || b.pct - a.pct);
+      out.sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.seats - a.seats || b.pct - a.pct);
       return out;
     };
 
@@ -3499,7 +3533,7 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
         };
       })
       .filter((x) => !x.isNjlPartner || (includePassiveWithSeats && x.seats > 0))
-      .sort((a, b) => b.seats - a.seats || b.pct - a.pct);
+      .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.seats - a.seats || b.pct - a.pct);
 
     const allianceBoard = buildAllBoard(seatsTotal);
     const rawAllianceBoard = buildAllBoard(rawSeatsTotal);
@@ -3705,13 +3739,13 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
           diff: (mvSimVotes[p.id] || 0) - (mvBaseVotes[p.id] || 0),
           seats: seatsByParty[p.id] || 0,
         }))
-        .sort((a, b) => b.val - a.val || b.seats - a.seats);
-      mvWinnerId = mvRanked[0]?.id || null;
+        .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.val - a.val || b.seats - a.seats);
+      mvWinnerId = enPickNonDiger(mvRanked)?.id || null;
       const baseSorted = eligibleParties
         .map((p) => ({ id: p.id, baseVal: mvBaseVotes[p.id] || 0 }))
-        .sort((a, b) => b.baseVal - a.baseVal);
-      mvBaseWinnerId = baseSorted[0]?.id || null;
-      mvFlipped = Boolean(mvWinnerId && mvBaseWinnerId && mvWinnerId !== mvBaseWinnerId);
+        .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.baseVal - a.baseVal);
+      mvBaseWinnerId = enPickNonDiger(baseSorted)?.id || null;
+      mvFlipped = Boolean(mvWinnerId && !enIsDigerId(mvWinnerId) && mvBaseWinnerId && !enIsDigerId(mvBaseWinnerId) && mvWinnerId !== mvBaseWinnerId);
     }
     let cbRanked = [];
     if (cbFrame && openedVotes > 1e-9) {
@@ -3719,8 +3753,8 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
         .map((c) => ({ id: c.id, name: c.name, color: c.color, val: cbVoteSums[c.id] || 0 }))
         .sort((a, b) => b.val - a.val);
     }
-    const mvSeatTop = Object.entries(seatsByParty).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1])[0];
-    const rawMvSeatTop = Object.entries(rawSeatsByParty).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1])[0];
+    const mvSeatTop = Object.entries(seatsByParty).filter(([pid, s]) => s > 0 && !enIsDigerId(pid)).sort((a, b) => b[1] - a[1])[0];
+    const rawMvSeatTop = Object.entries(rawSeatsByParty).filter(([pid, s]) => s > 0 && !enIsDigerId(pid)).sort((a, b) => b[1] - a[1])[0];
     const rawMvRanked = mvRanked.map((it) => ({ ...it, seats: rawSeatsByParty[it.id] || 0 }));
     if (mvFrame && openedVotes > 1e-9) {
       const seenRankIds = new Set(mvRanked.map((it) => it.id));
@@ -3737,9 +3771,11 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
           isNjlPartner: Boolean(broadcast.njlPartnerMap[p.id]),
         });
       }
-      mvRanked.sort((a, b) => b.val - a.val || b.seats - a.seats);
+      mvRanked.sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.val - a.val || b.seats - a.seats);
+      mvWinnerId = enPickNonDiger(mvRanked)?.id || mvWinnerId;
     }
 
+    const mvNonDigerList = mvRanked.filter((x) => !enIsDigerId(x.id));
     regionResults[r.id] = {
       id: r.id,
       short: r.short,
@@ -3749,8 +3785,8 @@ function evaluateBroadcastFrame(broadcast, frameIdx, continuousU = null) {
       openedVotes,
       totalVotes,
       totalSeats: rm.totalSeats,
-      leader: mvFrame ? (mvRanked[0] || null) : (cbRanked[0] || null),
-      runnerUp: mvFrame ? (mvRanked[1] || null) : (cbRanked[1] || null),
+      leader: mvFrame ? (mvNonDigerList[0] || mvRanked[0] || null) : (cbRanked[0] || null),
+      runnerUp: mvFrame ? (mvNonDigerList[1] || mvRanked[1] || null) : (cbRanked[1] || null),
       mvRanked,
       rawMvRanked,
       cbRanked,
@@ -3828,7 +3864,7 @@ function computeBroadcastMilestones(broadcast) {
       }
     }
     if (fr.mv) {
-      const top = fr.mv.partyBoard[0];
+      const top = enPickNonDiger(fr.mv.partyBoard);
       if (top && prevLeaderMv && top.id !== prevLeaderMv) {
         milestones.push({ frameIdx: f, clock: fr.clock, provId: null, text: `TBMM yarışında ${top.party.short} öne geçti (%${enFmtPct(top.pct, 1)})` });
       }
@@ -3838,12 +3874,14 @@ function computeBroadcastMilestones(broadcast) {
         const pr = fr.mv.provinceResults[pid];
         if (pr && pr.openPct >= 50 && !seenProvFinish.has(`50_${pid}`)) {
           seenProvFinish.add(`50_${pid}`);
-          const w = pr.winnerId ? broadcast.partyById[pr.winnerId] : null;
+          const topP = enPickNonDiger(pr.ranked);
+          const wId = (pr.winnerId && !enIsDigerId(pr.winnerId)) ? pr.winnerId : topP?.id;
+          const w = wId ? broadcast.partyById[wId] : null;
           milestones.push({
             frameIdx: f,
             clock: fr.clock,
             provId: pid,
-            text: `${pr.province.name}'da sandıkların %50'si açıldı · Önde: ${w ? w.short : '—'} (%${enFmtPct(pr.ranked[0]?.val || 0, 1)})`,
+            text: `${pr.province.name}'da sandıkların %50'si açıldı · Önde: ${w ? w.short : '—'} (%${enFmtPct(topP?.val || 0, 1)})`,
           });
         }
       }
@@ -4394,12 +4432,14 @@ function enGetWinnerTopPct(res, isRegion = false, isMv = true) {
   if (!res) return null;
   if (isRegion) {
     const rArr = isMv ? res.mvRanked : res.cbRanked;
-    const v = Number(rArr?.[0]?.val ?? res.leader?.val);
+    const topItem = isMv ? enPickNonDiger(rArr) : rArr?.[0];
+    const fallbackLeader = isMv && enIsDigerId(res.leader?.id) ? null : res.leader;
+    const v = Number(topItem?.val ?? fallbackLeader?.val);
     return Number.isFinite(v) ? v : null;
   }
-  const top0 = res.ranked?.[0];
+  const top0 = isMv ? enPickNonDiger(res.ranked) : res.ranked?.[0];
   if (top0 && Number.isFinite(Number(top0.val))) return Number(top0.val);
-  if (res.winnerId && res.simVotes && Number.isFinite(Number(res.simVotes[res.winnerId]))) {
+  if (res.winnerId && !(isMv && enIsDigerId(res.winnerId)) && res.simVotes && Number.isFinite(Number(res.simVotes[res.winnerId]))) {
     return Number(res.simVotes[res.winnerId]);
   }
   return null;
@@ -4434,6 +4474,7 @@ function enComputeWinnerIntensityStats(bc, frame, isMv, useRegStats, isDistrictL
 
   const visit = (val, winnerId, label) => {
     if (!Number.isFinite(val)) return;
+    if (isMv && enIsDigerId(winnerId)) return;
     totalCount += 1;
     if (val < minVal) {
       minVal = val;
@@ -4460,7 +4501,8 @@ function enComputeWinnerIntensityStats(bc, frame, isMv, useRegStats, isDistrictL
       const rr = frame.regionResults[reg.id];
       if (!rr || rr.openedVotes <= 1e-9) continue;
       const rArr = isMv ? rr.mvRanked : rr.cbRanked;
-      const wId = rArr?.[0]?.id || rr.leader?.id || null;
+      const topItem = isMv ? enPickNonDiger(rArr) : rArr?.[0];
+      const wId = topItem?.id || (!(isMv && enIsDigerId(rr.leader?.id)) ? rr.leader?.id : null) || null;
       visit(enGetWinnerTopPct(rr, true, isMv), wId, reg.short || reg.id);
     }
   } else if (isDistrictLevel && data.distResults && bc.districts) {
@@ -4963,8 +5005,12 @@ function enPaintMap(kind, frame) {
   let mvFocusAllBlock = null;
 
   if (isMv) {
+    const nonDigerSimIds = bc.simPartyIds.filter((p) => !enIsDigerId(p));
+    const fallbackPartyId = nonDigerSimIds[0] || bc.simPartyIds[0];
     if (mvMode === 'party') {
-      const pid = bc.partyById[enState.mvMapPartyId] ? enState.mvMapPartyId : bc.simPartyIds[0];
+      const pid = (bc.partyById[enState.mvMapPartyId] && (nonDigerSimIds.length === 0 || !enIsDigerId(enState.mvMapPartyId)))
+        ? enState.mvMapPartyId
+        : fallbackPartyId;
       enState.mvMapPartyId = pid;
       let mn = Infinity, mx = -Infinity;
       if (useRegStats) {
@@ -5000,7 +5046,9 @@ function enPaintMap(kind, frame) {
       scale.autoMaxVal = resScale.autoMaxVal;
       scale.isCustom = resScale.isCustom;
     } else if (mvMode === 'partyDelta') {
-      const pid = bc.partyById[enState.mvMapPartyId] ? enState.mvMapPartyId : bc.simPartyIds[0];
+      const pid = (bc.partyById[enState.mvMapPartyId] && (nonDigerSimIds.length === 0 || !enIsDigerId(enState.mvMapPartyId)))
+        ? enState.mvMapPartyId
+        : fallbackPartyId;
       enState.mvMapPartyId = pid;
       let mn = Infinity, mx = -Infinity;
       if (useRegStats) {
@@ -5044,7 +5092,8 @@ function enPaintMap(kind, frame) {
         if (!cov.has(p.id)) blocks.push({ id: `solo_${p.id}`, name: p.short, color: p.color, members: [p.id] });
       }
       mvAllianceCtx = { blocks, blockById: Object.fromEntries(blocks.map((b) => [b.id, b])) };
-      mvFocusAllBlock = mvAllianceCtx.blockById[enState.mvMapAllianceFocusId] || null;
+      if (enIsDigerId(enState.mvMapAllianceFocusId)) enState.mvMapAllianceFocusId = 'all';
+      mvFocusAllBlock = !enIsDigerId(enState.mvMapAllianceFocusId) ? (mvAllianceCtx.blockById[enState.mvMapAllianceFocusId] || null) : null;
       if (mvFocusAllBlock) {
         let mn = Infinity, mx = -Infinity;
         if (useRegStats) {
@@ -5128,6 +5177,7 @@ function enPaintMap(kind, frame) {
       }
       let best = null, bestV = -1;
       for (const b of mvAllianceCtx.blocks) {
+        if (enIsDigerId(b.id)) continue;
         const v = b.members.reduce((a, m) => a + (r.simVotes[m] || 0), 0);
         if (v > bestV) { bestV = v; best = b; }
       }
@@ -5265,6 +5315,7 @@ function enPaintMap(kind, frame) {
               } else {
                 let best = null, bestV = -1;
                 for (const b of mvAllianceCtx.blocks) {
+                  if (enIsDigerId(b.id)) continue;
                   const v = b.members.reduce((a, m) => a + (rr.mvSimVotes?.[m] || 0), 0);
                   if (v > bestV) { bestV = v; best = b; }
                 }
@@ -5274,7 +5325,7 @@ function enPaintMap(kind, frame) {
               fill = '#334155';
               op = '0.78';
             } else {
-              const leadId = rr.mvRanked?.[0]?.id || rr.leader?.id;
+              const leadId = enPickNonDiger(rr.mvRanked)?.id || (!(enIsDigerId(rr.leader?.id)) ? rr.leader?.id : null);
               if (isWinnerIntensity && winnerIntensityStats) {
                 const topPct = enGetWinnerTopPct(rr, true, true);
                 fill = Number.isFinite(topPct) ? winnerIntensityStats.colorFor(leadId, topPct) : '#64748b';
@@ -5383,16 +5434,17 @@ function enPaintMap(kind, frame) {
                 } else {
                   let best = null, bestV = -1;
                   for (const b of mvAllianceCtx.blocks) {
+                    if (enIsDigerId(b.id)) continue;
                     const v = b.members.reduce((a, m) => a + (rr.mvSimVotes?.[m] || 0), 0);
                     if (v > bestV) { bestV = v; best = b; }
                   }
                   subTxt = best ? `${best.name} %${enFmtPct(bestV, 1)}` : `%${enFmtPct(rr.openPct, 0)}`;
                 }
               } else if (mvMode === 'flipped') {
-                const lead = rr.mvRanked?.[0] || rr.leader;
+                const lead = enPickNonDiger(rr.mvRanked) || (!(enIsDigerId(rr.leader?.id)) ? rr.leader : null);
                 subTxt = rr.mvFlipped && lead ? `${lead.short || lead.name} ⇄ %${enFmtPct(lead.val, 1)}` : 'Değişmedi';
               } else {
-                const lead = rr.mvRanked?.[0] || rr.leader;
+                const lead = enPickNonDiger(rr.mvRanked) || (!(enIsDigerId(rr.leader?.id)) ? rr.leader : null);
                 const lNm = lead ? (lead.short || lead.name) : '';
                 subTxt = lead ? `${lNm} %${enFmtPct(lead.val, 1)}` : `%${enFmtPct(rr.openPct, 0)}`;
               }
@@ -5575,7 +5627,7 @@ function enPaintMap(kind, frame) {
                   .sort((a, b) => {
                     const sa = a.members.reduce((acc, m) => acc + (effRSeats[m] || 0), 0);
                     const sb = b.members.reduce((acc, m) => acc + (effRSeats[m] || 0), 0);
-                    return sb - sa;
+                    return enDigerLastCmpById(a.id, b.id) || sb - sa;
                   });
             for (const blk of blocksToShow) {
               let s1 = 0;
@@ -5590,7 +5642,7 @@ function enPaintMap(kind, frame) {
           } else {
             const pidList = isPartyDotMode
               ? [enState.mvMapPartyId]
-              : Object.keys(effRSeats).filter((k) => effRSeats[k] > 0).sort((a, b) => effRSeats[b] - effRSeats[a]);
+              : Object.keys(effRSeats).filter((k) => effRSeats[k] > 0).sort((a, b) => enDigerLastCmpById(a, b) || effRSeats[b] - effRSeats[a]);
             for (const pid of pidList) {
               const col = bc.partyById[pid]?.color || '#94a3b8';
               const s1 = r.stage1Seats ? (r.stage1Seats[pid] || 0) : (effRSeats[pid] || 0);
@@ -5878,7 +5930,9 @@ function enRenderMapRegionLegend(legEl, kind, bc, frame, embargoActive) {
     }
 
     const effRegRanked = isMv ? enGetEffectiveRegionMvRanked(rr, bc) : rr.cbRanked;
-    const leadObj = effRegRanked?.[0] || rr.leader;
+    const leadObj = isMv
+      ? (enPickNonDiger(effRegRanked) || (!(enIsDigerId(rr.leader?.id)) ? rr.leader : null))
+      : (effRegRanked?.[0] || rr.leader);
     const lName = leadObj ? (leadObj.short || leadObj.name) : '—';
     const lCol = leadObj?.color || '#64748b';
     const lVal = leadObj ? `%${enFmtPct(leadObj.val, 1)}` : '—';
@@ -5947,7 +6001,11 @@ function enShowGeoRegionTooltip(event, kind, regionName) {
   } else if (!embargoActive && rr.openedVotes > 1e-9) {
     if (isMv) {
       if (activeMode === 'party' || activeMode === 'partyDelta') {
-        const pid = bc.partyById[enState.mvMapPartyId] ? enState.mvMapPartyId : bc.simPartyIds[0];
+        const nonDigerSimIds = bc.simPartyIds.filter((p) => !enIsDigerId(p));
+        const fallbackPid = nonDigerSimIds[0] || bc.simPartyIds[0];
+        const pid = (bc.partyById[enState.mvMapPartyId] && (nonDigerSimIds.length === 0 || !enIsDigerId(enState.mvMapPartyId)))
+          ? enState.mvMapPartyId
+          : fallbackPid;
         const pObj = bc.partyById[pid];
         const v = rr.mvSimVotes?.[pid] || 0;
         const dv = v - (rr.mvBaseVotes?.[pid] || 0);
@@ -9174,10 +9232,15 @@ function renderElectionNightFrame() {
       const showPartySel = enState.mvMapMode === 'party' || enState.mvMapMode === 'partyDelta';
       pSel.classList.toggle('hidden', !showPartySel);
       if (showPartySel) {
-        const pSig = `${bc.id}:${bc.simParties.length}`;
+        const nonDigerSimParties = bc.simParties.filter((p) => !enIsDigerId(p.id));
+        const selParties = nonDigerSimParties.length > 0 ? nonDigerSimParties : bc.simParties;
+        if (nonDigerSimParties.length > 0 && enIsDigerId(enState.mvMapPartyId)) {
+          enState.mvMapPartyId = selParties[0].id;
+        }
+        const pSig = `${bc.id}:${selParties.length}`;
         if (pSel.__optsSig !== pSig) {
           pSel.__optsSig = pSig;
-          pSel.innerHTML = bc.simParties.map((p) => `<option value="${p.id}">${enEscapeHtml(p.short)}</option>`).join('');
+          pSel.innerHTML = selParties.map((p) => `<option value="${p.id}">${enEscapeHtml(p.short)}</option>`).join('');
         }
         if (pSel.value !== enState.mvMapPartyId) pSel.value = enState.mvMapPartyId;
       }
@@ -9186,11 +9249,13 @@ function renderElectionNightFrame() {
     if (aSel) {
       aSel.classList.toggle('hidden', enState.mvMapMode !== 'alliance');
       if (enState.mvMapMode === 'alliance' && frame.mv) {
-        const aSig = `${bc.id}:${frame.mv.allianceBoard.map((b) => b.id).join(',')}`;
+        const selBlocks = frame.mv.allianceBoard.filter((b) => !enIsDigerId(b.id));
+        if (enIsDigerId(enState.mvMapAllianceFocusId)) enState.mvMapAllianceFocusId = 'all';
+        const aSig = `${bc.id}:${selBlocks.map((b) => b.id).join(',')}`;
         if (aSel.__optsSig !== aSig) {
           aSel.__optsSig = aSig;
           const opts = ['<option value="all">Kazanan İttifak / Blok</option>']
-            .concat(frame.mv.allianceBoard.map((b) => `<option value="${b.id}">${enEscapeHtml(b.name)}</option>`));
+            .concat(selBlocks.map((b) => `<option value="${b.id}">${enEscapeHtml(b.name)}</option>`));
           aSel.innerHTML = opts.join('');
         }
         if (aSel.value !== enState.mvMapAllianceFocusId) aSel.value = enState.mvMapAllianceFocusId;
@@ -9526,8 +9591,8 @@ function enGetBroadcastFinalTruth(bc) {
   let mvTruth = null;
   if (bc.hasMv && finalFr.mv) {
     const buildMvTruth = (pBoard, aBoard) => {
-      const pLeader = pBoard[0] || null;
-      const aLeader = aBoard[0] || null;
+      const pLeader = enPickNonDiger(pBoard) || pBoard[0] || null;
+      const aLeader = enPickNonDiger(aBoard) || aBoard[0] || null;
       return {
         party: {
           leaderId: pLeader ? pLeader.id : null,
@@ -9584,7 +9649,7 @@ function computeEnRaceCall(bc, frame, proj) {
     const mvOpenPct = Number(frame.mv?.nationalOpenPct ?? openPct);
     const useAll = enState.boardTab === 'alliance';
     const items = enGetEffectiveProjItems(mvP, useAll, bc);
-    const leader = items[0];
+    const leader = enPickNonDiger(items) || items[0];
     const tBranch = enIsJointListMerged(bc) ? (truth?.mv?.merged || truth?.mv) : (truth?.mv?.separate || truth?.mv);
     const finalMv = useAll ? tBranch?.alliance : tBranch?.party;
     if (leader && mvOpenPct > 1e-5) {
@@ -9805,7 +9870,7 @@ function renderEnProjectionCard(bc, frame, embargo, proj, raceCall = null) {
     const useAll = enState.boardTab === 'alliance';
     const items = enGetEffectiveProjItems(mvP, useAll, bc);
     const shown = items.filter((it, idx) => idx < 5 || it.projSeats > 0).slice(0, 6);
-    const leader = shown[0];
+    const leader = enPickNonDiger(shown) || shown[0];
     const headEl = document.getElementById('enProjMvHeadStat');
     if (headEl) {
       if (!leader) {
@@ -10024,7 +10089,7 @@ function renderEnTvChyron(bc, frame, embargo, proj, raceCall = null) {
   if (latestM?.text) parts.push(latestM.text);
   if (proj?.mv) {
     const mvList = enState.boardTab === 'alliance' ? proj.mv.allianceItems : proj.mv.partyItems;
-    const l = mvList?.[0];
+    const l = enPickNonDiger(mvList) || mvList?.[0];
     if (l) {
       parts.push(`TBMM Projeksiyon: ${l.name} ${l.projSeats} MV (301+: ${enFmtProjProb(l.majorityProb)})`);
     }
@@ -10122,24 +10187,26 @@ function enEvalAllianceBlocks(simVotes, baseVotes, seatsObj, blocks) {
         seats,
       };
     })
-    .sort((a, b) => b.val - a.val);
+    .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.val - a.val);
 
   let baseWinner = null;
   let bestBase = -1;
   if (baseVotes) {
     for (let i = 0; i < ranked.length; i++) {
+      if (enIsDigerId(ranked[i].id)) continue;
       if (ranked[i].base > bestBase) {
         bestBase = ranked[i].base;
         baseWinner = ranked[i];
       }
     }
+    if (!baseWinner) baseWinner = ranked[0] || null;
   }
-  const winner = ranked[0] || null;
+  const winner = enPickNonDiger(ranked);
   return {
     ranked,
     winner,
     baseWinner,
-    flipped: Boolean(winner && baseWinner && winner.id !== baseWinner.id),
+    flipped: Boolean(winner && !enIsDigerId(winner.id) && baseWinner && !enIsDigerId(baseWinner.id) && winner.id !== baseWinner.id),
   };
 }
 
@@ -10380,7 +10447,7 @@ function renderEnInspectorPanel(bc, frame) {
             seats: effNatSeats[p.id] || 0,
             title: '',
           }))
-          .sort((a, b) => b.val - a.val || b.seats - a.seats);
+          .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.val - a.val || b.seats - a.seats);
       }
     }
     if (bc.hasCb && frame.cb) {
@@ -10394,8 +10461,9 @@ function renderEnInspectorPanel(bc, frame) {
 
     let scopeCallHtml = '';
     if (!embargo.active && openPct > 1e-5) {
-      if (bc.hasMv && mvRows[0]) {
-        scopeCallHtml = `<div class="rounded-lg bg-sky-500/10 border border-sky-500/30 px-2.5 py-1 text-[10.5px] font-bold text-sky-200">✓ Türkiye Geneli 1. ${isAllMode ? 'İttifak' : 'Parti'}: ${enEscapeHtml(mvRows[0].name)} (%${enFmtPct(mvRows[0].val, 2)})</div>`;
+      const topMvRow = enPickNonDiger(mvRows) || mvRows[0];
+      if (bc.hasMv && topMvRow) {
+        scopeCallHtml = `<div class="rounded-lg bg-sky-500/10 border border-sky-500/30 px-2.5 py-1 text-[10.5px] font-bold text-sky-200">✓ Türkiye Geneli 1. ${isAllMode ? 'İttifak' : 'Parti'}: ${enEscapeHtml(topMvRow.name)} (%${enFmtPct(topMvRow.val, 2)})</div>`;
       } else if (bc.hasCb && cbRows[0]) {
         scopeCallHtml = `<div class="rounded-lg bg-violet-500/10 border border-violet-500/30 px-2.5 py-1 text-[10.5px] font-bold text-violet-200">✓ Türkiye Geneli 1. Aday: ${enEscapeHtml(cbRows[0].name)} (%${enFmtPct(cbRows[0].val, 2)})</div>`;
       }
@@ -10586,7 +10654,7 @@ function renderEnInspectorPanel(bc, frame) {
           seats: effUSeats[p.id] || 0,
           title: '',
         }))
-        .sort((a, b) => b.val - a.val);
+        .sort((a, b) => enDigerLastCmpById(a.id, b.id) || b.val - a.val);
     }
   } else {
     if (bc.hasMv && frame.mv) {
@@ -11003,16 +11071,21 @@ function renderElectionNightTableOnly(frameInput = null, forceRender = false) {
       let w1Val = 0;
       if (isOpened) {
         if (isAllMode && allEv) {
-          const b0 = allEv.ranked[0];
-          const b1 = allEv.ranked[1];
+          const nonDigerB = allEv.ranked.filter((x) => !enIsDigerId(x.id));
+          const listB = nonDigerB.length > 0 ? nonDigerB : allEv.ranked;
+          const b0 = listB[0];
+          const b1 = listB[1];
           w0Name = b0?.block?.short || '—';
           w0Col = b0?.block?.color || '#94a3b8';
           w0Val = b0?.val || 0;
           w1Name = b1?.block?.short || '—';
           w1Val = b1?.val || 0;
         } else {
-          const r0 = r.ranked?.[0];
-          const r1 = r.ranked?.[1];
+          const baseRanked = r.ranked || [];
+          const listR = isMv ? baseRanked.filter((x) => !enIsDigerId(x.id)) : baseRanked;
+          const effList = listR.length > 0 ? listR : baseRanked;
+          const r0 = effList[0];
+          const r1 = effList[1];
           w0Name = isMv ? (bc.partyById[r0?.id]?.short || '—') : (r0?.cand?.name || '—');
           w0Col = isMv ? (bc.partyById[r0?.id]?.color || '#94a3b8') : (r0?.cand?.color || '#94a3b8');
           w0Val = r0?.val || 0;
@@ -11087,25 +11160,30 @@ function renderElectionNightTableOnly(frameInput = null, forceRender = false) {
     let seatSummary = '—';
     if (isOpened) {
       if (isAllMode && allEv) {
-        const b0 = allEv.ranked[0];
-        const b1 = allEv.ranked[1];
+        const nonDigerB = allEv.ranked.filter((x) => !enIsDigerId(x.id));
+        const listB = nonDigerB.length > 0 ? nonDigerB : allEv.ranked;
+        const b0 = listB[0];
+        const b1 = listB[1];
         w0Name = b0?.block?.short || '—';
         w0Col = b0?.block?.color || '#94a3b8';
         w0Val = b0?.val || 0;
         w1Name = b1?.block?.short || '—';
         w1Val = b1?.val || 0;
-        const seatEntries = allEv.ranked.filter((x) => x.seats > 0).sort((a, b) => b.seats - a.seats || b.val - a.val);
+        const seatEntries = allEv.ranked.filter((x) => x.seats > 0 && !enIsDigerId(x.id)).sort((a, b) => b.seats - a.seats || b.val - a.val);
         seatSummary = seatEntries.length ? seatEntries.map((x) => `${x.block.short}:${x.seats}`).join(' ') : '—';
       } else {
-        const r0 = r.ranked?.[0];
-        const r1 = r.ranked?.[1];
+        const baseRanked = r.ranked || [];
+        const listR = isMv ? baseRanked.filter((x) => !enIsDigerId(x.id)) : baseRanked;
+        const effList = listR.length > 0 ? listR : baseRanked;
+        const r0 = effList[0];
+        const r1 = effList[1];
         w0Name = isMv ? (bc.partyById[r0?.id]?.short || '—') : (r0?.cand?.name || '—');
         w0Col = isMv ? (bc.partyById[r0?.id]?.color || '#94a3b8') : (r0?.cand?.color || '#94a3b8');
         w0Val = r0?.val || 0;
         w1Name = isMv ? (bc.partyById[r1?.id]?.short || '—') : (r1?.cand?.name || '—');
         w1Val = r1?.val || 0;
         if (isMv) {
-          const seatEntries = Object.entries(effRowSeats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+          const seatEntries = Object.entries(effRowSeats).filter(([pid, v]) => v > 0 && !enIsDigerId(pid)).sort((a, b) => b[1] - a[1]);
           seatSummary = seatEntries.length ? seatEntries.map(([pid, v]) => `${bc.partyById[pid]?.short || pid}:${v}`).join(' ') : '—';
         }
       }

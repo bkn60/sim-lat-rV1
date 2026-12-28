@@ -1,5 +1,13 @@
 'use strict';
 
+function mcIsDigerMeta(meta) {
+  return Boolean(meta && (meta.id === 'diger' || meta.id === 'solo_diger'));
+}
+
+function mcDigerLastCmp(a, b) {
+  return (mcIsDigerMeta(a) ? 1 : 0) - (mcIsDigerMeta(b) ? 1 : 0);
+}
+
 /*************************************************************************
  * MONTE CARLO OLASILIK HARİTASI & YAN İSTATİSTİK PANELİ (mc-map.js)
  * - 81 İl & 973 İlçe olasılık katmanları
@@ -598,7 +606,7 @@ function showMcProvinceTooltip(event, provIdx) {
 
   const topWin = pr.firstVoteProb
     .map((prob, pIdx) => ({ p: results.parties[pIdx], prob, st: pr.partyStats[pIdx] }))
-    .filter((x) => x.prob >= 0.1 || x.st.probAtLeast1 >= 0.5)
+    .filter((x) => x.p && !mcIsDigerMeta(x.p) && (x.prob >= 0.1 || x.st.probAtLeast1 >= 0.5))
     .sort((a, b) => b.prob - a.prob || b.st.voteStats.mean - a.st.voteStats.mean)
     .slice(0, 4);
 
@@ -704,7 +712,7 @@ function showMcDistrictTooltip(event, globalIdx) {
 
   const topWin = d.firstVoteProb
     .map((prob, pIdx) => ({ p: results.parties[pIdx], prob, st: d.partyStats[pIdx] }))
-    .filter((x) => x.prob >= 0.1 || x.st.mean >= 3)
+    .filter((x) => x.p && !mcIsDigerMeta(x.p) && (x.prob >= 0.1 || x.st.mean >= 3))
     .sort((a, b) => b.prob - a.prob || b.st.mean - a.st.mean)
     .slice(0, 3);
 
@@ -859,11 +867,11 @@ function renderMcMapSidePanel(results) {
     const selEntities = distEv.stats
       .map((st, eIdx) => ({ meta: distEv.entities[eIdx], st, firstProb: distEv.firstVoteProb[eIdx] || 0 }))
       .filter((x) => x.meta && x.st && x.st.max > 0.05)
-      .sort((a, b) => b.st.mean - a.st.mean);
+      .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || (b.st.mean - a.st.mean));
     const selParties = sel.partyStats
       .map((st, pIdx) => ({ meta: results.parties[pIdx], st, firstProb: sel.firstVoteProb[pIdx] }))
       .filter((x) => x.st.max > 0.05)
-      .sort((a, b) => b.st.mean - a.st.mean);
+      .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || (b.st.mean - a.st.mean));
 
     const provDists = results.districts.filter((d) => d.provIdx === sel.provIdx);
 
@@ -883,7 +891,7 @@ function renderMcMapSidePanel(results) {
         }))
         .sort((a, b) => (b.st?.mean ?? -1) - (a.st?.mean ?? -1) || b.firstProb - a.firstProb);
 
-      const topMvParties = selParties.slice(0, 3);
+      const topMvParties = selParties.filter((x) => !mcIsDigerMeta(x.meta)).slice(0, 3);
 
       panel.innerHTML = `
         <div class="space-y-3">
@@ -1097,7 +1105,7 @@ function renderMcMapSidePanel(results) {
 
       const topMvParties = results.parties
         .slice()
-        .filter((p) => (p.voteStats?.max || 0) > 0.05 || (p.seatStats?.max || 0) > 0)
+        .filter((p) => !mcIsDigerMeta(p) && ((p.voteStats?.max || 0) > 0.05 || (p.seatStats?.max || 0) > 0))
         .sort((a, b) => (b.seatStats?.mean || 0) - (a.seatStats?.mean || 0) || (b.voteStats?.mean || 0) - (a.voteStats?.mean || 0))
         .slice(0, 3);
 
@@ -1188,7 +1196,7 @@ function renderMcMapSidePanel(results) {
         return { meta, st, eIdx };
       })
       .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.seatStats?.max || 0) > 0))
-      .sort((a, b) => (b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0) || (b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0));
+      .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
 
     const natEntitySwitchHtml = typeof renderMcEntityViewSwitch === 'function'
       ? renderMcEntityViewSwitch(true, 'data-mc-side-entity-view')
@@ -1293,7 +1301,7 @@ function renderMcMapSidePanel(results) {
   const selEntities = regEv.stats
     .map((st, eIdx) => ({ meta: regEv.entities[eIdx], st, firstProb: regEv.firstVoteProb[eIdx] || 0 }))
     .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.probAtLeast1 || 0) > 0.05))
-    .sort((a, b) => (b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0));
+    .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
 
   const provPresRow = results.presidential ? results.presidential.provPres[provObj.idx] : null;
   const isZoomedOnThisProv = mcUiState.zoomedProvId === provObj.id && mcUiState.mapLevel === 'province';
@@ -1316,7 +1324,7 @@ function renderMcMapSidePanel(results) {
 
     const topMvParties = provObj.partyStats
       .map((st, pIdx) => ({ meta: results.parties[pIdx], st, firstProb: provObj.firstVoteProb[pIdx] }))
-      .filter((x) => x.st.voteStats.max > 0.05 || x.st.probAtLeast1 > 0.05)
+      .filter((x) => x.meta && !mcIsDigerMeta(x.meta) && (x.st.voteStats.max > 0.05 || x.st.probAtLeast1 > 0.05))
       .sort((a, b) => b.st.voteStats.mean - a.st.voteStats.mean)
       .slice(0, 3);
 
@@ -1809,11 +1817,11 @@ function renderMcMapBottomSection(results) {
     const mvCompare = natStats
       .map((st, eIdx) => ({ meta: natEntities[eIdx], st, eIdx }))
       .filter((x) => x.meta && x.st && ((x.st.seatStats?.mean || 0) >= 0.05 || (x.st.seatStats?.max || 0) > 0))
-      .sort((a, b) => (b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0) || (b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0));
+      .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
     const voteCompare = natStats
       .map((st, eIdx) => ({ meta: natEntities[eIdx], st, eIdx }))
       .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.voteStats?.mean || 0) >= 0.05))
-      .sort((a, b) => (b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0));
+      .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
 
     bottomEl.innerHTML = `
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -2133,7 +2141,7 @@ function renderMcMapBottomSection(results) {
   const mvCompareParties = regEv.stats
     .map((st, eIdx) => ({ meta: mvEntities[eIdx], st }))
     .filter((x) => x.meta && x.st && ((x.st.seatMean || 0) >= 0.01 || (x.st.probAtLeast1 || 0) >= 0.5))
-    .sort((a, b) => (b.st.seatMean || 0) - (a.st.seatMean || 0) || (b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0));
+    .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.seatMean || 0) - (a.st.seatMean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
 
   const distEv = showDist && typeof getMcEntityViewForItem === 'function'
     ? getMcEntityViewForItem(results, distObj, 'district')
@@ -2174,7 +2182,7 @@ function renderMcMapBottomSection(results) {
       firstProb: showDist ? (distEv.firstVoteProb[eIdx] || 0) : (regEv.firstVoteProb[eIdx] || 0),
     }))
     .filter((x) => x.meta && x.vStat && (x.vStat.max > 0.05 || x.vStat.mean >= 0.05 || x.seatProb > 0.05))
-    .sort((a, b) => (b.vStat?.mean ?? -1) - (a.vStat?.mean ?? -1) || b.firstProb - a.firstProb);
+    .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.vStat?.mean ?? -1) - (a.vStat?.mean ?? -1)) || (b.firstProb - a.firstProb));
 
   bottomEl.innerHTML = `
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -2465,12 +2473,16 @@ function updateMcMapPanel(shouldZoom = false) {
     modeSel.value = mcUiState.mapMode;
   }
 
+  const mapSelectableParties = results.parties.filter((p) => !mcIsDigerMeta(p));
+  const mapPartyPool = mapSelectableParties.length > 0 ? mapSelectableParties : results.parties;
+  if (mcUiState.mapPartyIdx >= results.parties.length || mcIsDigerMeta(results.parties[mcUiState.mapPartyIdx])) {
+    mcUiState.mapPartyIdx = mapPartyPool[0]?.idx ?? 0;
+  }
   const partySel = document.getElementById('mcMapPartySel');
   const needPartySel = mcUiState.mapMode === 'partySeat' || mcUiState.mapMode === 'partyVote';
   if (partySel) {
     partySel.classList.toggle('hidden', !needPartySel);
-    if (mcUiState.mapPartyIdx >= results.parties.length) mcUiState.mapPartyIdx = 0;
-    partySel.innerHTML = results.parties
+    partySel.innerHTML = mapPartyPool
       .map((p) => `<option value="${p.idx}" ${p.idx === mcUiState.mapPartyIdx ? 'selected' : ''}>${mcEsc(p.short || p.name)}</option>`)
       .join('');
   }
@@ -2734,7 +2746,11 @@ function updateMcMapPanel(shouldZoom = false) {
         : zoomedPid && hasDists
           ? results.districts.filter((d) => d.provId === zoomedPid)
           : results.provinces;
-      for (const it of items) counts.set(it.topWinnerIdx, (counts.get(it.topWinnerIdx) || 0) + 1);
+      for (const it of items) {
+        if (!mcIsDigerMeta(results.parties[it.topWinnerIdx])) {
+          counts.set(it.topWinnerIdx, (counts.get(it.topWinnerIdx) || 0) + 1);
+        }
+      }
       const topList = [...counts.entries()].sort((a, b) => b[1] - a[1]);
       legendEl.innerHTML = `
         <div class="flex flex-wrap items-center gap-1.5">

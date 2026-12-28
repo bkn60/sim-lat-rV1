@@ -1,5 +1,22 @@
 'use strict';
 
+function mapIsDigerId(id) {
+  return id === 'diger' || id === 'solo_diger';
+}
+
+function mapDigerLastCmpById(aId, bId) {
+  return (mapIsDigerId(aId) ? 1 : 0) - (mapIsDigerId(bId) ? 1 : 0);
+}
+
+function mapPickNonDigerRanked(ranked) {
+  if (!Array.isArray(ranked) || ranked.length === 0) return null;
+  for (let i = 0; i < ranked.length; i++) {
+    const item = ranked[i];
+    if (item && !mapIsDigerId(item.id)) return item;
+  }
+  return ranked[0] || null;
+}
+
 /*************************************************************************
  * 7. TÜRKİYE HARİTASI MOTORU (81 İL, SEÇİLİ İL İLÇELERİ & 973 İLÇE SVG + ZOOM)
  *************************************************************************/
@@ -165,11 +182,11 @@ function computeMainMapWinnerIntensityStats(sim, levelOrIsDist, activeRegionFocu
   let totalCount = 0;
 
   const visit = (res, label) => {
-    const top0 = res?.ranked?.[0];
+    const top0 = mapPickNonDigerRanked(res?.ranked);
     if (!top0) return;
     const val = Number(top0.val);
     if (!Number.isFinite(val)) return;
-    const wId = res.winnerId || top0.id;
+    const wId = (res.winnerId && !mapIsDigerId(res.winnerId)) ? res.winnerId : top0.id;
     totalCount += 1;
     if (val < minVal) {
       minVal = val;
@@ -696,11 +713,13 @@ function computeMainMapRegionStats(sim, presSim = null, isPres = false) {
           seats: seats[pid] || 0,
         };
       })
-      .sort((a, b) => b.val - a.val || b.seats - a.seats);
-    const baseRanked = ranked.slice().sort((a, b) => b.base - a.base);
-    const winnerId = ranked[0]?.id || null;
-    const baseWinnerId = baseRanked[0]?.id || null;
-    const seatSorted = ranked.filter((x) => x.seats > 0).sort((a, b) => b.seats - a.seats || b.val - a.val);
+      .sort((a, b) => mapDigerLastCmpById(a.id, b.id) || b.val - a.val || b.seats - a.seats);
+    const baseRanked = ranked.slice().sort((a, b) => mapDigerLastCmpById(a.id, b.id) || b.base - a.base);
+    const winnerId = mapPickNonDigerRanked(ranked)?.id || null;
+    const baseWinnerId = mapPickNonDigerRanked(baseRanked)?.id || null;
+    const seatSorted = ranked
+      .filter((x) => x.seats > 0 && !mapIsDigerId(x.id))
+      .sort((a, b) => b.seats - a.seats || b.val - a.val);
     const item = {
       id: rName,
       color: regionColors[rName] || '#38bdf8',
@@ -791,11 +810,11 @@ function evaluateRegionAllianceBlocks(simVotes, baseVotes, seatsObj, blocks) {
         seats,
       };
     })
-    .sort((a, b) => b.val - a.val);
+    .sort((a, b) => mapDigerLastCmpById(a.id, b.id) || b.val - a.val);
 
-  const baseRanked = ranked.slice().sort((a, b) => b.base - a.base);
-  const winner = ranked[0] || null;
-  const baseWinner = baseRanked[0] || null;
+  const baseRanked = ranked.slice().sort((a, b) => mapDigerLastCmpById(a.id, b.id) || b.base - a.base);
+  const winner = mapPickNonDigerRanked(ranked);
+  const baseWinner = mapPickNonDigerRanked(baseRanked);
 
   return {
     ranked,
@@ -805,10 +824,18 @@ function evaluateRegionAllianceBlocks(simVotes, baseVotes, seatsObj, blocks) {
   };
 }
 
-function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
+function computeMainMapAllianceStats(
+  sim,
+  levelOrIsDist,
+  focusId = 'all',
+  activeRegionFocus = null,
+  zoomedPid = null,
+  precomputedRegionStats = null
+) {
   const level = normalizeMapLevel(levelOrIsDist);
+  const regFocus = activeRegionFocus && activeRegionFocus !== 'all' ? activeRegionFocus : null;
   const ctx = getActiveAllianceBlocks();
-  const focusBlock = focusId && focusId !== 'all' ? ctx.blockById[focusId] || null : null;
+  const focusBlock = focusId && focusId !== 'all' && !mapIsDigerId(focusId) ? ctx.blockById[focusId] || null : null;
   const effFocusId = focusBlock ? focusBlock.id : 'all';
 
   const winnersCount = Object.fromEntries(ctx.blocks.map((b) => [b.id, 0]));
@@ -820,11 +847,39 @@ function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
   let flippedCount = 0;
   let totalCount = 0;
 
+  let winMinVal = Infinity;
+  let winMaxVal = -Infinity;
+  let winMinLabel = '—';
+  let winMaxLabel = '—';
+  let winMinBlockId = null;
+  let winMaxBlockId = null;
+  let winTotalCount = 0;
+
+  const visitWinIntensity = (ev, label) => {
+    const w = ev?.winner;
+    if (!w || mapIsDigerId(w.id)) return;
+    const val = Number(w.val);
+    if (!Number.isFinite(val)) return;
+    winTotalCount += 1;
+    if (val < winMinVal) {
+      winMinVal = val;
+      winMinLabel = label;
+      winMinBlockId = w.id;
+    }
+    if (val > winMaxVal) {
+      winMaxVal = val;
+      winMaxLabel = label;
+      winMaxBlockId = w.id;
+    }
+  };
+
   if (level === 'district') {
     const demos = sim.districtDemos || {};
     for (const pk of Object.keys(demos)) {
+      const pid = Number(pk);
       const dSim = demos[pk];
-      const provShort = dSim.provName || '';
+      const provShort = dSim.provName || PROVINCE_MAP[pid]?.name || '';
+      const inRegScope = !regFocus || (PROVINCE_MAP[pid]?.region || 'Marmara') === regFocus;
       for (const dist of dSim.districts || []) {
         const res = dSim.districtResults[dist.id];
         if (!res) continue;
@@ -832,6 +887,9 @@ function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
         const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || dist.base, null, ctx.blocks);
         if (ev.winner) winnersCount[ev.winner.id] = (winnersCount[ev.winner.id] || 0) + 1;
         if (ev.flipped) flippedCount += 1;
+        if (!focusBlock && !zoomedPid && inRegScope) {
+          visitWinIntensity(ev, provShort ? `${provShort} · ${dist.name}` : dist.name);
+        }
         if (focusBlock) {
           const val = focusBlock.members.reduce((acc, m) => acc + (res.simVotes[m] || 0), 0);
           if (ev.winner && ev.winner.id === focusBlock.id) firstCount += 1;
@@ -847,12 +905,15 @@ function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
       }
     }
   } else if (level === 'region') {
-    const rStats = computeMainMapRegionStats(sim, null, false);
+    const rStats = precomputedRegionStats || computeMainMapRegionStats(sim, null, false);
     for (const rSt of rStats.list) {
       totalCount += 1;
       const ev = evaluateRegionAllianceBlocks(rSt.simVotes, rSt.baseVotes, rSt.seats, ctx.blocks);
       if (ev.winner) winnersCount[ev.winner.id] = (winnersCount[ev.winner.id] || 0) + 1;
       if (ev.flipped) flippedCount += 1;
+      if (!focusBlock && !zoomedPid && (!regFocus || rSt.id === regFocus)) {
+        visitWinIntensity(ev, rSt.id);
+      }
       if (focusBlock) {
         const val = focusBlock.members.reduce((acc, m) => acc + (rSt.simVotes?.[m] || 0), 0);
         if (ev.winner && ev.winner.id === focusBlock.id) firstCount += 1;
@@ -874,6 +935,9 @@ function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
       const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || prov.base, getEffectiveUnitSeats(res), ctx.blocks);
       if (ev.winner) winnersCount[ev.winner.id] = (winnersCount[ev.winner.id] || 0) + 1;
       if (ev.flipped) flippedCount += 1;
+      if (!focusBlock && !zoomedPid && (!regFocus || (prov.region || 'Marmara') === regFocus)) {
+        visitWinIntensity(ev, prov.name);
+      }
       if (focusBlock) {
         const val = focusBlock.members.reduce((acc, m) => acc + (res.simVotes[m] || 0), 0);
         if (ev.winner && ev.winner.id === focusBlock.id) firstCount += 1;
@@ -889,8 +953,55 @@ function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
     }
   }
 
+  if (!focusBlock && zoomedPid && sim?.districtDemos?.[zoomedPid]) {
+    const dSim = sim.districtDemos[zoomedPid];
+    const provName = dSim.provName || PROVINCE_MAP[zoomedPid]?.name || '';
+    for (const dist of dSim.districts || []) {
+      const res = dSim.districtResults?.[dist.id];
+      if (!res) continue;
+      const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || dist.base, null, ctx.blocks);
+      visitWinIntensity(ev, provName ? `${provName} · ${dist.name}` : dist.name);
+    }
+  }
+
   if (!Number.isFinite(minVal)) minVal = 0;
   if (!Number.isFinite(maxVal)) maxVal = 0;
+
+  let winnerIntensity = null;
+  if (!focusBlock) {
+    if (winTotalCount === 0 || !Number.isFinite(winMinVal) || !Number.isFinite(winMaxVal)) {
+      winMinVal = 0;
+      winMaxVal = 0;
+    }
+    const resolvedWin = resolveIntensityScaleBounds(winMinVal, winMaxVal, getMainMapIntensityScaleConfig(false));
+    const scaleCache = {};
+    const colorFor = (blockId, val) => {
+      const blk = blockId ? ctx.blockById[blockId] : null;
+      const baseColor = blk?.color || '#94a3b8';
+      const cacheKey = blockId || '_default';
+      if (!scaleCache[cacheKey]) {
+        scaleCache[cacheKey] = buildPartyColorScale(baseColor, resolvedWin.minVal, resolvedWin.maxVal, resolvedWin.gamma);
+      }
+      return scaleCache[cacheKey].colorFor(val);
+    };
+    winnerIntensity = {
+      minVal: resolvedWin.minVal,
+      maxVal: resolvedWin.maxVal,
+      autoMinVal: resolvedWin.autoMinVal,
+      autoMaxVal: resolvedWin.autoMaxVal,
+      curve: resolvedWin.curve,
+      gamma: resolvedWin.gamma,
+      isCustom: resolvedWin.isCustom,
+      gradientCss: buildNeutralIntensityGradient(resolvedWin.gamma),
+      minLabel: winMinLabel,
+      maxLabel: winMaxLabel,
+      minBlockId: winMinBlockId,
+      maxBlockId: winMaxBlockId,
+      totalCount: winTotalCount,
+      colorFor,
+      isUniform: resolvedWin.maxVal - resolvedWin.minVal < 0.05,
+    };
+  }
 
   const nationalPct = focusBlock
     ? focusBlock.members.reduce((acc, m) => acc + (sim.weightedNational?.[m] || 0), 0)
@@ -914,6 +1025,7 @@ function computeMainMapAllianceStats(sim, levelOrIsDist, focusId = 'all') {
     firstCount,
     nationalPct,
     totalSeats,
+    winnerIntensity,
   };
 }
 
@@ -1899,8 +2011,13 @@ function updateMapVisualsBase() {
   const activeRegionFocus = isRegionMode && state.mapRegionFocus && state.mapRegionFocus !== 'all' ? state.mapRegionFocus : null;
   const mvRegionStats = isRegionMode ? computeMainMapRegionStats(sim, null, false) : null;
   const statsLevel = isRegionMode && !activeRegionFocus ? 'region' : isDistrictLevel ? 'district' : 'province';
-  const activeList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
-  const activePartyId = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
+  const rawActiveList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+  const nonDigerActive = rawActiveList.filter((p) => !mapIsDigerId(p.id));
+  const activeList = nonDigerActive.length > 0 ? nonDigerActive : rawActiveList;
+  const activePartyId =
+    PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) && !mapIsDigerId(state.mapPartyId)
+      ? state.mapPartyId
+      : activeList[0].id;
   const partyStats = isPartyMode ? computeMainMapPartyStats(sim, activePartyId, statsLevel) : null;
   const mvScaleCfg = getMainMapIntensityScaleConfig(false);
   const partyResolvedScale = isPartyMode
@@ -1915,11 +2032,18 @@ function updateMapVisualsBase() {
     : null;
 
   const allianceStats = isAllianceMode
-    ? computeMainMapAllianceStats(sim, statsLevel, state.mapAllianceFocusId)
+    ? computeMainMapAllianceStats(sim, statsLevel, state.mapAllianceFocusId, activeRegionFocus, zoomedPid, mvRegionStats)
     : null;
   if (isAllianceMode && allianceStats && state.mapAllianceFocusId !== allianceStats.focusId) {
     state.mapAllianceFocusId = allianceStats.focusId;
   }
+  const allianceStyle =
+    state.mapAllianceStyle === 'solid' || state.mapAllianceStyle === 'intensity'
+      ? state.mapAllianceStyle
+      : 'default';
+  const isAllianceSolid = isAllianceMode && !allianceStats?.focusBlock && allianceStyle === 'solid';
+  const isAllianceIntensity = isAllianceMode && !allianceStats?.focusBlock && allianceStyle === 'intensity';
+  const allianceWinIntensity = isAllianceIntensity ? allianceStats?.winnerIntensity || null : null;
   const allianceResolvedScale =
     isAllianceMode && allianceStats?.focusBlock
       ? resolveIntensityScaleBounds(allianceStats.minVal, allianceStats.maxVal, mvScaleCfg)
@@ -1975,13 +2099,16 @@ function updateMapVisualsBase() {
             return allianceScale.colorFor(val);
           }
           const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.district.base, null, allianceStats.ctx.blocks);
+          if (isAllianceIntensity && allianceWinIntensity) {
+            return allianceWinIntensity.colorFor(ev.winner?.id, ev.winner?.val ?? 0);
+          }
           return ev.winner ? ev.winner.block.color : '#94a3b8';
         }
         if (state.mapMode === 'flipped' && !res.flipped) {
           return '#e2e8f0';
         }
         if (isWinnerIntensity && winnerIntensityStats) {
-          const topPct = res.ranked?.[0]?.val ?? 0;
+          const topPct = mapPickNonDigerRanked(res.ranked)?.val ?? 0;
           return winnerIntensityStats.colorFor(res.winnerId, topPct);
         }
         const winP = PARTY_MAP[res.winnerId];
@@ -1995,15 +2122,20 @@ function updateMapVisualsBase() {
         if (!res) return 0.5;
         if (isRegionMode && activeRegionFocus) {
           if ((PROVINCE_MAP[pid]?.region || 'Marmara') !== activeRegionFocus) return 0.2;
-          if (isPartyMode || isPartyDeltaMode || (isAllianceMode && allianceStats?.focusBlock) || isWinnerIntensity) return 0.96;
-          if (isWinnerSolid) return 0.94;
-          const topPct = res.ranked[0]?.val || 30;
+          if (isPartyMode || isPartyDeltaMode || (isAllianceMode && (allianceStats?.focusBlock || isAllianceIntensity)) || isWinnerIntensity) return 0.96;
+          if (isWinnerSolid || isAllianceSolid) return 0.94;
+          if (isAllianceMode && allianceStats) {
+            const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.district.base, null, allianceStats.ctx.blocks);
+            const topPct = ev.winner?.val || 30;
+            return Math.min(0.96, Math.max(0.62, 0.44 + topPct / 100));
+          }
+          const topPct = mapPickNonDigerRanked(res.ranked)?.val || 30;
           return Math.min(0.96, Math.max(0.62, 0.44 + topPct / 100));
         }
-        if (isPartyMode || isPartyDeltaMode || isWinnerIntensity) {
+        if (isPartyMode || isPartyDeltaMode || isWinnerIntensity || isAllianceIntensity) {
           return 0.96;
         }
-        if (isWinnerSolid) {
+        if (isWinnerSolid || isAllianceSolid) {
           return 0.94;
         }
         if (isAllianceMode && allianceStats) {
@@ -2015,7 +2147,7 @@ function updateMapVisualsBase() {
         if (state.mapMode === 'flipped') {
           return res.flipped ? 0.94 : 0.42;
         }
-        const topPct = res.ranked[0]?.val || 30;
+        const topPct = mapPickNonDigerRanked(res.ranked)?.val || 30;
         return Math.min(0.95, Math.max(0.56, 0.44 + topPct / 100));
       })
       .attr('stroke', function () {
@@ -2063,9 +2195,15 @@ function updateMapVisualsBase() {
         const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
         badge.textContent = `973 İlçe · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan) · Yakınlaştırma: Fare Tekerleği`;
       } else if (isAllianceMode && allianceStats) {
-        badge.textContent = allianceStats.focusBlock && allianceScale
-          ? `973 İlçe · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`
-          : `973 İlçe · İttifak Bazlı Kazanan Haritası · Yakınlaştırma: Fare Tekerleği`;
+        if (allianceStats.focusBlock && allianceScale) {
+          badge.textContent = `973 İlçe · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`;
+        } else if (isAllianceIntensity && allianceWinIntensity) {
+          badge.textContent = `973 İlçe · İttifak Kazanan Yoğunluk (%${allianceWinIntensity.minVal.toFixed(1)} – %${allianceWinIntensity.maxVal.toFixed(1)}) · Yakınlaştırma: Fare Tekerleği`;
+        } else if (isAllianceSolid) {
+          badge.textContent = '973 İlçe · İttifak Kazanan Klasik · Yakınlaştırma: Fare Tekerleği';
+        } else {
+          badge.textContent = '973 İlçe · İttifak Bazlı Kazanan Haritası · Yakınlaştırma: Fare Tekerleği';
+        }
       } else if (isRegionMode) {
         const styleSfx = isWinnerIntensity && winnerIntensityStats
           ? ` · Yoğunluk (%${winnerIntensityStats.minVal.toFixed(1)} – %${winnerIntensityStats.maxVal.toFixed(1)})`
@@ -2110,9 +2248,17 @@ function updateMapVisualsBase() {
           op = 0.96;
         } else {
           const ev = evaluateRegionAllianceBlocks(rSt.simVotes, rSt.baseVotes, rSt.seats, allianceStats.ctx.blocks);
-          fillCol = ev.winner ? ev.winner.block.color : '#94a3b8';
-          const topPct = ev.winner?.val || 30;
-          op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 100));
+          if (isAllianceIntensity && allianceWinIntensity) {
+            fillCol = allianceWinIntensity.colorFor(ev.winner?.id, ev.winner?.val ?? 0);
+            op = 0.96;
+          } else if (isAllianceSolid) {
+            fillCol = ev.winner ? ev.winner.block.color : '#94a3b8';
+            op = 0.94;
+          } else {
+            fillCol = ev.winner ? ev.winner.block.color : '#94a3b8';
+            const topPct = ev.winner?.val || 30;
+            op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 100));
+          }
         }
       } else if (state.mapMode === 'flipped' && rSt) {
         if (rSt.flipped) {
@@ -2124,7 +2270,7 @@ function updateMapVisualsBase() {
           op = 0.52;
         }
       } else if (isWinnerIntensity && winnerIntensityStats && rSt) {
-        const topPct = rSt.ranked?.[0]?.val ?? 0;
+        const topPct = mapPickNonDigerRanked(rSt.ranked)?.val ?? 0;
         fillCol = winnerIntensityStats.colorFor(rSt.winnerId, topPct);
         op = 0.96;
       } else if (isWinnerSolid) {
@@ -2134,7 +2280,7 @@ function updateMapVisualsBase() {
       } else {
         const winParty = rSt?.winnerId ? PARTY_MAP[rSt.winnerId] : null;
         fillCol = winParty ? winParty.color : '#94a3b8';
-        const topPct = rSt?.ranked?.[0]?.val || 30;
+        const topPct = mapPickNonDigerRanked(rSt?.ranked)?.val || 30;
         op = Math.min(0.96, Math.max(0.72, 0.54 + topPct / 100));
       }
       d3.select(this).attr('opacity', op);
@@ -2148,9 +2294,15 @@ function updateMapVisualsBase() {
         const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
         badge.textContent = `7 Bölge · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan) · İller için tıklayın`;
       } else if (isAllianceMode && allianceStats) {
-        badge.textContent = allianceStats.focusBlock && allianceScale
-          ? `7 Bölge · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)}) · İller için tıklayın`
-          : '7 Bölge · İttifak Bazlı Kazanan Haritası · İller için tıklayın';
+        if (allianceStats.focusBlock && allianceScale) {
+          badge.textContent = `7 Bölge · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)}) · İller için tıklayın`;
+        } else if (isAllianceIntensity && allianceWinIntensity) {
+          badge.textContent = `7 Bölge · İttifak Kazanan Yoğunluk (%${allianceWinIntensity.minVal.toFixed(1)} – %${allianceWinIntensity.maxVal.toFixed(1)}) · İller için tıklayın`;
+        } else if (isAllianceSolid) {
+          badge.textContent = '7 Bölge · İttifak Kazanan Klasik · İller için tıklayın';
+        } else {
+          badge.textContent = '7 Bölge · İttifak Bazlı Kazanan Haritası · İller için tıklayın';
+        }
       } else if (state.mapMode === 'flipped') {
         const flipCnt = (mvRegionStats?.list || []).filter((r) => r.flipped).length;
         badge.textContent = `7 Bölge · El Değiştiren Bölgeler (${flipCnt}/7) · İller için tıklayın`;
@@ -2191,13 +2343,16 @@ function updateMapVisualsBase() {
             return allianceScale.colorFor(val);
           }
           const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.province.base, getEffectiveUnitSeats(res), allianceStats.ctx.blocks);
+          if (isAllianceIntensity && allianceWinIntensity) {
+            return allianceWinIntensity.colorFor(ev.winner?.id, ev.winner?.val ?? 0);
+          }
           return ev.winner ? ev.winner.block.color : '#94a3b8';
         }
         if (state.mapMode === 'flipped' && !res.flipped) {
           return '#e2e8f0';
         }
         if (isWinnerIntensity && winnerIntensityStats) {
-          const topPct = res.ranked?.[0]?.val ?? 0;
+          const topPct = mapPickNonDigerRanked(res.ranked)?.val ?? 0;
           return winnerIntensityStats.colorFor(res.winnerId, topPct);
         }
         const winParty = PARTY_MAP[res.winnerId];
@@ -2212,21 +2367,21 @@ function updateMapVisualsBase() {
         if (isRegionMode && activeRegionFocus) {
           const regName = PROVINCE_MAP[pid]?.region || 'Marmara';
           if (regName !== activeRegionFocus) return 0.22;
-          if (isPartyMode || isPartyDeltaMode || (isAllianceMode && allianceStats?.focusBlock) || isWinnerIntensity) return 0.96;
-          if (isWinnerSolid) return 0.94;
+          if (isPartyMode || isPartyDeltaMode || (isAllianceMode && (allianceStats?.focusBlock || isAllianceIntensity)) || isWinnerIntensity) return 0.96;
+          if (isWinnerSolid || isAllianceSolid) return 0.94;
           if (state.mapMode === 'flipped') return res.flipped ? 0.94 : 0.45;
           if (isAllianceMode && allianceStats) {
             const ev = evaluateRegionAllianceBlocks(res.simVotes, res.effBase || res.province.base, getEffectiveUnitSeats(res), allianceStats.ctx.blocks);
             const topPct = ev.winner?.val || 30;
             return Math.min(0.96, Math.max(0.62, 0.45 + topPct / 100));
           }
-          const topPct = res.ranked[0]?.val || 30;
+          const topPct = mapPickNonDigerRanked(res.ranked)?.val || 30;
           return Math.min(0.96, Math.max(0.62, 0.45 + topPct / 100));
         }
-        if (isPartyMode || isPartyDeltaMode || isWinnerIntensity) {
+        if (isPartyMode || isPartyDeltaMode || isWinnerIntensity || isAllianceIntensity) {
           return 0.96;
         }
-        if (isWinnerSolid) {
+        if (isWinnerSolid || isAllianceSolid) {
           return 0.94;
         }
         if (isAllianceMode && allianceStats) {
@@ -2238,7 +2393,7 @@ function updateMapVisualsBase() {
         if (state.mapMode === 'flipped') {
           return res.flipped ? 0.92 : 0.45;
         }
-        const topPct = res.ranked[0]?.val || 30;
+        const topPct = mapPickNonDigerRanked(res.ranked)?.val || 30;
         return Math.min(0.95, Math.max(0.55, 0.45 + topPct / 100));
       })
       .attr('stroke', function () {
@@ -2301,13 +2456,16 @@ function updateMapVisualsBase() {
               return allianceScale.colorFor(val);
             }
             const ev = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.effBase || dRes.district.base, null, allianceStats.ctx.blocks);
+            if (isAllianceIntensity && allianceWinIntensity) {
+              return allianceWinIntensity.colorFor(ev.winner?.id, ev.winner?.val ?? 0);
+            }
             return ev.winner ? ev.winner.block.color : '#94a3b8';
           }
           if (state.mapMode === 'flipped' && !dRes.flipped) {
             return '#e2e8f0';
           }
           if (isWinnerIntensity && winnerIntensityStats) {
-            const topPct = dRes.ranked?.[0]?.val ?? 0;
+            const topPct = mapPickNonDigerRanked(dRes.ranked)?.val ?? 0;
             return winnerIntensityStats.colorFor(dRes.winnerId, topPct);
           }
           const winP = PARTY_MAP[dRes.winnerId];
@@ -2316,8 +2474,8 @@ function updateMapVisualsBase() {
         (did) => {
           const dRes = distSim.districtResults[did];
           if (!dRes) return 0.5;
-          if (isPartyMode || isPartyDeltaMode || isWinnerIntensity) return 0.96;
-          if (isWinnerSolid) return 0.94;
+          if (isPartyMode || isPartyDeltaMode || isWinnerIntensity || isAllianceIntensity) return 0.96;
+          if (isWinnerSolid || isAllianceSolid) return 0.94;
           if (isAllianceMode && allianceStats) {
             if (allianceStats.focusBlock) return 0.96;
             const ev = evaluateRegionAllianceBlocks(dRes.simVotes, dRes.effBase || dRes.district.base, null, allianceStats.ctx.blocks);
@@ -2327,7 +2485,7 @@ function updateMapVisualsBase() {
           if (state.mapMode === 'flipped') {
             return dRes.flipped ? 0.94 : 0.45;
           }
-          const topPct = dRes.ranked[0]?.val || 30;
+          const topPct = mapPickNonDigerRanked(dRes.ranked)?.val || 30;
           return Math.min(0.96, Math.max(0.58, 0.45 + topPct / 100));
         }
       );
@@ -2364,7 +2522,7 @@ function updateMapVisualsBase() {
                 .sort((a, b) => {
                   const sa = a.members.reduce((acc, m) => acc + (effSeats[m] || 0), 0);
                   const sb = b.members.reduce((acc, m) => acc + (effSeats[m] || 0), 0);
-                  return sb - sa;
+                  return mapDigerLastCmpById(a.id, b.id) || sb - sa;
                 });
           for (const blk of blocksToShow) {
             let s1 = 0;
@@ -2379,7 +2537,7 @@ function updateMapVisualsBase() {
         } else {
           const sortedParties = (isPartyMode || isPartyDeltaMode)
             ? PARTIES.filter((p) => p.id === activePartyId)
-            : PARTIES.slice().sort((a, b) => (effSeats[b.id] || 0) - (effSeats[a.id] || 0));
+            : PARTIES.slice().sort((a, b) => mapDigerLastCmpById(a.id, b.id) || (effSeats[b.id] || 0) - (effSeats[a.id] || 0));
           for (const p of sortedParties) {
             const s1 = res.stage1Seats ? (effS1[p.id] || 0) : (effSeats[p.id] || 0);
             const s3 = res.stage3Seats ? (effS3[p.id] || 0) : 0;
@@ -2414,7 +2572,7 @@ function updateMapVisualsBase() {
         .attr('r', (d) => d.r)
         .attr('fill', (d) => d.color)
         .attr('stroke', (d) => (d.isMB ? '#0f172a' : '#ffffff'))
-        .attr('stroke-width', (d) => (d.isMB ? 1.65 : isPartyMode || isPartyDeltaMode || (isAllianceMode && allianceStats?.focusBlock) ? 1.3 : 0.95));
+        .attr('stroke-width', (d) => (d.isMB ? 1.65 : isPartyMode || isPartyDeltaMode || (isAllianceMode && (allianceStats?.focusBlock || isAllianceIntensity)) ? 1.3 : 0.95));
     } else {
       mapRuntime.dotsG.style('display', 'none');
     }
@@ -2427,7 +2585,13 @@ function updateMapVisualsBase() {
         const srcTxt = distSim?.isPlaceholder ? 'Yer Tutucu' : '2023 Gerçek';
         const styleSfx = isWinnerIntensity && winnerIntensityStats
           ? ` · Yoğunluk (%${winnerIntensityStats.minVal.toFixed(1)} – %${winnerIntensityStats.maxVal.toFixed(1)})`
-          : isWinnerSolid ? ' · Klasik' : '';
+          : isWinnerSolid
+            ? ' · Klasik'
+            : isAllianceIntensity && allianceWinIntensity
+              ? ` · İttifak Yoğunluk (%${allianceWinIntensity.minVal.toFixed(1)} – %${allianceWinIntensity.maxVal.toFixed(1)})`
+              : isAllianceSolid
+                ? ' · İttifak Klasik'
+                : '';
         badge.textContent = `${zp.plate} ${zp.name} (${dCnt} İlçe · ${srcTxt})${styleSfx} · Başka ile tıklayarak geçiş yapın`;
       } else if (isPartyMode && partyScale) {
         badge.textContent = `81 İl · ${partyStats.party.short} Oy Dağılımı (%${partyScale.minVal.toFixed(1)} – %${partyScale.maxVal.toFixed(1)})`;
@@ -2435,9 +2599,15 @@ function updateMapVisualsBase() {
         const fmtD = (v) => `${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
         badge.textContent = `81 İl · ${deltaStats.party.short} Oy Değişimi (${fmtD(deltaStats.minVal)} / ${fmtD(deltaStats.maxVal)} puan)`;
       } else if (isAllianceMode && allianceStats) {
-        badge.textContent = allianceStats.focusBlock && allianceScale
-          ? `81 İl · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)})`
-          : '81 İl · İttifak Bazlı Kazanan Haritası';
+        if (allianceStats.focusBlock && allianceScale) {
+          badge.textContent = `81 İl · ${allianceStats.focusBlock.name} Oy Dağılımı (%${allianceScale.minVal.toFixed(1)} – %${allianceScale.maxVal.toFixed(1)})`;
+        } else if (isAllianceIntensity && allianceWinIntensity) {
+          badge.textContent = `81 İl · İttifak Kazanan Yoğunluk (%${allianceWinIntensity.minVal.toFixed(1)} – %${allianceWinIntensity.maxVal.toFixed(1)}) · İlçeler için tıklayın`;
+        } else if (isAllianceSolid) {
+          badge.textContent = '81 İl · İttifak Kazanan Klasik · İlçeler için tıklayın';
+        } else {
+          badge.textContent = '81 İl · İttifak Bazlı Kazanan Haritası';
+        }
       } else if (isRegionMode && activeRegionFocus) {
         const pCnt = mvRegionStats?.byId?.[activeRegionFocus]?.provCount || 0;
         const styleSfx = isWinnerIntensity && winnerIntensityStats
@@ -2559,7 +2729,7 @@ function updateMapVisualsBase() {
   const isPresNow = state.electionView === 'presidential' && Boolean(getActivePresData());
   const nextModeSig = isPresNow
     ? `cb|${state.presRoundView}|${state.presMapMode}|${state.presMapWinnerStyle}|${state.presMapCandId}|${state.mapRegionFocus || 'all'}`
-    : `mv|${state.mapMode}|${state.mapWinnerStyle}|${state.mapPartyId}|${state.mapAllianceFocusId || 'all'}|${state.mapRegionFocus || 'all'}|${state.jointListMode}`;
+    : `mv|${state.mapMode}|${state.mapWinnerStyle}|${state.mapAllianceStyle}|${state.mapPartyId}|${state.mapAllianceFocusId || 'all'}|${state.mapRegionFocus || 'all'}|${state.jointListMode}`;
   const isFirstPaint = mapRuntime.lastLayerKey === null;
   const layerChanged = !isFirstPaint && mapRuntime.lastLayerKey !== nextLayerKey;
   const modeChanged = !isFirstPaint && mapRuntime.lastModeSig !== nextModeSig;
@@ -3566,8 +3736,10 @@ function showGeoRegionTooltip(event, regionName) {
     if (state.mapMode === 'turnout' && rSt.turnout !== null && Number.isFinite(Number(rSt.turnout))) {
       modeBadgeHtml = `<div class="mt-1.5 px-2 py-1 rounded-md bg-teal-900/70 border border-teal-400/40 text-[11px] font-extrabold text-teal-100 tabular-nums">Bölge katılımı: %${Number(rSt.turnout).toFixed(2)}</div>`;
     } else if (state.mapMode === 'party' || state.mapMode === 'partyDelta') {
-      const activeList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
-      const pid = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
+      const rawActiveList = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
+      const nonDigerActive = rawActiveList.filter((p) => !mapIsDigerId(p.id));
+      const activeList = nonDigerActive.length > 0 ? nonDigerActive : rawActiveList;
+      const pid = PARTY_MAP[state.mapPartyId] && isPartyActive(state.mapPartyId) && !mapIsDigerId(state.mapPartyId) ? state.mapPartyId : activeList[0].id;
       const pObj = PARTY_MAP[pid];
       const val = rSt.simVotes?.[pid] || 0;
       const base = rSt.baseVotes?.[pid] || 0;
