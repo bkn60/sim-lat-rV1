@@ -74,6 +74,7 @@
     layout: 'side', // 'side' | 'stack' (yalnızca 'both' modunda)
     preset: 'auto', // 'auto' | 'square' | 'story' | 'wide' | 'a4_landscape' | 'a4_portrait'
     theme: 'light', // 'light' | 'dark'
+    customThemeDirty: false,
     scale: 2, // 1 | 2
     showSummary: true,
     showFooter: true,
@@ -507,7 +508,7 @@
     if (hcSvg && sim && typeof renderParliamentHemicycle === 'function') {
       if (!hcSvg.querySelector('circle.hc-seat') || (needHc && !_snapCache.hcPrepared)) {
         try {
-          renderParliamentHemicycle(sim);
+          renderParliamentHemicycle(sim, { force: true });
           _snapCache.hcPrepared = true;
         } catch {
           // canlı DOM çizimi hata verirse mevcut SVG'yi kullan
@@ -1441,6 +1442,9 @@
     if (!exportState.customTitleDirty) {
       exportState.title = getDefaultTitle();
     }
+    if (!exportState.customThemeDirty) {
+      exportState.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    }
 
     const titleInput = document.getElementById('exportTitleInput');
     if (titleInput) titleInput.value = exportState.title;
@@ -1539,6 +1543,7 @@
         const next = btn.getAttribute('data-export-theme');
         if (next !== 'light' && next !== 'dark') return;
         exportState.theme = next;
+        exportState.customThemeDirty = true;
         syncModalButtonsUI();
         refreshPreviewSafe();
       });

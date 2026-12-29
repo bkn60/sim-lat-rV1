@@ -1864,12 +1864,17 @@ function updateSimStatusUI(opts = null) {
   document.querySelectorAll('[data-run-sim]').forEach((btn) => {
     btn.classList.toggle('sim-run-attention', pending || stale);
   });
+  document.querySelectorAll('[data-mobile-dirty-dot]').forEach((dot) => {
+    dot.classList.toggle('hidden', !pending && !stale);
+    dot.classList.toggle('bg-emerald-500', pending);
+    dot.classList.toggle('bg-amber-500', !pending);
+  });
   if (typeof syncSeatSystemUI === 'function') {
     syncSeatSystemUI();
   }
   if (pending) {
-    if (!skipSwingRebuild && typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
-    if (!skipSwingRebuild && typeof renderSimSeatBattles === 'function') renderSimSeatBattles();
+    if (!skipSwingRebuild && state.simSwingStudioOpen && typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
+    if (!skipSwingRebuild && state.simSeatBattlesOpen !== false && typeof renderSimSeatBattles === 'function') renderSimSeatBattles();
   } else {
     if (typeof renderSimSwingStudioShell === 'function') {
       renderSimSwingStudioShell(skipSwingRebuild ? { skipTierStrip: true } : undefined);
@@ -1894,6 +1899,7 @@ function setAppView(viewName) {
   }
   state.appView = mode;
   state.modelSettingsOpen = mode === 'modelSettings';
+  document.documentElement.dataset.appView = mode;
 
   const simView = document.getElementById('simulationView');
   const modelView = document.getElementById('modelSettingsView');
@@ -1957,9 +1963,28 @@ function setModelSettingsView(open) {
   setAppView(open ? 'modelSettings' : 'simulation');
 }
 
+function setMobileSimPane(pane = 'results') {
+  const next = pane === 'controls' ? 'controls' : 'results';
+  state.mobileSimPane = next;
+  document.documentElement.dataset.mobileSimPane = next;
+  document.querySelectorAll('[data-mobile-pane-switch]').forEach((btn) => {
+    const active = btn.getAttribute('data-mobile-pane-switch') === next;
+    const inBar = Boolean(btn.closest('#mobileStickySimBar'));
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.className = inBar
+      ? (active
+          ? 'mobile-pane-btn px-2.5 py-1.5 rounded-[7px] bg-slate-900 text-white transition'
+          : 'mobile-pane-btn px-2.5 py-1.5 rounded-[7px] text-slate-600 transition')
+      : (active
+          ? 'mobile-pane-btn px-3 py-1.5 rounded-[9px] bg-slate-900 text-white shadow-xs transition text-center'
+          : 'mobile-pane-btn px-3 py-1.5 rounded-[9px] text-slate-600 hover:bg-slate-100 transition text-center');
+  });
+}
+
 /** Sonuç yokken haritayı veri göstermeden çiz (iller gri, ilçe katmanları gizli). */
 function paintEmptyMap() {
   if (typeof mapRuntime === 'undefined' || !mapRuntime.initialized) return;
+  if (typeof invalidateMainMapAttrCache === 'function') invalidateMainMapAttrCache();
   if (mapRuntime.regionsMergedG) mapRuntime.regionsMergedG.style('display', 'none');
   if (mapRuntime.provincesG) mapRuntime.provincesG.style('display', null);
   mapRuntime.provincesG.selectAll('path.province-path').attr('fill', '#e2e8f0').attr('fill-opacity', 1);
@@ -1978,7 +2003,7 @@ function markSimDirty(activeInputPartyId = null, opts = null) {
   if (!opts || !opts.skipPartyControls) {
     updatePartyControlsUI(activeInputPartyId);
   }
-  if (!opts || !opts.skipSwingRebuild) {
+  if ((!opts || !opts.skipSwingRebuild) && state.simSwingStudioOpen) {
     if (typeof renderSimSwingStudioControls === 'function') renderSimSwingStudioControls();
   }
   if (typeof renderDiagramOrderSidebar === 'function') renderDiagramOrderSidebar(state.sim);
@@ -2005,6 +2030,10 @@ function runSimulationAndRender() {
   if (typeof window.triggerSeatCountUp === 'function') window.triggerSeatCountUp();
   computeAndRenderResults();
   updateSimStatusUI();
+  if (typeof window !== 'undefined' && window.innerWidth < 1024 && state.mobileSimPane === 'controls') {
+    setMobileSimPane('results');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 }
 
 function computeAndRenderResults(activeInputPartyId = null) {
@@ -2042,6 +2071,57 @@ function bindAllEvents() {
     applyPreset('reset');
     showToast('Tüm ayarlar 2023 başlangıç durumuna sıfırlandı.');
   });
+
+  // Koyu / Açık Tema geçişi (localStorage ile kalıcı, 2023'e Sıfırla'dan etkilenmez)
+  const THEME_STORAGE_KEY = 'ts_theme';
+  let themeTransitionTimer = null;
+  const syncThemeToggleBtn = (isDark) => {
+    const btn = document.getElementById('themeToggleBtn');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+    btn.setAttribute('aria-label', isDark ? 'Açık temaya geç' : 'Koyu temaya geç');
+    btn.setAttribute('title', isDark ? 'Açık temaya geç' : 'Koyu temaya geç');
+  };
+  const applyTheme = (theme, persist = false) => {
+    const root = document.documentElement;
+    const isDark = theme === 'dark';
+    root.classList.add('dark-transition');
+    if (themeTransitionTimer) clearTimeout(themeTransitionTimer);
+    root.classList.toggle('dark', isDark);
+    syncThemeToggleBtn(isDark);
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+      } catch (e) {}
+    }
+    themeTransitionTimer = setTimeout(() => {
+      root.classList.remove('dark-transition');
+      themeTransitionTimer = null;
+    }, 220);
+  };
+  syncThemeToggleBtn(document.documentElement.classList.contains('dark'));
+  const themeToggleBtn = document.getElementById('themeToggleBtn');
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', () => {
+      const next = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+      applyTheme(next, true);
+    });
+  }
+  if (window.matchMedia) {
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleOsTheme = (ev) => {
+      try {
+        const saved = localStorage.getItem(THEME_STORAGE_KEY);
+        if (saved === 'dark' || saved === 'light') return;
+      } catch (e) {}
+      applyTheme(ev.matches ? 'dark' : 'light', false);
+    };
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleOsTheme);
+    } else if (typeof mediaQuery.addListener === 'function') {
+      mediaQuery.addListener(handleOsTheme);
+    }
+  }
 
   // Seçim sistemi & baraj
   document.querySelectorAll('.seat-system-btn').forEach((btn) => {
@@ -2635,7 +2715,7 @@ function bindAllEvents() {
   document.querySelectorAll('.hc-thr-side-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextSide = btn.getAttribute('data-hc-thr-side');
-      if (nextSide !== 'left' && nextSide !== 'right') return;
+      if (nextSide !== 'left' && nextSide !== 'auto' && nextSide !== 'right') return;
       state.parliamentDiagramThresholdSide = nextSide;
       if (typeof renderParliamentHemicycle === 'function') renderParliamentHemicycle(state.sim);
     });
@@ -2962,13 +3042,31 @@ function bindAllEvents() {
       }
       state.sidebarDrawersOpen[key] = !state.sidebarDrawersOpen[key];
       syncSidebarDrawer(key);
+      if (state.sidebarDrawersOpen[key] && key === 'diagramOrder' && typeof renderDiagramOrderSidebar === 'function') {
+        renderDiagramOrderSidebar(state.sim);
+      }
+    });
+  });
+
+  // Mobil Sonuçlar / Ayarlar sekme geçişi (< lg)
+  document.querySelectorAll('[data-mobile-pane-switch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-mobile-pane-switch') || 'results';
+      setMobileSimPane(next);
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     });
   });
 
   // Bölge & Demografi Stüdyosu ve D'Hondt Koltuk Yarışları (bağımsız daraltılabilir bölümler)
   const toggleSimSwingStudio = () => {
     state.simSwingStudioOpen = state.simSwingStudioOpen === false;
-    if (typeof renderSimSwingStudioShell === 'function') renderSimSwingStudioShell();
+    if (state.simSwingStudioOpen && typeof renderSimSwingStudioControls === 'function') {
+      renderSimSwingStudioControls();
+    } else if (typeof renderSimSwingStudioShell === 'function') {
+      renderSimSwingStudioShell({ skipTierStrip: true });
+    }
   };
   document.getElementById('simSwingStudioToggleBtn')?.addEventListener('click', toggleSimSwingStudio);
   document.getElementById('simSwingStudioHeader')?.addEventListener('click', (e) => {
@@ -2977,7 +3075,11 @@ function bindAllEvents() {
   });
   document.getElementById('simSeatBattlesToggleBtn')?.addEventListener('click', () => {
     state.simSeatBattlesOpen = state.simSeatBattlesOpen === false;
-    if (typeof renderSimSeatBattlesShell === 'function') renderSimSeatBattlesShell();
+    if (state.simSeatBattlesOpen !== false && typeof renderSimSeatBattles === 'function') {
+      renderSimSeatBattles();
+    } else if (typeof renderSimSeatBattlesShell === 'function') {
+      renderSimSeatBattlesShell();
+    }
   });
   document.getElementById('simSwingResetBtn')?.addEventListener('click', () => {
     state.simSwingRules = [];
@@ -2985,8 +3087,9 @@ function bindAllEvents() {
     markSimDirty();
     showToast('Bölge ve demografi kuralları temizlendi.');
   });
-  document.getElementById('addSimSwingRuleBtn')?.addEventListener('click', () => {
+  const addSwingRule = (kind = 'party') => {
     state.simSwingStudioOpen = true;
+    const isTurnout = kind === 'turnout';
     const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
     const njlPartnerMap =
       typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
@@ -3000,6 +3103,7 @@ function bindAllEvents() {
       ...cur,
       {
         id,
+        kind: isTurnout ? 'turnout' : 'party',
         partyId: defaultParty,
         scope: 'regionDemo',
         regions: ['Marmara'],
@@ -3010,14 +3114,16 @@ function bindAllEvents() {
         includedProvinceIds: [],
         excludedDistrictIds: [],
         includedDistrictIds: [],
-        delta: 2.0,
+        delta: isTurnout ? 5.0 : 2.0,
         enabled: true,
       },
     ];
     markSimDirty();
     const listEl = document.getElementById('simSwingControlsContainer');
     if (listEl) listEl.scrollTop = listEl.scrollHeight;
-  });
+  };
+  document.getElementById('addSimSwingRuleBtn')?.addEventListener('click', () => addSwingRule('party'));
+  document.getElementById('addSimTurnoutRuleBtn')?.addEventListener('click', () => addSwingRule('turnout'));
   document.getElementById('simSwingApplyBtn')?.addEventListener('click', () => {
     state.simSwingStudioOpen = true;
     runSimulationAndRender();
@@ -3550,6 +3656,23 @@ function bindAllEvents() {
         return;
       }
 
+      const kindBtn = e.target.closest('[data-sr-kind]');
+      if (kindBtn) {
+        const rid = kindBtn.getAttribute('data-sr-kind');
+        const nextKind = kindBtn.getAttribute('data-kind-mode') === 'turnout' ? 'turnout' : 'party';
+        if (updateRuleById(rid, (r) => {
+          const curKind = r.kind === 'turnout' ? 'turnout' : 'party';
+          if (curKind === nextKind) return r;
+          const clampedDelta = nextKind === 'party'
+            ? Math.max(-15, Math.min(15, Number(r.delta) || 0))
+            : Math.max(-25, Math.min(25, Number(r.delta) || 0));
+          return { ...r, kind: nextKind, delta: clampedDelta };
+        })) {
+          markSimDirty();
+        }
+        return;
+      }
+
       const scopeBtn = e.target.closest('[data-sr-scope]');
       if (scopeBtn) {
         const rid = scopeBtn.getAttribute('data-sr-scope');
@@ -3798,6 +3921,14 @@ function bindAllEvents() {
       renderMapSideResultsPanel();
       renderDistrictDemoPanel();
       renderTableBody();
+    });
+  });
+  document.querySelectorAll('.sim-table-sort-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSort = btn.getAttribute('data-sim-table-sort') === 'seats' ? 'seats' : 'vote';
+      if (state.tableSortBy === nextSort) return;
+      state.tableSortBy = nextSort;
+      renderMapSideResultsPanel();
     });
   });
 
@@ -4067,6 +4198,7 @@ function safeBoot() {
     document.getElementById('simulationViewBtn')?.addEventListener('click', () => setAppView('simulation'));
     document.getElementById('monteCarloViewBtn')?.addEventListener('click', () => setAppView('monteCarlo'));
     document.getElementById('electionNightViewBtn')?.addEventListener('click', () => setAppView('electionNight'));
+    setMobileSimPane(state.mobileSimPane || 'results');
     setAppView('simulation');
   } catch (err) {
     console.error('Simülasyon başlatma hatası:', err);

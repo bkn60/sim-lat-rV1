@@ -129,6 +129,7 @@ const state = {
   tableSearch: '',
   tableFilter: 'all',
   tableEntityMode: 'party', // 'party' | 'alliance'
+  tableSortBy: 'vote', // 'vote' | 'seats'
   parliamentDiagramMode: 'party', // 'party' | 'alliance' (TBMM yarım daire diyagramı)
   parliamentDiagramOrderMode: 'seats', // 'seats' (koltuk sayısına göre) | 'custom' (özel sol->sağ parti sırası)
   parliamentDiagramPartyOrder: [], // Özel sıralamada parti id listesi (soldan sağa)
@@ -142,7 +143,7 @@ const state = {
   simCoalitionChartMode: 'donut', // Diyagram koalisyon mini grafiği: 'donut' | 'radar'
   parliamentDiagramCoalitionMode: false, // Diyagram üzerinde doğrudan koalisyon kurma modu
   parliamentDiagramCoalitionGroupLeft: true, // Koalisyon koltuklarını kanatlarda/solda topla
-  parliamentDiagramThresholdSide: 'right', // 360/400 eşik çizgilerinin tarafı: 'left' | 'right'
+  parliamentDiagramThresholdSide: 'auto', // 360/400 eşik çizgilerinin tarafı: 'left' | 'auto' | 'right'
   simSwingStudioOpen: false,  // Bölge & Demografi Stüdyosu açık/kapalı
   simSeatBattlesOpen: false,  // D'Hondt Koltuk Yarışları açık/kapalı
   sidebarDrawersOpen: {
@@ -153,7 +154,7 @@ const state = {
     jointLists: false,
     diagramOrder: false,
   },
-  simSwingRules: [],          // [{ id, partyId, scope?: 'regionDemo' | 'province' | 'district', regions: [...], tiers: [...], provinceId?: number|null, districtId?: string|null, excludedProvinceIds?: number[], includedProvinceIds?: number[], excludedDistrictIds?: string[], includedDistrictIds?: string[], delta: 0, enabled: true }]
+  simSwingRules: [],          // [{ id, kind?: 'party' | 'turnout', partyId, scope?: 'regionDemo' | 'province' | 'district', regions: [...], tiers: [...], provinceId?: number|null, districtId?: string|null, excludedProvinceIds?: number[], includedProvinceIds?: number[], excludedDistrictIds?: string[], includedDistrictIds?: string[], delta: 0, enabled: true }]
   simDemoTierOverrides: {},   // { [districtId]: 'metropol' | 'sehir' | 'kucukSehir' | 'karma' | 'kirsal' }
   demoTierModalOpen: false,
   demoTierModalView: 'list',  // 'list' | 'map'
@@ -620,3 +621,308 @@ function getJointListMainPartySet(sim = state.sim) {
   }
   return out;
 }
+
+function isDigerAnyId(id) {
+  return id === 'diger' || id === 'solo_diger';
+}
+
+function resolveJointListRootMainId(pid, partnerToMain) {
+  if (!pid || !partnerToMain) return null;
+  let cur = pid;
+  const visited = new Set([pid]);
+  let found = null;
+  while (partnerToMain[cur]) {
+    const next = partnerToMain[cur];
+    if (!next || visited.has(next)) break;
+    visited.add(next);
+    found = next;
+    cur = next;
+  }
+  return found;
+}
+
+function orderItemsWithJointListPartners(items, partnerToMain, opts = {}) {
+  if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? items.slice() : [];
+  const getId = typeof opts.getId === 'function' ? opts.getId : (x) => (typeof x === 'string' ? x : x?.id);
+  const getSeats = typeof opts.getSeats === 'function' ? opts.getSeats : (x) => Number(x?.seats || 0);
+  const getVal = typeof opts.getVal === 'function' ? opts.getVal : (x) => Number(x?.val || 0);
+  const isDiger = typeof opts.isDiger === 'function' ? opts.isDiger : (x) => isDigerAnyId(getId(x));
+
+  const digerItems = [];
+  const nonDiger = [];
+  for (const item of items) {
+    if (isDiger(item)) digerItems.push(item);
+    else nonDiger.push(item);
+  }
+
+  if (!partnerToMain || typeof partnerToMain !== 'object' || Object.keys(partnerToMain).length === 0) {
+    return nonDiger.concat(digerItems);
+  }
+
+  const presentIds = new Set();
+  for (const item of nonDiger) {
+    const id = getId(item);
+    if (id) presentIds.add(id);
+  }
+
+  const directChildren = new Map();
+  const attachedSet = new Set();
+  const origIndex = new Map();
+  nonDiger.forEach((item, idx) => origIndex.set(item, idx));
+
+  for (const item of nonDiger) {
+    const id = getId(item);
+    if (!id) continue;
+    let targetMain = partnerToMain[id];
+    const visited = new Set([id]);
+    while (targetMain && !presentIds.has(targetMain) && !visited.has(targetMain)) {
+      visited.add(targetMain);
+      targetMain = partnerToMain[targetMain];
+    }
+    if (targetMain && targetMain !== id && presentIds.has(targetMain)) {
+      // Avoid cycles back to self
+      const rootCheck = new Set([id, targetMain]);
+      let walk = partnerToMain[targetMain];
+      let hasCycle = false;
+      while (walk) {
+        if (walk === id) { hasCycle = true; break; }
+        if (rootCheck.has(walk)) break;
+        rootCheck.add(walk);
+        walk = partnerToMain[walk];
+      }
+      if (!hasCycle) {
+        attachedSet.add(item);
+        if (!directChildren.has(targetMain)) directChildren.set(targetMain, []);
+        directChildren.get(targetMain).push(item);
+      }
+    }
+  }
+
+  if (attachedSet.size === 0) {
+    return nonDiger.concat(digerItems);
+  }
+
+  const childSortBy = opts.sortBy === 'vote' ? 'vote' : 'seats';
+  const childCmp = (a, b) => {
+    const sd = (Number(getSeats(b)) || 0) - (Number(getSeats(a)) || 0);
+    const vd = (Number(getVal(b)) || 0) - (Number(getVal(a)) || 0);
+    if (childSortBy === 'vote') {
+      if (Math.abs(vd) > 1e-9) return vd;
+      if (Math.abs(sd) > 1e-9) return sd;
+    } else {
+      if (Math.abs(sd) > 1e-9) return sd;
+      if (Math.abs(vd) > 1e-9) return vd;
+    }
+    return (origIndex.get(a) || 0) - (origIndex.get(b) || 0);
+  };
+
+  for (const list of directChildren.values()) {
+    list.sort(childCmp);
+  }
+
+  const out = [];
+  const emitted = new Set();
+  const appendWithChildren = (item) => {
+    if (emitted.has(item)) return;
+    emitted.add(item);
+    out.push(item);
+    const id = getId(item);
+    const kids = id ? directChildren.get(id) : null;
+    if (kids && kids.length > 0) {
+      for (const kid of kids) {
+        appendWithChildren(kid);
+      }
+    }
+  };
+
+  for (const item of nonDiger) {
+    if (!attachedSet.has(item)) {
+      appendWithChildren(item);
+    }
+  }
+  // Safety: emit any unemitted item (should not happen)
+  for (const item of nonDiger) {
+    if (!emitted.has(item)) {
+      appendWithChildren(item);
+    }
+  }
+  return out.concat(digerItems);
+}
+
+function sortElectionResultRows(items, sortBy = 'vote', opts = {}) {
+  if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? items.slice() : [];
+  const mode = sortBy === 'seats' ? 'seats' : 'vote';
+  const getId = typeof opts.getId === 'function' ? opts.getId : (x) => (typeof x === 'string' ? x : x?.id);
+  const getSeats = typeof opts.getSeats === 'function' ? opts.getSeats : (x) => Number(x?.seats || 0);
+  const getVal = typeof opts.getVal === 'function' ? opts.getVal : (x) => Number(x?.val || 0);
+  const isDiger = typeof opts.isDiger === 'function' ? opts.isDiger : (x) => isDigerAnyId(getId(x));
+  return items.slice().sort((a, b) => {
+    const da = isDiger(a) ? 1 : 0;
+    const db = isDiger(b) ? 1 : 0;
+    if (da !== db) return da - db;
+    const sd = (Number(getSeats(b)) || 0) - (Number(getSeats(a)) || 0);
+    const vd = (Number(getVal(b)) || 0) - (Number(getVal(a)) || 0);
+    if (mode === 'seats') {
+      if (Math.abs(sd) > 1e-9) return sd;
+      if (Math.abs(vd) > 1e-9) return vd;
+    } else {
+      if (Math.abs(vd) > 1e-9) return vd;
+      if (Math.abs(sd) > 1e-9) return sd;
+    }
+    return 0;
+  });
+}
+
+function slicePreservingJointListPartners(ordered, limit, partnerToMain, getId = (x) => x?.id) {
+  if (!Array.isArray(ordered)) return [];
+  const cap = Math.max(0, Number(limit) || 0);
+  if (ordered.length <= cap) return ordered.slice();
+  if (!partnerToMain || typeof partnerToMain !== 'object' || Object.keys(partnerToMain).length === 0) {
+    return ordered.slice(0, cap);
+  }
+  const out = ordered.slice(0, cap);
+  const includedIds = new Set(out.map((item) => getId(item)).filter(Boolean));
+  for (let i = cap; i < ordered.length; i++) {
+    const item = ordered[i];
+    const id = getId(item);
+    if (!id || isDigerAnyId(id)) continue;
+    let cur = partnerToMain[id];
+    const visited = new Set([id]);
+    let belongsToIncluded = false;
+    while (cur && !visited.has(cur)) {
+      visited.add(cur);
+      if (includedIds.has(cur)) {
+        belongsToIncluded = true;
+        break;
+      }
+      cur = partnerToMain[cur];
+    }
+    if (belongsToIncluded) {
+      out.push(item);
+      includedIds.add(id);
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
+function _buildPartnerToMainFromJlDetails(detailsList, effSeats, votesMap, sim = state.sim) {
+  if (!sim || isJointListMergedView(sim) || !Array.isArray(detailsList) || detailsList.length === 0) return {};
+  const byPartner = {};
+  for (const d of detailsList) {
+    const mainPid = d?.mainPartyId;
+    if (!mainPid || !d?.electedByParty) continue;
+    for (const [spid, cntRaw] of Object.entries(d.electedByParty)) {
+      const cnt = Number(cntRaw || 0);
+      if (!spid || spid === mainPid || cnt <= 0 || isDigerAnyId(spid)) continue;
+      if (!byPartner[spid]) byPartner[spid] = { total: 0, byMain: {} };
+      byPartner[spid].total += cnt;
+      byPartner[spid].byMain[mainPid] = (byPartner[spid].byMain[mainPid] || 0) + cnt;
+    }
+  }
+  const njlMap = sim.njlActivePartnerMap || {};
+  const activeCheck = (pid) => (typeof isPartyActive === 'function' ? isPartyActive(pid) : true);
+  const out = {};
+  for (const [spid, info] of Object.entries(byPartner)) {
+    if (info.total <= 0) continue;
+    const totalSeats = Number(effSeats?.[spid] || 0);
+    const votePct = Number(votesMap?.[spid] || 0);
+    if (njlMap[spid] || !activeCheck(spid) || totalSeats <= info.total || votePct <= 1e-6) {
+      let bestMain = null;
+      let bestCnt = -1;
+      for (const [mPid, mCnt] of Object.entries(info.byMain)) {
+        if (mCnt > bestCnt) {
+          bestCnt = mCnt;
+          bestMain = mPid;
+        }
+      }
+      if (bestMain) out[spid] = bestMain;
+    }
+  }
+  return out;
+}
+
+function getNationalJointListPartnerToMain(sim = state.sim) {
+  if (!sim || isJointListMergedView(sim) || !sim.provinceResults) return {};
+  const detailsList = [];
+  for (const prov of PROVINCES) {
+    const res = sim.provinceResults[prov.id];
+    if (res && Array.isArray(res.jointListDetails) && res.jointListDetails.length > 0) {
+      for (const d of res.jointListDetails) detailsList.push(d);
+    }
+  }
+  return _buildPartnerToMainFromJlDetails(detailsList, getEffectiveSeatsTotal(sim), sim.weightedNational || {}, sim);
+}
+
+function getUnitJointListPartnerToMain(res, sim = state.sim) {
+  if (!res || !sim || isJointListMergedView(sim) || !Array.isArray(res.jointListDetails) || res.jointListDetails.length === 0) {
+    return {};
+  }
+  return _buildPartnerToMainFromJlDetails(res.jointListDetails, getEffectiveUnitSeats(res), res.simVotes || {}, sim);
+}
+
+function getGeoRegionJointListPartnerToMain(sim, rProvs, rSt) {
+  if (!sim || isJointListMergedView(sim) || !Array.isArray(rProvs) || !rSt) return {};
+  const detailsList = [];
+  for (const prov of rProvs) {
+    const res = sim.provinceResults?.[prov.id];
+    if (res && Array.isArray(res.jointListDetails) && res.jointListDetails.length > 0) {
+      for (const d of res.jointListDetails) detailsList.push(d);
+    }
+  }
+  return _buildPartnerToMainFromJlDetails(detailsList, rSt.seats || {}, rSt.simVotes || {}, sim);
+}
+
+function mcBuildActiveJlP2M(entities, statsArr, jlMainByParty, isUnitScope = false, units = null) {
+  if (!jlMainByParty || typeof jlMainByParty !== 'object' || !Array.isArray(entities) || !Array.isArray(statsArr)) {
+    return {};
+  }
+  const out = {};
+  for (let i = 0; i < entities.length; i++) {
+    const p = entities[i];
+    if (!p || !p.id || isDigerAnyId(p.id)) continue;
+    const rawMain = jlMainByParty[p.id];
+    if (!rawMain || rawMain === p.id) continue;
+    const st = statsArr[i];
+    if (!st) continue;
+    const seatMean = Number(st.seatMean ?? st.seatStats?.mean ?? 0);
+    const seatProb = Number(st.probAtLeast1 ?? 0);
+    const seatMax = Number(st.seatStats?.max ?? 0);
+    const voteMean = Number(st.voteStats?.mean ?? 0);
+    if (seatMean > 0 || seatProb > 0.05 || seatMax > 0) {
+      let attach = Boolean(p.isPassiveJlOnly || voteMean <= 0.05 || (isUnitScope && (seatProb > 0.05 || seatMean > 0)));
+      if (!attach && !isUnitScope && Array.isArray(units) && units.length > 0 && seatMean > 0) {
+        let jlSeatSum = 0;
+        const mainCounts = {};
+        for (const u of units) {
+          const uMain = u?.jlMainByParty?.[p.id];
+          if (!uMain) continue;
+          const uSeat = Number(u.partyStats?.[i]?.seatMean || 0);
+          if (uSeat > 0) {
+            jlSeatSum += uSeat;
+            mainCounts[uMain] = (mainCounts[uMain] || 0) + uSeat;
+          }
+        }
+        if (jlSeatSum > 0 && seatMean <= jlSeatSum + 1e-4) {
+          attach = true;
+          let bestMain = rawMain;
+          let bestCnt = -1;
+          for (const [mPid, cnt] of Object.entries(mainCounts)) {
+            if (cnt > bestCnt) {
+              bestCnt = cnt;
+              bestMain = mPid;
+            }
+          }
+          out[p.id] = bestMain;
+          continue;
+        }
+      }
+      if (attach) {
+        out[p.id] = rawMain;
+      }
+    }
+  }
+  return out;
+}
+

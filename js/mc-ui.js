@@ -17,6 +17,10 @@ const mcUiState = {
   coalitionPartyIndices: [0],
   regionScope: 'province', // 'province' | 'constituency'
   entityViewMode: 'party', // 'party' | 'alliance'
+  partySortBy: 'seats', // 'vote' | 'seats'
+  allianceSortBy: 'seats', // 'vote' | 'seats'
+  natSideSortBy: 'seats', // 'vote' | 'seats'
+  regSideSortBy: 'vote', // 'vote' | 'seats'
   regionSearch: '',
   regionFilter: 'all', // 'all' | 'competitive' | region name
   selectedRegionIdx: null, // Varsayılan: Türkiye Geneli (il seçilince dolar)
@@ -159,6 +163,18 @@ function renderMcEntityViewSwitch(compact = false, attrName = 'data-mc-entity-vi
     <div class="${wrapCls}">
       <button type="button" ${attrName}="party" class="${btnCls} transition ${mode === 'party' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">Parti</button>
       <button type="button" ${attrName}="alliance" class="${btnCls} transition ${mode === 'alliance' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">İttifak</button>
+    </div>
+  `;
+}
+
+function renderMcSortSwitch(current, attrName, compact = false) {
+  const mode = current === 'seats' ? 'seats' : 'vote';
+  const btnCls = compact ? 'px-2 py-0.5 rounded-[6px]' : 'px-2.5 py-1 rounded-[7px]';
+  const wrapCls = compact ? 'ui-segmented inline-flex text-[11px] font-bold' : 'ui-segmented inline-flex text-xs font-bold';
+  return `
+    <div class="${wrapCls}" title="Sıralama ölçütü">
+      <button type="button" ${attrName}="vote" aria-pressed="${mode === 'vote' ? 'true' : 'false'}" class="${btnCls} transition ${mode === 'vote' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">Oy</button>
+      <button type="button" ${attrName}="seats" aria-pressed="${mode === 'seats' ? 'true' : 'false'}" class="${btnCls} transition ${mode === 'seats' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">MV</button>
     </div>
   `;
 }
@@ -489,9 +505,38 @@ function renderMcSubTabs(results) {
 }
 
 function renderMcTbmmTab(results) {
-  const sortedParties = results.parties
-    .slice()
-    .sort((a, b) => mcUiDigerLastCmp(a, b) || (b.seatStats.mean - a.seatStats.mean) || (b.voteStats.mean - a.voteStats.mean));
+  const partySortBy = mcUiState.partySortBy === 'vote' ? 'vote' : 'seats';
+  const allianceSortBy = mcUiState.allianceSortBy === 'vote' ? 'vote' : 'seats';
+  const sortedPartiesRaw = typeof sortElectionResultRows === 'function'
+    ? sortElectionResultRows(results.parties, partySortBy, {
+        getId: (p) => p.id,
+        getSeats: (p) => p.seatStats?.mean || 0,
+        getVal: (p) => p.voteStats?.mean || 0,
+        isDiger: (p) => mcUiIsDiger(p),
+      })
+    : results.parties
+        .slice()
+        .sort((a, b) => mcUiDigerLastCmp(a, b) || (partySortBy === 'vote' ? ((b.voteStats.mean - a.voteStats.mean) || (b.seatStats.mean - a.seatStats.mean)) : ((b.seatStats.mean - a.seatStats.mean) || (b.voteStats.mean - a.voteStats.mean))));
+  const natJlP2M = typeof mcBuildActiveJlP2M === 'function'
+    ? mcBuildActiveJlP2M(results.parties, results.parties, results.jlMainByParty, false, results.provinces)
+    : {};
+  const sortedParties = typeof orderItemsWithJointListPartners === 'function'
+    ? orderItemsWithJointListPartners(sortedPartiesRaw, natJlP2M, {
+        getId: (p) => p.id,
+        getSeats: (p) => p.seatStats?.mean || 0,
+        getVal: (p) => p.voteStats?.mean || 0,
+        isDiger: (p) => mcUiIsDiger(p),
+        sortBy: partySortBy,
+      })
+    : sortedPartiesRaw;
+  const sortedAlliances = typeof sortElectionResultRows === 'function'
+    ? sortElectionResultRows(results.alliances, allianceSortBy, {
+        getId: (a) => a.id,
+        getSeats: (a) => a.seatStats?.mean || 0,
+        getVal: (a) => a.voteStats?.mean || 0,
+        isDiger: (a) => mcUiIsDiger(a),
+      })
+    : results.alliances.slice();
 
   const nonDigerParties = results.parties.filter((p) => !mcUiIsDiger(p));
   const topSeatLeader = (nonDigerParties.length > 0 ? nonDigerParties : results.parties)
@@ -572,6 +617,7 @@ function renderMcTbmmTab(results) {
             <h3 class="text-sm font-extrabold text-slate-900">Ülke Geneli Parti Oy &amp; Vekil İhtimalleri</h3>
             <p class="text-[11px] text-slate-500">P5–P95 aralığı sonuçların %90'ının düştüğü bandı gösterir. Vekil birinciliği olasılığı eşitlik dahil 1. olma sıklığıdır.</p>
           </div>
+          ${renderMcSortSwitch(partySortBy, 'data-mc-party-sort', true)}
         </div>
         <div class="overflow-x-auto border border-slate-200/90 rounded-[10px]">
           <table class="w-full text-xs text-left border-collapse tabular-nums">
@@ -579,9 +625,9 @@ function renderMcTbmmTab(results) {
               <tr>
                 <th class="py-2.5 px-3">Parti</th>
                 <th class="py-2.5 px-2 text-right">Hedef</th>
-                <th class="py-2.5 px-2 text-right">Oy Ort ± SS</th>
+                <th data-mc-party-sort="vote" class="py-2.5 px-2 text-right cursor-pointer select-none hover:text-slate-950 ${partySortBy === 'vote' ? 'text-slate-950' : ''}">Oy Ort ± SS${partySortBy === 'vote' ? ' ↓' : ''}</th>
                 <th class="py-2.5 px-2 text-right">Oy Medyan (P5–P95)</th>
-                <th class="py-2.5 px-2 text-right">Vekil Ort ± SS</th>
+                <th data-mc-party-sort="seats" class="py-2.5 px-2 text-right cursor-pointer select-none hover:text-slate-950 ${partySortBy === 'seats' ? 'text-slate-950' : ''}">Vekil Ort ± SS${partySortBy === 'seats' ? ' ↓' : ''}</th>
                 <th class="py-2.5 px-2 text-right">Vekil Medyan (P5–P95)</th>
                 <th class="py-2.5 px-2 text-center">Oy 1. %</th>
                 <th class="py-2.5 px-2 text-center">Vekil 1. %</th>
@@ -620,14 +666,17 @@ function renderMcTbmmTab(results) {
 
       ${results.alliances.length > 0 ? `
         <div class="ui-card p-4 space-y-2.5">
-          <h3 class="text-sm font-extrabold text-slate-900">İttifak Bazlı Olasılıklar</h3>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-slate-900">İttifak Bazlı Olasılıklar</h3>
+            ${renderMcSortSwitch(allianceSortBy, 'data-mc-alliance-sort', true)}
+          </div>
           <div class="overflow-x-auto border border-slate-200/90 rounded-[10px]">
             <table class="w-full text-xs text-left border-collapse tabular-nums">
               <thead class="bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold text-slate-600 uppercase">
                 <tr>
                   <th class="py-2 px-3">İttifak</th>
-                  <th class="py-2 px-2 text-right">Oy Ort (P5–P95)</th>
-                  <th class="py-2 px-2 text-right">Vekil Ort (P5–P95)</th>
+                  <th data-mc-alliance-sort="vote" class="py-2 px-2 text-right cursor-pointer select-none hover:text-slate-950 ${allianceSortBy === 'vote' ? 'text-slate-950' : ''}">Oy Ort (P5–P95)${allianceSortBy === 'vote' ? ' ↓' : ''}</th>
+                  <th data-mc-alliance-sort="seats" class="py-2 px-2 text-right cursor-pointer select-none hover:text-slate-950 ${allianceSortBy === 'seats' ? 'text-slate-950' : ''}">Vekil Ort (P5–P95)${allianceSortBy === 'seats' ? ' ↓' : ''}</th>
                   <th class="py-2 px-2 text-center">1. İttifak %</th>
                   <th class="py-2 px-2 text-center">Baraj Geçme %</th>
                   <th class="py-2 px-2 text-center">≥301</th>
@@ -635,7 +684,7 @@ function renderMcTbmmTab(results) {
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
-                ${results.alliances.map((al) => `
+                ${sortedAlliances.map((al) => `
                   <tr>
                     <td class="py-2 px-3 font-bold text-slate-900">
                       <span class="inline-flex items-center gap-1.5">
@@ -1114,11 +1163,24 @@ function renderMcProvincesTab(results) {
                 const topP = ev.entities[ev.topWinnerIdx];
                 const topProb = ev.firstVoteProb[ev.topWinnerIdx];
                 const topTip = getMcEntityTooltip(results, topP);
-                const seatChips = ev.stats
-                  .map((st, eIdx) => ({ p: ev.entities[eIdx], pr: st?.probAtLeast1 || 0 }))
+                const itemJlP2M = !isAllView && typeof mcBuildActiveJlP2M === 'function'
+                  ? mcBuildActiveJlP2M(ev.entities, ev.stats, item.jlMainByParty, true)
+                  : {};
+                const seatChipsRaw = ev.stats
+                  .map((st, eIdx) => ({ p: ev.entities[eIdx], pr: st?.probAtLeast1 || 0, sm: st?.seatMean || 0, vm: st?.voteStats?.mean || 0 }))
                   .filter((x) => x.p && !mcUiIsDiger(x.p) && x.pr >= 1)
-                  .sort((a, b) => b.pr - a.pr)
-                  .slice(0, 5);
+                  .sort((a, b) => b.pr - a.pr);
+                const seatChipsOrdered = typeof orderItemsWithJointListPartners === 'function' && !isAllView
+                  ? orderItemsWithJointListPartners(seatChipsRaw, itemJlP2M, {
+                      getId: (x) => x.p.id,
+                      getSeats: (x) => x.sm,
+                      getVal: (x) => x.vm,
+                      isDiger: (x) => mcUiIsDiger(x.p),
+                    })
+                  : seatChipsRaw;
+                const seatChips = typeof slicePreservingJointListPartners === 'function' && !isAllView
+                  ? slicePreservingJointListPartners(seatChipsOrdered, 5, itemJlP2M, (x) => x.p.id)
+                  : seatChipsOrdered.slice(0, 5);
                 return `
                   <tr data-mc-region-row="${item.idx}" class="cursor-pointer transition ${active ? 'bg-indigo-50/80' : 'hover:bg-slate-50/90'}">
                     <td class="py-2 px-2.5 font-bold text-slate-900 whitespace-nowrap">${item.plate} ${mcEsc(item.name)}</td>
@@ -1759,6 +1821,24 @@ function bindMonteCarloTabEvents(body) {
       mcUiState.entityViewMode = btn.getAttribute('data-mc-entity-view') === 'alliance' ? 'alliance' : 'party';
       renderMcTabsOnly();
       if (typeof updateMcMapPanel === 'function') updateMcMapPanel(false);
+    });
+  });
+
+  body.querySelectorAll('[data-mc-party-sort]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const nextSort = el.getAttribute('data-mc-party-sort') === 'vote' ? 'vote' : 'seats';
+      if (mcUiState.partySortBy === nextSort) return;
+      mcUiState.partySortBy = nextSort;
+      renderMcTabsOnly();
+    });
+  });
+
+  body.querySelectorAll('[data-mc-alliance-sort]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const nextSort = el.getAttribute('data-mc-alliance-sort') === 'vote' ? 'vote' : 'seats';
+      if (mcUiState.allianceSortBy === nextSort) return;
+      mcUiState.allianceSortBy = nextSort;
+      renderMcTabsOnly();
     });
   });
 

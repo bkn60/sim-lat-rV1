@@ -604,11 +604,24 @@ function showMcProvinceTooltip(event, provIdx) {
     return;
   }
 
-  const topWin = pr.firstVoteProb
+  const tipJlP2M = typeof mcBuildActiveJlP2M === 'function'
+    ? mcBuildActiveJlP2M(results.parties, pr.partyStats, pr.jlMainByParty, true)
+    : {};
+  const topWinRaw = pr.firstVoteProb
     .map((prob, pIdx) => ({ p: results.parties[pIdx], prob, st: pr.partyStats[pIdx] }))
     .filter((x) => x.p && !mcIsDigerMeta(x.p) && (x.prob >= 0.1 || x.st.probAtLeast1 >= 0.5))
-    .sort((a, b) => b.prob - a.prob || b.st.voteStats.mean - a.st.voteStats.mean)
-    .slice(0, 4);
+    .sort((a, b) => b.prob - a.prob || b.st.voteStats.mean - a.st.voteStats.mean);
+  const topWinOrdered = typeof orderItemsWithJointListPartners === 'function'
+    ? orderItemsWithJointListPartners(topWinRaw, tipJlP2M, {
+        getId: (x) => x.p.id,
+        getSeats: (x) => x.st?.seatMean || 0,
+        getVal: (x) => x.st?.voteStats?.mean || 0,
+        isDiger: (x) => mcIsDigerMeta(x.p),
+      })
+    : topWinRaw;
+  const topWin = typeof slicePreservingJointListPartners === 'function'
+    ? slicePreservingJointListPartners(topWinOrdered, 4, tipJlP2M, (x) => x.p.id)
+    : topWinOrdered.slice(0, 4);
 
   let presHtml = '';
   if (presRow) {
@@ -1190,16 +1203,39 @@ function renderMcMapSidePanel(results) {
       mcUiState.selectedRegionPartyIdx = 0;
     }
     const activeNatEntityIdx = isAllNat ? mcUiState.selectedRegionBlockIdx : mcUiState.selectedRegionPartyIdx;
-    const natRows = natEntities
+    const natJlP2M = !isAllNat && typeof mcBuildActiveJlP2M === 'function'
+      ? mcBuildActiveJlP2M(natEntities, natStats, results.jlMainByParty, false, results.provinces)
+      : {};
+    const natSideSortBy = mcUiState.natSideSortBy === 'vote' ? 'vote' : 'seats';
+    const natRowsRawBase = natEntities
       .map((meta, eIdx) => {
         const st = natStats[eIdx];
         return { meta, st, eIdx };
       })
-      .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.seatStats?.max || 0) > 0))
-      .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
+      .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.seatStats?.max || 0) > 0));
+    const natRowsRaw = typeof sortElectionResultRows === 'function'
+      ? sortElectionResultRows(natRowsRawBase, natSideSortBy, {
+          getId: (x) => x.meta.id,
+          getSeats: (x) => x.st?.seatStats?.mean || 0,
+          getVal: (x) => x.st?.voteStats?.mean || 0,
+          isDiger: (x) => mcIsDigerMeta(x.meta),
+        })
+      : natRowsRawBase.sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || (natSideSortBy === 'vote' ? (((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)) || ((b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0))) : (((b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)))));
+    const natRows = !isAllNat && typeof orderItemsWithJointListPartners === 'function'
+      ? orderItemsWithJointListPartners(natRowsRaw, natJlP2M, {
+          getId: (x) => x.meta.id,
+          getSeats: (x) => x.st?.seatStats?.mean || 0,
+          getVal: (x) => x.st?.voteStats?.mean || 0,
+          isDiger: (x) => mcIsDigerMeta(x.meta),
+          sortBy: natSideSortBy,
+        })
+      : natRowsRaw;
 
     const natEntitySwitchHtml = typeof renderMcEntityViewSwitch === 'function'
       ? renderMcEntityViewSwitch(true, 'data-mc-side-entity-view')
+      : '';
+    const natSortSwitchHtml = typeof renderMcSortSwitch === 'function'
+      ? renderMcSortSwitch(natSideSortBy, 'data-mc-nat-side-sort', true)
       : '';
 
     panel.innerHTML = `
@@ -1219,7 +1255,10 @@ function renderMcMapSidePanel(results) {
 
         <div class="flex flex-wrap items-center justify-between gap-2">
           ${renderSideElectionBar() || '<span></span>'}
-          ${natEntitySwitchHtml}
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${natSortSwitchHtml}
+            ${natEntitySwitchHtml}
+          </div>
         </div>
 
         <div class="overflow-x-auto max-h-[340px] overflow-y-auto custom-scroll border border-slate-200/90 rounded-[10px]">
@@ -1227,9 +1266,9 @@ function renderMcMapSidePanel(results) {
             <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
               <tr>
                 <th class="py-1.5 px-2">${isAllNat ? 'İttifak' : 'Parti'}</th>
-                <th class="py-1.5 px-1.5 text-right">Oy Med. (P5–P95)</th>
+                <th data-mc-nat-side-sort="vote" class="py-1.5 px-1.5 text-right cursor-pointer select-none hover:text-slate-950 ${natSideSortBy === 'vote' ? 'text-slate-950' : ''}">Oy Med. (P5–P95)${natSideSortBy === 'vote' ? ' ↓' : ''}</th>
                 <th class="py-1.5 px-1.5 text-center">1. %</th>
-                <th class="py-1.5 px-1.5 text-right">Ort. MV</th>
+                <th data-mc-nat-side-sort="seats" class="py-1.5 px-1.5 text-right cursor-pointer select-none hover:text-slate-950 ${natSideSortBy === 'seats' ? 'text-slate-950' : ''}">Ort. MV${natSideSortBy === 'seats' ? ' ↓' : ''}</th>
                 <th class="py-1.5 px-1.5 text-center">Baraj %</th>
                 <th class="py-1.5 px-1.5 text-center">≥301</th>
               </tr>
@@ -1272,6 +1311,14 @@ function renderMcMapSidePanel(results) {
         renderMcMapBottomSection(results);
       });
     });
+    panel.querySelectorAll('[data-mc-nat-side-sort]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const nextSort = el.getAttribute('data-mc-nat-side-sort') === 'vote' ? 'vote' : 'seats';
+        if (mcUiState.natSideSortBy === nextSort) return;
+        mcUiState.natSideSortBy = nextSort;
+        renderMcMapSidePanel(results);
+      });
+    });
     bindSideElectionAndCbEvents('province');
     return;
   }
@@ -1298,10 +1345,30 @@ function renderMcMapSidePanel(results) {
     mcUiState.selectedRegionPartyIdx = 0;
   }
   const activeRegEntityIdx = isAllModeReg ? mcUiState.selectedRegionBlockIdx : mcUiState.selectedRegionPartyIdx;
-  const selEntities = regEv.stats
+  const selJlP2M = !isAllModeReg && typeof mcBuildActiveJlP2M === 'function'
+    ? mcBuildActiveJlP2M(regEv.entities, regEv.stats, sel.jlMainByParty, true)
+    : {};
+  const regSideSortBy = mcUiState.regSideSortBy === 'seats' ? 'seats' : 'vote';
+  const selEntitiesRawBase = regEv.stats
     .map((st, eIdx) => ({ meta: regEv.entities[eIdx], st, firstProb: regEv.firstVoteProb[eIdx] || 0 }))
-    .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.probAtLeast1 || 0) > 0.05))
-    .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
+    .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.probAtLeast1 || 0) > 0.05));
+  const selEntitiesRaw = typeof sortElectionResultRows === 'function'
+    ? sortElectionResultRows(selEntitiesRawBase, regSideSortBy, {
+        getId: (x) => x.meta.id,
+        getSeats: (x) => x.st?.seatMean || 0,
+        getVal: (x) => x.st?.voteStats?.mean || 0,
+        isDiger: (x) => mcIsDigerMeta(x.meta),
+      })
+    : selEntitiesRawBase.sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || (regSideSortBy === 'seats' ? (((b.st.seatMean || 0) - (a.st.seatMean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0))) : ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0))));
+  const selEntities = !isAllModeReg && typeof orderItemsWithJointListPartners === 'function'
+    ? orderItemsWithJointListPartners(selEntitiesRaw, selJlP2M, {
+        getId: (x) => x.meta.id,
+        getSeats: (x) => x.st?.seatMean || 0,
+        getVal: (x) => x.st?.voteStats?.mean || 0,
+        isDiger: (x) => mcIsDigerMeta(x.meta),
+        sortBy: regSideSortBy,
+      })
+    : selEntitiesRaw;
 
   const provPresRow = results.presidential ? results.presidential.provPres[provObj.idx] : null;
   const isZoomedOnThisProv = mcUiState.zoomedProvId === provObj.id && mcUiState.mapLevel === 'province';
@@ -1432,6 +1499,9 @@ function renderMcMapSidePanel(results) {
   const regEntitySwitchHtml = typeof renderMcEntityViewSwitch === 'function'
     ? renderMcEntityViewSwitch(true, 'data-mc-side-entity-view')
     : '';
+  const regSortSwitchHtml = typeof renderMcSortSwitch === 'function'
+    ? renderMcSortSwitch(regSideSortBy, 'data-mc-reg-side-sort', true)
+    : '';
 
   panel.innerHTML = `
     <div class="space-y-3">
@@ -1459,7 +1529,10 @@ function renderMcMapSidePanel(results) {
 
       <div class="flex flex-wrap items-center justify-between gap-2">
         ${renderSideElectionBar() || '<span></span>'}
-        ${regEntitySwitchHtml}
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${regSortSwitchHtml}
+          ${regEntitySwitchHtml}
+        </div>
       </div>
 
       ${(provConsts.length > 1 || provDists.length > 0) ? `
@@ -1486,9 +1559,9 @@ function renderMcMapSidePanel(results) {
           <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
             <tr>
               <th class="py-1.5 px-2">${isAllModeReg ? 'İttifak' : 'Parti'}</th>
-              <th class="py-1.5 px-1.5 text-right">Oy Med. (P5–P95)</th>
+              <th data-mc-reg-side-sort="vote" class="py-1.5 px-1.5 text-right cursor-pointer select-none hover:text-slate-950 ${regSideSortBy === 'vote' ? 'text-slate-950' : ''}">Oy Med. (P5–P95)${regSideSortBy === 'vote' ? ' ↓' : ''}</th>
               <th class="py-1.5 px-1.5 text-center">1. %</th>
-              <th class="py-1.5 px-1.5 text-right">Ort. MV</th>
+              <th data-mc-reg-side-sort="seats" class="py-1.5 px-1.5 text-right cursor-pointer select-none hover:text-slate-950 ${regSideSortBy === 'seats' ? 'text-slate-950' : ''}">Ort. MV${regSideSortBy === 'seats' ? ' ↓' : ''}</th>
               <th class="py-1.5 px-1.5 text-center">≥1 MV</th>
               <th class="py-1.5 px-1.5 text-center">≥2 MV</th>
               <th class="py-1.5 px-1.5 text-center">≥3 MV</th>
@@ -1560,6 +1633,14 @@ function renderMcMapSidePanel(results) {
       else mcUiState.selectedRegionPartyIdx = idx;
       renderMcMapSidePanel(results);
       renderMcMapBottomSection(results);
+    });
+  });
+  panel.querySelectorAll('[data-mc-reg-side-sort]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const nextSort = el.getAttribute('data-mc-reg-side-sort') === 'seats' ? 'seats' : 'vote';
+      if (mcUiState.regSideSortBy === nextSort) return;
+      mcUiState.regSideSortBy = nextSort;
+      renderMcMapSidePanel(results);
     });
   });
   bindSideElectionAndCbEvents('province');
@@ -1814,14 +1895,33 @@ function renderMcMapBottomSection(results) {
       ? buildMcNationalHistogram(results, histKind, selIdx, 'votes')
       : { bins: [] };
 
-    const mvCompare = natStats
+    const natBottomJlP2M = !isAllNat && typeof mcBuildActiveJlP2M === 'function'
+      ? mcBuildActiveJlP2M(natEntities, natStats, results.jlMainByParty, false, results.provinces)
+      : {};
+    const mvCompareRaw = natStats
       .map((st, eIdx) => ({ meta: natEntities[eIdx], st, eIdx }))
       .filter((x) => x.meta && x.st && ((x.st.seatStats?.mean || 0) >= 0.05 || (x.st.seatStats?.max || 0) > 0))
       .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.seatStats?.mean || 0) - (a.st.seatStats?.mean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
-    const voteCompare = natStats
+    const mvCompare = !isAllNat && typeof orderItemsWithJointListPartners === 'function'
+      ? orderItemsWithJointListPartners(mvCompareRaw, natBottomJlP2M, {
+          getId: (x) => x.meta.id,
+          getSeats: (x) => x.st?.seatStats?.mean || 0,
+          getVal: (x) => x.st?.voteStats?.mean || 0,
+          isDiger: (x) => mcIsDigerMeta(x.meta),
+        })
+      : mvCompareRaw;
+    const voteCompareRaw = natStats
       .map((st, eIdx) => ({ meta: natEntities[eIdx], st, eIdx }))
       .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.voteStats?.mean || 0) >= 0.05))
       .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
+    const voteCompare = !isAllNat && typeof orderItemsWithJointListPartners === 'function'
+      ? orderItemsWithJointListPartners(voteCompareRaw, natBottomJlP2M, {
+          getId: (x) => x.meta.id,
+          getSeats: (x) => x.st?.seatStats?.mean || 0,
+          getVal: (x) => x.st?.voteStats?.mean || 0,
+          isDiger: (x) => mcIsDigerMeta(x.meta),
+        })
+      : voteCompareRaw;
 
     bottomEl.innerHTML = `
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -2138,10 +2238,21 @@ function renderMcMapBottomSection(results) {
   const selPartyMeta = mvEntities[selPartyIdx] || mvEntities[0];
   const selPartyStat = regEv.stats[selPartyIdx];
 
-  const mvCompareParties = regEv.stats
+  const regBottomJlP2M = !isAllMode && typeof mcBuildActiveJlP2M === 'function'
+    ? mcBuildActiveJlP2M(mvEntities, regEv.stats, regionItem.jlMainByParty, true)
+    : {};
+  const mvComparePartiesRaw = regEv.stats
     .map((st, eIdx) => ({ meta: mvEntities[eIdx], st }))
     .filter((x) => x.meta && x.st && ((x.st.seatMean || 0) >= 0.01 || (x.st.probAtLeast1 || 0) >= 0.5))
     .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.st.seatMean || 0) - (a.st.seatMean || 0)) || ((b.st.voteStats?.mean || 0) - (a.st.voteStats?.mean || 0)));
+  const mvCompareParties = !isAllMode && typeof orderItemsWithJointListPartners === 'function'
+    ? orderItemsWithJointListPartners(mvComparePartiesRaw, regBottomJlP2M, {
+        getId: (x) => x.meta.id,
+        getSeats: (x) => x.st?.seatMean || 0,
+        getVal: (x) => x.st?.voteStats?.mean || 0,
+        isDiger: (x) => mcIsDigerMeta(x.meta),
+      })
+    : mvComparePartiesRaw;
 
   const distEv = showDist && typeof getMcEntityViewForItem === 'function'
     ? getMcEntityViewForItem(results, distObj, 'district')
@@ -2174,15 +2285,24 @@ function renderMcMapBottomSection(results) {
     ? `${distObj.name} (${distObj.plate} ${distObj.provName}) · İlçe Oy Oranı Dağılımı`
     : `${regionItem.plate} ${regionItem.name} · ${isConst ? 'Seçim Çevresi' : 'İl'} Oy Oranı Dağılımı`;
 
-  const voteCompareParties = (showDist ? distEv.stats : regEv.stats)
+  const voteComparePartiesRaw = (showDist ? distEv.stats : regEv.stats)
     .map((st, eIdx) => ({
       meta: voteEntities[eIdx],
       vStat: showDist ? st : st?.voteStats,
+      seatMean: showDist ? 0 : (st?.seatMean || 0),
       seatProb: showDist ? 0 : (st?.probAtLeast1 || 0),
       firstProb: showDist ? (distEv.firstVoteProb[eIdx] || 0) : (regEv.firstVoteProb[eIdx] || 0),
     }))
     .filter((x) => x.meta && x.vStat && (x.vStat.max > 0.05 || x.vStat.mean >= 0.05 || x.seatProb > 0.05))
     .sort((a, b) => mcDigerLastCmp(a.meta, b.meta) || ((b.vStat?.mean ?? -1) - (a.vStat?.mean ?? -1)) || (b.firstProb - a.firstProb));
+  const voteCompareParties = !showDist && !isAllMode && typeof orderItemsWithJointListPartners === 'function'
+    ? orderItemsWithJointListPartners(voteComparePartiesRaw, regBottomJlP2M, {
+        getId: (x) => x.meta.id,
+        getSeats: (x) => x.seatMean,
+        getVal: (x) => x.vStat?.mean || 0,
+        isDiger: (x) => mcIsDigerMeta(x.meta),
+      })
+    : voteComparePartiesRaw;
 
   bottomEl.innerHTML = `
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">

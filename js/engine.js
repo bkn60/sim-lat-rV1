@@ -3335,7 +3335,11 @@ function computeTurnoutAdjustedData(settings) {
         votesBase: V,
         electorate: E,
         turnoutBase: E > 0 ? (K / E) * 100 : null,
+        turnoutMain: E > 0 ? (usedNew / E) * 100 : null,
         turnoutNew: E > 0 ? (usedNew / E) * 100 : null,
+        turnoutRuleDelta: 0,
+        _usedMain: usedNew,
+        _validRatio: validRatio,
       };
       pE += E; pKBase += K; pKNew += usedNew; pVBase += V; pVNew += validNew;
     }
@@ -3345,10 +3349,31 @@ function computeTurnoutAdjustedData(settings) {
       votesBase: pVBase > 0 ? pVBase : pr.votes,
       electorate: pE,
       turnoutBase: pE > 0 ? (pKBase / pE) * 100 : null,
+      turnoutMain: pE > 0 ? (pKNew / pE) * 100 : null,
       turnoutNew: pE > 0 ? (pKNew / pE) * 100 : null,
+      turnoutRuleDelta: 0,
     };
     natE += pE; natKBase += pKBase; natKNew += pKNew; natVBase += pVBase; natVNew += pVNew;
   }
+
+  // Bölge & Demografi katılım kuralları: ana katılım ayarının verdiği ülke geneli katılım oranına
+  // (natKNew / natE) bağlı olarak dengelenir; özel parti tabanları ve seçim sonucu hesabı bundan sonra çalışır.
+  const turnoutRuleMeta = applyRegionalTurnoutRulesToAdjustedData({
+    allDistData,
+    prov,
+    dist,
+    natE,
+    natKMain: natKNew,
+  });
+  if (turnoutRuleMeta.active) {
+    natKNew = turnoutRuleMeta.usedNew;
+    natVNew = turnoutRuleMeta.validNew;
+  }
+  for (const id of Object.keys(dist)) {
+    delete dist[id]._usedMain;
+    delete dist[id]._validRatio;
+  }
+
   const customInfo = applyCustomPartyBases(prov, dist);
 
   return {
@@ -3362,6 +3387,13 @@ function computeTurnoutAdjustedData(settings) {
       validNew: natVNew,
       turnoutBase: natE > 0 ? (natKBase / natE) * 100 : null,
       turnoutNew: natE > 0 ? (natKNew / natE) * 100 : null,
+      turnoutTargetNat: turnoutRuleMeta.targetNatTurnout,
+      turnoutRulesActive: turnoutRuleMeta.active,
+      turnoutRulesRawNat: turnoutRuleMeta.rawNatTurnout,
+      turnoutRulesCount: turnoutRuleMeta.ruleCount,
+      turnoutRulesAffectedDistricts: turnoutRuleMeta.affectedDistricts,
+      turnoutRulesAffectedProvinces: turnoutRuleMeta.affectedProvinces,
+      turnoutRuleStats: turnoutRuleMeta.byRule,
       settings: { party: { ...(state.turnoutParty || {}) }, nonVoters: Number(state.turnoutNonVoters) || 0 },
       customNatSrc: customInfo ? customInfo.natSrc : null, // kaynakların ülke geneli hesap bazları (ekleme öncesi)
       customNatBase: customInfo ? customInfo.natCustom : null, // oluşturulan partilerin 100'e dengeleme sonrası ülke geneli tabanı
@@ -4127,7 +4159,11 @@ let calcProvinceBaseCache = null;
  */
 function withCalcProvinceBases(fn, groupLevel = false) {
   const settings = getTurnoutSettings();
-  const key = JSON.stringify([settings, typeof getCustomParties === 'function' ? getCustomParties() : []]);
+  const key = JSON.stringify([
+    settings,
+    typeof getCustomParties === 'function' ? getCustomParties() : [],
+    getTurnoutSwingRuleCacheKey(),
+  ]);
   if (!calcProvinceBaseCache || calcProvinceBaseCache.key !== key) {
     const adj = computeTurnoutAdjustedData(settings);
     calcProvinceBaseCache = { key, prov: adj.prov, dist: adj.dist };
@@ -4181,7 +4217,7 @@ function runSimulation() {
   const njlPlans = computeNationalJointListPlans(adj);
   let sim;
   try {
-    sim = runSimulationCore(njlPlans);
+    sim = runSimulationCore(njlPlans, adj.summary);
   } finally {
     for (const [obj, base, votes, basePre, votesBase] of saved) {
       obj.base = base;
@@ -4206,12 +4242,16 @@ function runSimulation() {
       res.votesBase = a.votesBase;
       res.electorate = a.electorate;
       res.turnoutBase = a.turnoutBase;
+      res.turnoutMain = a.turnoutMain;
       res.turnoutNew = a.turnoutNew;
+      res.turnoutRuleDelta = a.turnoutRuleDelta || 0;
     }
     const dSim = sim.districtDemos ? sim.districtDemos[pr.id] : null;
     if (dSim) {
       dSim.turnoutBase = a ? a.turnoutBase : null;
+      dSim.turnoutMain = a ? a.turnoutMain : null;
       dSim.turnoutNew = a ? a.turnoutNew : null;
+      dSim.turnoutRuleDelta = a ? (a.turnoutRuleDelta || 0) : 0;
       for (const id of Object.keys(dSim.districtResults || {})) {
         const ad = adj.dist[id];
         const dr = dSim.districtResults[id];
@@ -4220,7 +4260,9 @@ function runSimulation() {
         dr.votesBase = ad.votesBase;
         dr.electorate = ad.electorate;
         dr.turnoutBase = ad.turnoutBase;
+        dr.turnoutMain = ad.turnoutMain;
         dr.turnoutNew = ad.turnoutNew;
+        dr.turnoutRuleDelta = ad.turnoutRuleDelta || 0;
       }
     }
   }
@@ -5676,7 +5718,7 @@ function getDistrictDemographicTierId(dist) {
  * ardından il ham ortalamaları hesaplanır; belirsizlik ve IPF dengelemesi bu sonuçlar üzerinden
  * (81 il → ulusal hedef, 973 ilçe → dengelenmiş il sonucu) çalıştırılır.
  */
-function getActiveSimSwingRules(simPartyIds, njlActivePartnerMap) {
+function getSwingGeoRegionsAndTiers() {
   const regions = typeof SIM_GEO_REGIONS !== 'undefined'
     ? SIM_GEO_REGIONS
     : ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
@@ -5689,87 +5731,331 @@ function getActiveSimSwingRules(simPartyIds, njlActivePartnerMap) {
         { id: 'karma', label: 'Karma', desc: 'Kent–kır geçiş, büyükşehir çeper ve geniş alanlı ilçeler' },
         { id: 'kirsal', label: 'Kırsal', desc: 'Düşük yoğunluklu ve küçük seçmenli kırsal ilçeler' },
       ];
+  return { regions, tiers };
+}
 
+function normalizeSwingRuleScope(r, regions, tiers) {
+  const rawScope = r.scope;
+  const scope = rawScope === 'province' || rawScope === 'district' ? rawScope : 'regionDemo';
+  if (scope === 'province') {
+    const provinceId = Number(r.provinceId);
+    const validBaseProv = Number.isFinite(provinceId) && provinceId > 0 && (typeof PROVINCE_MAP === 'undefined' || Boolean(PROVINCE_MAP[provinceId]));
+    const exDistList = Array.isArray(r.excludedDistrictIds)
+      ? r.excludedDistrictIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    const inDistList = Array.isArray(r.includedDistrictIds)
+      ? r.includedDistrictIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (!validBaseProv && inDistList.length === 0) return null;
+    return {
+      scope: 'province',
+      provinceId: validBaseProv ? provinceId : null,
+      districtId: null,
+      regionSet: null,
+      tierSet: null,
+      excludedProvinceSet: null,
+      includedProvinceSet: null,
+      excludedDistrictSet: new Set(exDistList),
+      includedDistrictSet: new Set(inDistList),
+    };
+  }
+  if (scope === 'district') {
+    const districtId = typeof r.districtId === 'string' ? r.districtId.trim() : '';
+    if (!districtId) return null;
+    return {
+      scope: 'district',
+      provinceId: Number(r.provinceId) || null,
+      districtId,
+      regionSet: null,
+      tierSet: null,
+      excludedProvinceSet: null,
+      includedProvinceSet: null,
+      excludedDistrictSet: null,
+      includedDistrictSet: null,
+    };
+  }
+  const regList = Array.isArray(r.regions) ? r.regions.filter((x) => regions.includes(x)) : [];
+  const tierList = Array.isArray(r.tiers)
+    ? Array.from(new Set(r.tiers.map((x) => normalizeDemoTierId(x)).filter((x) => x && tiers.some((t) => t.id === x))))
+    : [];
+  const exProvList = Array.isArray(r.excludedProvinceIds)
+    ? r.excludedProvinceIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0)
+    : [];
+  const inProvList = Array.isArray(r.includedProvinceIds)
+    ? r.includedProvinceIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0 && (typeof PROVINCE_MAP === 'undefined' || Boolean(PROVINCE_MAP[x])))
+    : [];
+  if (tierList.length === 0 || (regList.length === 0 && inProvList.length === 0)) return null;
+  return {
+    scope: 'regionDemo',
+    provinceId: null,
+    districtId: null,
+    regionSet: new Set(regList),
+    tierSet: new Set(tierList),
+    excludedProvinceSet: new Set(exProvList),
+    includedProvinceSet: new Set(inProvList),
+    excludedDistrictSet: null,
+    includedDistrictSet: null,
+  };
+}
+
+function doesSwingRuleMatchDistrict(rule, prov, dist, tierId) {
+  if (rule.scope === 'province') {
+    const inExtra = rule.includedDistrictSet && rule.includedDistrictSet.has(dist.id);
+    const inBaseProv = rule.provinceId !== null && Number(prov.id) === rule.provinceId && !(rule.excludedDistrictSet && rule.excludedDistrictSet.has(dist.id));
+    return Boolean(inExtra || inBaseProv);
+  }
+  if (rule.scope === 'district') {
+    return dist.id === rule.districtId;
+  }
+  if (!rule.tierSet || !rule.tierSet.has(tierId)) return false;
+  const pidNum = Number(prov.id);
+  const regName = prov.region || 'Marmara';
+  const inExtraProv = rule.includedProvinceSet && rule.includedProvinceSet.has(pidNum);
+  const inBaseRegion = rule.regionSet && rule.regionSet.has(regName) && !(rule.excludedProvinceSet && rule.excludedProvinceSet.has(pidNum));
+  return Boolean(inExtraProv || inBaseRegion);
+}
+
+function getActiveTurnoutSwingRules() {
+  const { regions, tiers } = getSwingGeoRegionsAndTiers();
   const rawRules = Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
   const activeRules = [];
   for (const r of rawRules) {
-    if (!r || r.enabled === false) continue;
+    if (!r || r.enabled === false || r.kind !== 'turnout') continue;
+    const delta = Number(r.delta) || 0;
+    if (Math.abs(delta) <= 1e-6) continue;
+    const scopeObj = normalizeSwingRuleScope(r, regions, tiers);
+    if (!scopeObj) continue;
+    activeRules.push({ id: r.id, kind: 'turnout', delta, ...scopeObj });
+  }
+  return activeRules;
+}
+
+function getTurnoutSwingRuleCacheKey() {
+  const rules = Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
+  const relevant = [];
+  for (const r of rules) {
+    if (!r || r.enabled === false || r.kind !== 'turnout') continue;
+    if (Math.abs(Number(r.delta) || 0) <= 1e-6) continue;
+    relevant.push([
+      r.id, r.scope, r.delta, r.provinceId, r.districtId,
+      r.regions, r.tiers, r.excludedProvinceIds, r.includedProvinceIds,
+      r.excludedDistrictIds, r.includedDistrictIds,
+    ]);
+  }
+  return relevant.length > 0 ? [relevant, state.simDemoTierOverrides || {}] : null;
+}
+
+/**
+ * Bölge & Demografi katılım kurallarını ilçe katılım oranlarına uygular, ardından toplam
+ * oy kullanan seçmeni ana katılım ayarının verdiği hedefe (natKMain) göre sınırlı toplamsal
+ * kaydırma (clamp(tRaw + c, 0, 100)) ile bisection kullanarak tam olarak dengeler.
+ */
+function applyRegionalTurnoutRulesToAdjustedData({ allDistData, prov, dist, natE, natKMain }) {
+  const activeRules = getActiveTurnoutSwingRules();
+  const targetNatTurnout = natE > 0 ? (natKMain / natE) * 100 : null;
+  if (activeRules.length === 0 || !allDistData || natE <= 0) {
+    return {
+      active: false,
+      targetNatTurnout,
+      rawNatTurnout: targetNatTurnout,
+      usedNew: natKMain,
+      validNew: 0,
+      ruleCount: 0,
+      affectedDistricts: 0,
+      affectedProvinces: 0,
+      byRule: [],
+    };
+  }
+
+  const ruleAcc = Object.fromEntries(
+    activeRules.map((r) => [r.id, { dists: 0, provs: new Set(), elecSum: 0, preWeighted: 0, rawWeighted: 0, postWeighted: 0 }])
+  );
+  const items = [];
+  let affectedDistricts = 0;
+  let affectedProvinces = 0;
+  let rawTotalK = 0;
+
+  for (const pr of PROVINCES) {
+    const cfg = allDistData[pr.id];
+    let provTouched = false;
+    for (const d of (cfg && cfg.districts) || []) {
+      const ad = dist[d.id];
+      if (!ad) continue;
+      const E = Math.max(0, Number(ad.electorate) || 0);
+      if (E <= 0) continue;
+      const tMain = Math.max(0, Math.min(100, Number(ad.turnoutMain) || 0));
+      const tierId = typeof getDistrictDemographicTierId === 'function' ? getDistrictDemographicTierId(d) : 'kirsal';
+
+      let deltaSum = 0;
+      const matchedRuleIds = [];
+      for (const rule of activeRules) {
+        if (!doesSwingRuleMatchDistrict(rule, pr, d, tierId)) continue;
+        deltaSum += rule.delta;
+        matchedRuleIds.push(rule.id);
+      }
+
+      const tRaw = Math.max(0, Math.min(100, tMain + deltaSum));
+      if (matchedRuleIds.length > 0 && Math.abs(tRaw - tMain) > 1e-6) {
+        affectedDistricts += 1;
+        provTouched = true;
+      }
+      rawTotalK += E * (tRaw / 100);
+      items.push({ prId: pr.id, dId: d.id, E, tMain, tRaw, validRatio: ad._validRatio, matchedRuleIds });
+    }
+    if (provTouched) affectedProvinces += 1;
+  }
+
+  if (affectedDistricts === 0 || items.length === 0) {
+    return {
+      active: false,
+      targetNatTurnout,
+      rawNatTurnout: targetNatTurnout,
+      usedNew: natKMain,
+      validNew: 0,
+      ruleCount: activeRules.length,
+      affectedDistricts: 0,
+      affectedProvinces: 0,
+      byRule: activeRules.map((r) => ({
+        id: r.id,
+        kind: 'turnout',
+        delta: r.delta,
+        affectedDistricts: 0,
+        affectedProvinces: 0,
+        avgPrePct: 0,
+        avgRawPct: 0,
+        avgPostPct: 0,
+        netAvgDelta: 0,
+      })),
+    };
+  }
+
+  const totalItemE = items.reduce((acc, it) => acc + it.E, 0);
+  const targetK = Math.max(0, Math.min(totalItemE, natKMain));
+  const rawNatTurnout = totalItemE > 0 ? (rawTotalK / totalItemE) * 100 : targetNatTurnout;
+
+  // Sınırlı toplamsal kaydırma ile tam ülke geneli katılım dengelemesi: sum(E * clamp(tRaw + c, 0, 100) / 100) = targetK
+  let shiftC = 0;
+  if (targetK <= 1e-9) {
+    shiftC = -100;
+  } else if (targetK >= totalItemE - 1e-9) {
+    shiftC = 100;
+  } else if (Math.abs(rawTotalK - targetK) > 1e-6) {
+    const evalK = (c) => {
+      let s = 0;
+      for (let i = 0; i < items.length; i++) {
+        const t = items[i].tRaw + c;
+        const cl = t <= 0 ? 0 : t >= 100 ? 100 : t;
+        s += items[i].E * (cl / 100);
+      }
+      return s;
+    };
+    let lo = -100;
+    let hi = 100;
+    for (let iter = 0; iter < 54; iter++) {
+      const mid = (lo + hi) * 0.5;
+      if (evalK(mid) < targetK) lo = mid;
+      else hi = mid;
+    }
+    shiftC = (lo + hi) * 0.5;
+  }
+
+  const provAgg = {};
+  let finalNatK = 0;
+  let finalNatV = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const tFinal = Math.max(0, Math.min(100, it.tRaw + shiftC));
+    const usedNew = it.E * (tFinal / 100);
+    const validNew = Math.max(1, usedNew * it.validRatio);
+
+    const ad = dist[it.dId];
+    if (ad) {
+      ad.votes = validNew;
+      ad.turnoutNew = tFinal;
+      ad.turnoutRuleRaw = it.tRaw;
+      ad.turnoutRuleDelta = tFinal - it.tMain;
+    }
+
+    if (!provAgg[it.prId]) provAgg[it.prId] = { pE: 0, pK: 0, pV: 0 };
+    provAgg[it.prId].pE += it.E;
+    provAgg[it.prId].pK += usedNew;
+    provAgg[it.prId].pV += validNew;
+    finalNatK += usedNew;
+    finalNatV += validNew;
+
+    for (let j = 0; j < it.matchedRuleIds.length; j++) {
+      const ra = ruleAcc[it.matchedRuleIds[j]];
+      if (!ra) continue;
+      ra.dists += 1;
+      ra.provs.add(it.prId);
+      ra.elecSum += it.E;
+      ra.preWeighted += it.E * it.tMain;
+      ra.rawWeighted += it.E * it.tRaw;
+      ra.postWeighted += it.E * tFinal;
+    }
+  }
+
+  for (const pr of PROVINCES) {
+    const pa = prov[pr.id];
+    const agg = provAgg[pr.id];
+    if (!pa || !agg) continue;
+    const tProvNew = agg.pE > 0 ? (agg.pK / agg.pE) * 100 : pa.turnoutNew;
+    pa.votes = agg.pV > 0 ? agg.pV : pa.votes;
+    pa.turnoutNew = tProvNew;
+    pa.turnoutRuleDelta = pa.turnoutMain !== null && tProvNew !== null ? tProvNew - pa.turnoutMain : 0;
+  }
+
+  return {
+    active: true,
+    targetNatTurnout,
+    rawNatTurnout,
+    usedNew: finalNatK,
+    validNew: finalNatV,
+    ruleCount: activeRules.length,
+    affectedDistricts,
+    affectedProvinces,
+    byRule: activeRules.map((r) => {
+      const ra = ruleAcc[r.id];
+      const avgPrePct = ra.elecSum > 0 ? ra.preWeighted / ra.elecSum : 0;
+      const avgRawPct = ra.elecSum > 0 ? ra.rawWeighted / ra.elecSum : 0;
+      const avgPostPct = ra.elecSum > 0 ? ra.postWeighted / ra.elecSum : 0;
+      return {
+        id: r.id,
+        kind: 'turnout',
+        delta: r.delta,
+        affectedDistricts: ra.dists,
+        affectedProvinces: ra.provs.size,
+        avgPrePct,
+        avgRawPct,
+        avgPostPct,
+        netAvgDelta: avgPostPct - avgPrePct,
+      };
+    }),
+  };
+}
+
+function getActiveSimSwingRules(simPartyIds, njlActivePartnerMap) {
+  const { regions, tiers } = getSwingGeoRegionsAndTiers();
+  const rawRules = Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
+  const activeRules = [];
+  for (const r of rawRules) {
+    if (!r || r.enabled === false || r.kind === 'turnout') continue;
     const delta = Number(r.delta) || 0;
     if (Math.abs(delta) <= 1e-6) continue;
     let tPid = r.partyId;
     if (njlActivePartnerMap && njlActivePartnerMap[tPid]) tPid = njlActivePartnerMap[tPid];
     if (!tPid || !simPartyIds.includes(tPid)) continue;
 
-    const rawScope = r.scope;
-    const scope = rawScope === 'province' || rawScope === 'district' ? rawScope : 'regionDemo';
-    if (scope === 'province') {
-      const provinceId = Number(r.provinceId);
-      const validBaseProv = Number.isFinite(provinceId) && provinceId > 0 && (typeof PROVINCE_MAP === 'undefined' || Boolean(PROVINCE_MAP[provinceId]));
-      const exDistList = Array.isArray(r.excludedDistrictIds)
-        ? r.excludedDistrictIds.map((x) => String(x || '').trim()).filter(Boolean)
-        : [];
-      const inDistList = Array.isArray(r.includedDistrictIds)
-        ? r.includedDistrictIds.map((x) => String(x || '').trim()).filter(Boolean)
-        : [];
-      if (!validBaseProv && inDistList.length === 0) continue;
-      activeRules.push({
-        id: r.id,
-        partyId: tPid,
-        scope: 'province',
-        provinceId: validBaseProv ? provinceId : null,
-        districtId: null,
-        regionSet: null,
-        tierSet: null,
-        excludedProvinceSet: null,
-        includedProvinceSet: null,
-        excludedDistrictSet: new Set(exDistList),
-        includedDistrictSet: new Set(inDistList),
-        delta,
-      });
-    } else if (scope === 'district') {
-      const districtId = typeof r.districtId === 'string' ? r.districtId.trim() : '';
-      if (!districtId) continue;
-      activeRules.push({
-        id: r.id,
-        partyId: tPid,
-        scope: 'district',
-        provinceId: Number(r.provinceId) || null,
-        districtId,
-        regionSet: null,
-        tierSet: null,
-        excludedProvinceSet: null,
-        includedProvinceSet: null,
-        excludedDistrictSet: null,
-        includedDistrictSet: null,
-        delta,
-      });
-    } else {
-      const regList = Array.isArray(r.regions) ? r.regions.filter((x) => regions.includes(x)) : [];
-      const tierList = Array.isArray(r.tiers)
-        ? Array.from(new Set(r.tiers.map((x) => normalizeDemoTierId(x)).filter((x) => x && tiers.some((t) => t.id === x))))
-        : [];
-      const exProvList = Array.isArray(r.excludedProvinceIds)
-        ? r.excludedProvinceIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0)
-        : [];
-      const inProvList = Array.isArray(r.includedProvinceIds)
-        ? r.includedProvinceIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0 && (typeof PROVINCE_MAP === 'undefined' || Boolean(PROVINCE_MAP[x])))
-        : [];
-      if (tierList.length === 0 || (regList.length === 0 && inProvList.length === 0)) continue;
-      activeRules.push({
-        id: r.id,
-        partyId: tPid,
-        scope: 'regionDemo',
-        provinceId: null,
-        districtId: null,
-        regionSet: new Set(regList),
-        tierSet: new Set(tierList),
-        excludedProvinceSet: new Set(exProvList),
-        includedProvinceSet: new Set(inProvList),
-        excludedDistrictSet: null,
-        includedDistrictSet: null,
-        delta,
-      });
-    }
+    const scopeObj = normalizeSwingRuleScope(r, regions, tiers);
+    if (!scopeObj) continue;
+    activeRules.push({
+      id: r.id,
+      kind: 'party',
+      partyId: tPid,
+      delta,
+      ...scopeObj,
+    });
   }
 
   const active = activeRules.length > 0;
@@ -5880,19 +6166,7 @@ function applyRegionalSwingsPreBalance({
         const partyDeltas = {};
         let hasDelta = false;
         for (const rule of activeRules) {
-          if (rule.scope === 'province') {
-            const inExtra = rule.includedDistrictSet && rule.includedDistrictSet.has(dist.id);
-            const inBaseProv = rule.provinceId !== null && Number(prov.id) === rule.provinceId && !(rule.excludedDistrictSet && rule.excludedDistrictSet.has(dist.id));
-            if (!inExtra && !inBaseProv) continue;
-          } else if (rule.scope === 'district') {
-            if (dist.id !== rule.districtId) continue;
-          } else {
-            if (!rule.tierSet.has(tierId)) continue;
-            const pidNum = Number(prov.id);
-            const inExtraProv = rule.includedProvinceSet && rule.includedProvinceSet.has(pidNum);
-            const inBaseRegion = rule.regionSet.has(regName) && !(rule.excludedProvinceSet && rule.excludedProvinceSet.has(pidNum));
-            if (!inExtraProv && !inBaseRegion) continue;
-          }
+          if (!doesSwingRuleMatchDistrict(rule, prov, dist, tierId)) continue;
           partyDeltas[rule.partyId] = (partyDeltas[rule.partyId] || 0) + rule.delta;
           hasDelta = true;
           if (ruleStats[rule.id]) {
@@ -6054,7 +6328,7 @@ function rebalanceDistrictSimToProvince(
   dSim.ipfMaxErrPct = ipfMaxErrPct;
 }
 
-function buildSwingStudioSummary({ ruleMeta, preSwing, districtDemos, weightedNational }) {
+function buildSwingStudioSummary({ ruleMeta, preSwing, districtDemos, weightedNational, turnoutSummary = null }) {
   const { regions, tiers, activeRules, active, primaryPartyId } = ruleMeta;
   const regAccum = Object.fromEntries(regions.map((r) => [r, { distCount: 0, provCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
   const tierAccum = Object.fromEntries(tiers.map((t) => [t.id, { distCount: 0, votes: 0, preSum: 0, postSum: 0 }]));
@@ -6110,24 +6384,43 @@ function buildSwingStudioSummary({ ruleMeta, preSwing, districtDemos, weightedNa
   const preSwingNationalPct = primaryPartyId ? (preByParty[primaryPartyId] || 0) : 0;
   const postSwingNationalPct = primaryPartyId ? (weightedNational[primaryPartyId] || 0) : 0;
 
+  const turnoutActive = Boolean(turnoutSummary && turnoutSummary.turnoutRulesActive);
+  const turnoutRuleList = turnoutActive && Array.isArray(turnoutSummary.turnoutRuleStats)
+    ? turnoutSummary.turnoutRuleStats
+    : [];
+  const partyRuleStats = activeRules.map((r) => ({
+    id: r.id,
+    kind: 'party',
+    partyId: r.partyId,
+    delta: r.delta,
+    affectedDistricts: preSwing?.ruleStats?.[r.id]?.affectedDistricts || 0,
+    affectedProvinces: preSwing?.ruleStats?.[r.id]?.affectedProvs?.size || 0,
+  }));
+  const turnoutInfo = turnoutActive
+    ? {
+        active: true,
+        ruleCount: turnoutSummary.turnoutRulesCount || 0,
+        affectedDistricts: turnoutSummary.turnoutRulesAffectedDistricts || 0,
+        affectedProvinces: turnoutSummary.turnoutRulesAffectedProvinces || 0,
+        targetNatTurnout: turnoutSummary.turnoutTargetNat,
+        rawNatTurnout: turnoutSummary.turnoutRulesRawNat,
+        finalNatTurnout: turnoutSummary.turnoutNew,
+      }
+    : null;
+
   return {
-    active: active && Boolean(preSwing?.hasShifts),
+    active: (active && Boolean(preSwing?.hasShifts)) || turnoutActive,
     balancedAfterRules: Boolean(preSwing?.hasShifts && state.ipfEnabled),
-    ruleCount: activeRules.length,
+    ruleCount: activeRules.length + (turnoutActive ? (turnoutSummary.turnoutRulesCount || 0) : 0),
     targetPartyId: primaryPartyId,
-    affectedDistricts: preSwing ? preSwing.affectedDistricts : 0,
-    affectedProvinces: preSwing ? preSwing.affectedProvinces : 0,
+    affectedDistricts: Math.max(preSwing ? preSwing.affectedDistricts : 0, turnoutActive ? (turnoutSummary.turnoutRulesAffectedDistricts || 0) : 0),
+    affectedProvinces: Math.max(preSwing ? preSwing.affectedProvinces : 0, turnoutActive ? (turnoutSummary.turnoutRulesAffectedProvinces || 0) : 0),
     preSwingNationalPct,
     postSwingNationalPct,
     deltaNationalPct: postSwingNationalPct - preSwingNationalPct,
     byParty,
-    byRule: activeRules.map((r) => ({
-      id: r.id,
-      partyId: r.partyId,
-      delta: r.delta,
-      affectedDistricts: preSwing?.ruleStats?.[r.id]?.affectedDistricts || 0,
-      affectedProvinces: preSwing?.ruleStats?.[r.id]?.affectedProvs?.size || 0,
-    })),
+    turnoutInfo,
+    byRule: [...partyRuleStats, ...turnoutRuleList],
     byRegion: regions.map((r) => {
       const a = regAccum[r];
       const pre = a.votes > 0 ? (a.preSum / a.votes) * 100 : 0;
@@ -6404,7 +6697,7 @@ function computeDHondtSeatBattles({ constituencies, unitOutputs, entities, provi
   };
 }
 
-function runSimulationCore(njlPlansInput = null) {
+function runSimulationCore(njlPlansInput = null, turnoutSummaryInput = null) {
   const t0 = performance.now();
 
   const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
@@ -6775,6 +7068,7 @@ function runSimulationCore(njlPlansInput = null) {
     preSwing,
     districtDemos,
     weightedNational,
+    turnoutSummary: turnoutSummaryInput,
   });
 
   const nationalJointPlans = njlPlansInput || computeNationalJointListPlans();
@@ -7271,6 +7565,18 @@ function runSimulationCore(njlPlansInput = null) {
       res.regionalBaseMergeDetails = uOut.regionalBaseMergeDetails || [];
       res.regionalJointInfo = pUnits[0].regionalJointInfo || null;
       res.seatSimVotes = pUnits[0].seatSimVotes || pUnits[0].simVotes;
+      if (Array.isArray(res.ranked)) {
+        const presentInRanked = new Set(res.ranked.map((x) => x.id));
+        const extraPassive = PARTIES.filter((p) => !presentInRanked.has(p.id) && (uOut.seats[p.id] || 0) > 0).map((p) => ({
+          id: p.id,
+          val: 0,
+          base: 0,
+          diff: 0,
+        }));
+        if (extraPassive.length > 0) {
+          res.ranked = sortRankedWithDigerLast([...res.ranked, ...extraPassive]);
+        }
+      }
     } else {
       // Çoklu seçim bölgeli il (İstanbul, Ankara, İzmir, Bursa)
       const aggSeats = Object.fromEntries(PARTIES.map((p) => [p.id, 0]));
@@ -7308,6 +7614,14 @@ function runSimulationCore(njlPlansInput = null) {
 
         const regWinnerId = pickNonDigerWinner(regRanked)?.id;
         const regBaseWinnerId = pickNonDigerWinner(regBaseRanked)?.id;
+        const presentRegIds = new Set(regRanked.map((x) => x.id));
+        const extraRegPassive = PARTIES.filter((p) => !presentRegIds.has(p.id) && (uOut.seats[p.id] || 0) > 0).map((p) => ({
+          id: p.id,
+          val: 0,
+          base: 0,
+          diff: 0,
+        }));
+        const regRankedFull = extraRegPassive.length > 0 ? sortRankedWithDigerLast([...regRanked, ...extraRegPassive]) : regRanked;
 
         const regObj = {
           id: unit.regionId,
@@ -7321,7 +7635,7 @@ function runSimulationCore(njlPlansInput = null) {
           simVotes: unit.simVotes,
           seatSimVotes: unit.seatSimVotes || unit.simVotes,
           baseVotes: unit.baseVotes,
-          ranked: regRanked,
+          ranked: regRankedFull,
           winnerId: regWinnerId,
           baseWinnerId: regBaseWinnerId,
           flipped: regWinnerId !== regBaseWinnerId,
@@ -7393,6 +7707,18 @@ function runSimulationCore(njlPlansInput = null) {
       res.allianceBreakdown = combinedAlliance;
       res.jointListDetails = aggJlDetails;
       res.regionalBaseMergeDetails = aggRbmDetails;
+      if (Array.isArray(res.ranked)) {
+        const presentInRanked = new Set(res.ranked.map((x) => x.id));
+        const extraPassive = PARTIES.filter((p) => !presentInRanked.has(p.id) && (aggSeats[p.id] || 0) > 0).map((p) => ({
+          id: p.id,
+          val: 0,
+          base: 0,
+          diff: 0,
+        }));
+        if (extraPassive.length > 0) {
+          res.ranked = sortRankedWithDigerLast([...res.ranked, ...extraPassive]);
+        }
+      }
     }
   }
 

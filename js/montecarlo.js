@@ -413,6 +413,7 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       name: meta.name,
       short: meta.short,
       color: meta.color,
+      isPassiveJlOnly: Boolean(meta.isPassiveJlOnly),
       targetPct: setup.allPartyIds[p] === 'diger'
         ? (setup.stateSnapshot.targetVotes.diger || 0)
         : (setup.stateSnapshot.targetVotes[meta.id] || 0),
@@ -669,6 +670,7 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       allianceTopWinnerIdx,
       allianceFlipProb,
       allianceExpectedMargin,
+      jlMainByParty: pr.jlMainByParty || {},
     };
   });
 
@@ -776,6 +778,7 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       mv,
       isMultiRegionUnit: cu.isMultiRegionUnit,
       districtGlobalIndices: cu.districtGlobalIndices ? cu.districtGlobalIndices.slice() : [],
+      jlMainByParty: cu.jlMainByParty || {},
       topWinnerIdx: bestWinP,
       expectedMargin: acc.constMarginSum[u] / N,
       firstVoteProb,
@@ -1257,6 +1260,7 @@ function finalizeMcResults(acc, setup, elapsedMs, baseSeed) {
       representedVoteSd: repSd,
     },
     parties,
+    jlMainByParty: setup.jlMainByParty || {},
     alliances,
     blocks,
     nationalBlockStats,

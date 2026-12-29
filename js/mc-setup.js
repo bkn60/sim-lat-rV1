@@ -47,16 +47,46 @@ function buildMcSetup(options = {}) {
   const includePresidential = options.includePresidential !== false;
 
   const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
-  const allPartyIds = activeParties.map((p) => p.id);
+  const baseActivePartyIds = activeParties.map((p) => p.id);
+  const mcParties = activeParties.map((p) => ({ ...p }));
+  const mcPartyIdSet = new Set(baseActivePartyIds);
+  const passiveJlMap = {};
+
+  const njlActivePartnerInfo =
+    typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo(baseActivePartyIds) : {};
+  const njlPartnerMap = {};
+  for (const [pid, info] of Object.entries(njlActivePartnerInfo)) njlPartnerMap[pid] = info.mainPartyId;
+
+  const ensurePassiveJlParty = (pid, mainPid) => {
+    if (!pid || pid === 'diger' || !PARTY_MAP?.[pid]) return;
+    if (!mcPartyIdSet.has(pid)) {
+      mcPartyIdSet.add(pid);
+      mcParties.push({ ...PARTY_MAP[pid], isPassiveJlOnly: true });
+      passiveJlMap[pid] = mainPid || true;
+      if (mainPid && !njlPartnerMap[pid]) njlPartnerMap[pid] = mainPid;
+    }
+  };
+  for (const nl of (snap.nationalJointLists || [])) {
+    if (!nl || nl.enabled === false) continue;
+    const mainPid = nl.mainPartyId;
+    for (const m of (nl.members || [])) {
+      if (m?.partyId && m.partyId !== mainPid) ensurePassiveJlParty(m.partyId, mainPid);
+    }
+  }
+  for (const rl of (snap.regionalJointLists || [])) {
+    if (!rl || rl.enabled === false) continue;
+    const mainPid = rl.mainPartyId;
+    for (const m of (rl.members || [])) {
+      if (m?.partyId && m.partyId !== mainPid) ensurePassiveJlParty(m.partyId, mainPid);
+    }
+  }
+
+  const allPartyIds = mcParties.map((p) => p.id);
   const partyIdxById = Object.fromEntries(allPartyIds.map((id, i) => [id, i]));
   const P = allPartyIds.length;
   const digerIdx = partyIdxById.diger !== undefined ? partyIdxById.diger : -1;
 
-  const njlActivePartnerInfo =
-    typeof getNationalJointListActivePartnerInfo === 'function' ? getNationalJointListActivePartnerInfo(allPartyIds) : {};
-  const njlPartnerMap = {};
-  for (const [pid, info] of Object.entries(njlActivePartnerInfo)) njlPartnerMap[pid] = info.mainPartyId;
-  const simParties = activeParties.filter((p) => !njlPartnerMap[p.id]);
+  const simParties = activeParties.filter((p) => !njlPartnerMap[p.id] && !passiveJlMap[p.id]);
   const simPartyIds = simParties.map((p) => p.id);
   const simPartyIndices = simPartyIds.map((id) => partyIdxById[id]);
   const S = simPartyIds.length;
@@ -86,8 +116,8 @@ function buildMcSetup(options = {}) {
     });
   }
   for (let pIdx = 0; pIdx < P; pIdx++) {
-    if (blockCovered.has(pIdx) || njlPartnerMap[allPartyIds[pIdx]]) continue;
-    const pm = activeParties[pIdx];
+    if (blockCovered.has(pIdx) || njlPartnerMap[allPartyIds[pIdx]] || passiveJlMap[allPartyIds[pIdx]]) continue;
+    const pm = mcParties[pIdx];
     blocks.push({
       idx: blocks.length,
       id: `solo_${pm.id}`,
@@ -107,7 +137,7 @@ function buildMcSetup(options = {}) {
   const prov2023BlockWinners = new Int16Array(PROVINCES.length);
   const prov2023EffBase = [];
   for (let i = 0; i < PROVINCES.length; i++) {
-    const eb = computeEffectiveRegionBase(PROVINCES[i].base, allPartyIds);
+    const eb = computeEffectiveRegionBase(PROVINCES[i].base, baseActivePartyIds);
     prov2023EffBase.push(eb);
     let best = digerIdx === 0 && P > 1 ? 1 : 0;
     for (let p = 0; p < P; p++) {
@@ -167,7 +197,7 @@ function buildMcSetup(options = {}) {
 
   try {
     njlPlans = computeNationalJointListPlans(adj);
-    nationalBaseByParty = computeEffectiveNationalBase(allPartyIds);
+    nationalBaseByParty = computeEffectiveNationalBase(baseActivePartyIds);
 
     const totalTarget = simParties.reduce((acc, p) => acc + Math.max(0, Number(snap.targetVotes[p.id]) || 0), 0);
     for (const p of simParties) {
@@ -177,7 +207,7 @@ function buildMcSetup(options = {}) {
 
     voteLayers = getNormalizedVoteLayers(snap.voteLayers).filter((l) => l.share > 0);
     for (const prov of PROVINCES) {
-      provEffBaseArr.push(computeEffectiveRegionBase(prov.base, allPartyIds));
+      provEffBaseArr.push(computeEffectiveRegionBase(prov.base, baseActivePartyIds));
     }
 
     // Katmanlarda çok üyeli oy grubu / küme / bölme var mı?
@@ -193,7 +223,7 @@ function buildMcSetup(options = {}) {
       let provEffBasePreById = null;
       if (PROVINCES.some((prov) => prov.basePre)) {
         provEffBasePreById = {};
-        for (const prov of PROVINCES) provEffBasePreById[prov.id] = computeEffectiveRegionBase(prov.basePre || prov.base, allPartyIds);
+        for (const prov of PROVINCES) provEffBasePreById[prov.id] = computeEffectiveRegionBase(prov.basePre || prov.base, baseActivePartyIds);
       }
       const provEffBaseById = {};
       PROVINCES.forEach((pr, idx) => { provEffBaseById[pr.id] = provEffBaseArr[idx]; });
@@ -246,12 +276,12 @@ function buildMcSetup(options = {}) {
       const isMultiRegion = Boolean(typeof getProvinceElectoralRegions === 'function' && (getProvinceElectoralRegions(pr.id) || []).length > 1);
       const dMetaList = [];
       for (const d of districts) {
-        const eb = computeEffectiveRegionBase(d.base, allPartyIds);
+        const eb = computeEffectiveRegionBase(d.base, baseActivePartyIds);
         const orig2023 = cfg?.districts?.find((x) => x.id === d.id);
         // 2023 karşılaştırma baz birincisi
         const dSaved = saved.find((s) => s[0] === d);
         const origBase2023 = dSaved ? dSaved[1] : d.base;
-        const eb2023 = computeEffectiveRegionBase(origBase2023, allPartyIds);
+        const eb2023 = computeEffectiveRegionBase(origBase2023, baseActivePartyIds);
         let win2023 = digerIdx === 0 && P > 1 ? 1 : 0;
         for (let p = 0; p < P; p++) {
           if (p === digerIdx && P > 1) continue;
@@ -304,20 +334,30 @@ function buildMcSetup(options = {}) {
         ? {
             mainIdx: partyIdxById[regionalJointMap[u.id].mainPartyId],
             memberIndices: regionalJointMap[u.id].members.map((m) => partyIdxById[m]).filter((x) => x !== undefined),
-            slotPartyIndices: regionalJointMap[u.id].slots.map((s) => partyIdxById[s.partyId]),
+            slotPartyIndices: regionalJointMap[u.id].slots.map((s) => partyIdxById[s.partyId] ?? -1),
           }
         : null;
 
       // Ulusal ortak liste (bölgesel liste aynı ana partide öne geçer)
       const njlUnitList = [];
+      const unitJlMainByParty = {};
+      if (regionalJointMap[u.id]) {
+        const rMain = regionalJointMap[u.id].mainPartyId;
+        for (const s of regionalJointMap[u.id].slots || []) {
+          if (s?.partyId && s.partyId !== rMain) unitJlMainByParty[s.partyId] = rMain;
+        }
+      }
       for (const plan of Object.values(njlPlans)) {
         if (rj && rj.mainIdx === partyIdxById[plan.mainPartyId]) continue;
         const uPlan = plan.byUnit?.[u.id];
         if (!uPlan) continue;
         njlUnitList.push({
           mainIdx: partyIdxById[plan.mainPartyId],
-          slotPartyIndices: uPlan.slots.map((s) => partyIdxById[s.partyId]),
+          slotPartyIndices: uPlan.slots.map((s) => partyIdxById[s.partyId] ?? -1),
         });
+        for (const s of uPlan.slots || []) {
+          if (s?.partyId && s.partyId !== plan.mainPartyId) unitJlMainByParty[s.partyId] = plan.mainPartyId;
+        }
       }
 
       return {
@@ -336,6 +376,7 @@ function buildMcSetup(options = {}) {
         rbmList,
         rj,
         njlUnitList,
+        jlMainByParty: unitJlMainByParty,
       };
     });
   } finally {
@@ -447,29 +488,56 @@ function buildMcSetup(options = {}) {
     includePresidential: Boolean(presSetup),
     canUseFastKernel,
     hasMultiMemberVoteGroup,
-    parties: activeParties.map((p) => ({ id: p.id, name: p.name, short: p.short, color: p.color, base: p.base })),
+    parties: mcParties.map((p) => ({
+      id: p.id,
+      name: p.name,
+      short: p.short,
+      color: p.color,
+      base: p.base,
+      isPassiveJlOnly: Boolean(p.isPassiveJlOnly),
+    })),
     allPartyIds,
     simPartyIds,
     simPartyIndices,
     njlPartnerIndices: Object.keys(njlPartnerMap).map((pid) => partyIdxById[pid]).filter((x) => x !== undefined),
+    passiveJlIndices: Object.keys(passiveJlMap).map((pid) => partyIdxById[pid]).filter((x) => x !== undefined),
+    jlMainByParty: (() => {
+      const m = { ...njlPartnerMap };
+      for (const cu of constituenciesMeta) {
+        for (const [spid, mpid] of Object.entries(cu.jlMainByParty || {})) {
+          if (spid && mpid && spid !== mpid && !m[spid]) m[spid] = mpid;
+        }
+      }
+      return m;
+    })(),
     P,
     S,
     B,
     digerIdx,
     soloDigerBlockIdx,
     blocks,
-    provinces: PROVINCES.map((pr, i) => ({
-      id: pr.id,
-      plate: pr.plate,
-      name: pr.name,
-      region: pr.region,
-      mv: pr.mv,
-      votes: adj.prov[pr.id]?.votes ?? pr.votes,
-      turnoutNew: adj.prov[pr.id]?.turnoutNew ?? null,
-      win2023: prov2023Winners[i],
-      blockWin2023: prov2023BlockWinners[i],
-      effBase: allPartyIds.map((pid) => provEffBaseArr[i][pid] || 0),
-    })),
+    provinces: PROVINCES.map((pr, i) => {
+      const provJl = {};
+      for (const cu of constituenciesMeta) {
+        if (cu.provId !== pr.id) continue;
+        for (const [spid, mpid] of Object.entries(cu.jlMainByParty || {})) {
+          if (spid && mpid && spid !== mpid && !provJl[spid]) provJl[spid] = mpid;
+        }
+      }
+      return {
+        id: pr.id,
+        plate: pr.plate,
+        name: pr.name,
+        region: pr.region,
+        mv: pr.mv,
+        votes: adj.prov[pr.id]?.votes ?? pr.votes,
+        turnoutNew: adj.prov[pr.id]?.turnoutNew ?? null,
+        win2023: prov2023Winners[i],
+        blockWin2023: prov2023BlockWinners[i],
+        effBase: allPartyIds.map((pid) => provEffBaseArr[i][pid] || 0),
+        jlMainByParty: provJl,
+      };
+    }),
     provDistrictData,
     totalDistricts: provDistrictData.reduce((a, x) => a + x.districts.length, 0),
     constituencies: constituenciesMeta,

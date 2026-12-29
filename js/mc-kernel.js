@@ -441,6 +441,8 @@ function createMcFastKernel(setup) {
   const simPartyIndices = setup.simPartyIndices;
   const njlPartnerMask = new Uint8Array(P);
   for (const idx of setup.njlPartnerIndices || []) njlPartnerMask[idx] = 1;
+  const passiveJlMask = new Uint8Array(P);
+  for (const idx of setup.passiveJlIndices || []) passiveJlMask[idx] = 1;
 
   // Etkin katman yumuşak/keskin karışım ağırlığı (!hasMultiMemberVoteGroup durumunda doğrusal eşdeğer)
   let effSharp = 0;
@@ -658,7 +660,7 @@ function createMcFastKernel(setup) {
 
     let eligIds = [];
     for (let p = 0; p < P; p++) {
-      if (p === digerIdx) continue;
+      if (p === digerIdx || passiveJlMask[p]) continue;
       if (!thrOn) {
         eligIds.push(p);
         continue;
@@ -674,7 +676,7 @@ function createMcFastKernel(setup) {
     if (eligIds.length === 0) {
       thresholdIgnored = Boolean(thrOn);
       for (let p = 0; p < P; p++) {
-        if (p !== digerIdx) eligIds.push(p);
+        if (p !== digerIdx && !passiveJlMask[p]) eligIds.push(p);
       }
     }
 
@@ -1771,7 +1773,10 @@ function createMcFastKernel(setup) {
         const won = constSeatsMat[sOff + mainIdx];
         if (won <= 0) return;
         constSeatsMat[sOff + mainIdx] = 0;
-        for (let k = 0; k < won && k < slots.length; k++) constSeatsMat[sOff + slots[k]]++;
+        for (let k = 0; k < won && k < slots.length; k++) {
+          const sp = slots[k];
+          if (sp >= 0 && sp < P) constSeatsMat[sOff + sp]++;
+        }
       };
       if (cu.rj) redistributeSlots(cu.rj.mainIdx, cu.rj.slotPartyIndices);
       for (const nj of cu.njlUnitList) redistributeSlots(nj.mainIdx, nj.slotPartyIndices);
