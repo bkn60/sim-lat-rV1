@@ -6,6 +6,22 @@
  * (vekil çıkarma P(>=1), P(>=2), P(>=3), PMF) ve 973 İlçe olasılık paneli.
  *************************************************************************/
 
+const mcTabScrollY = { tbmm: 0, cb: 0, provinces: 0, districts: 0, compare: 0 };
+
+function restoreMcTabScroll(tabId) {
+  if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
+  const targetY = mcTabScrollY[tabId] || 0;
+  window.scrollTo({ top: targetY, behavior: 'auto' });
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (mcUiState.activeTab !== tabId) return;
+      if (Math.abs((window.scrollY || 0) - targetY) > 2) {
+        window.scrollTo({ top: targetY, behavior: 'auto' });
+      }
+    });
+  }
+}
+
 const mcUiState = {
   numRuns: 10000,
   baseSeed: 20230514,
@@ -20,7 +36,7 @@ const mcUiState = {
   partySortBy: 'seats', // 'vote' | 'seats'
   allianceSortBy: 'seats', // 'vote' | 'seats'
   natSideSortBy: 'seats', // 'vote' | 'seats'
-  regSideSortBy: 'vote', // 'vote' | 'seats'
+  regSideSortBy: 'seats', // 'vote' | 'seats'
   regionSearch: '',
   regionFilter: 'all', // 'all' | 'competitive' | region name
   selectedRegionIdx: null, // Varsayılan: Türkiye Geneli (il seçilince dolar)
@@ -44,6 +60,13 @@ const mcUiState = {
   cbHistRound: 1, // 1 | 2
   sideCbRound: 1, // 1 | 2
   sideCbCandIdx: 0,
+  compareRunAId: null,
+  compareRunBId: null,
+  comparePinnedA: false,
+  compareEntityView: 'party', // 'party' | 'alliance'
+  compareSortBy: 'seatDelta', // 'seatDelta' | 'voteDelta' | 'seatsB'
+  compareProvSearch: '',
+  compareProvFilter: 'all', // 'all' | 'flipped'
   abortController: null,
 };
 
@@ -337,6 +360,14 @@ function renderMcControlsHeader(results) {
 
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           ${results && !running ? `
+            <button id="mcPinBaselineBtn" type="button" title="Mevcut veya seçili A koşusunu kıyaslama referansı (Koşu A) olarak sabitle" class="px-3 py-2 rounded-[10px] text-xs font-bold border transition ${mcUiState.comparePinnedA ? 'bg-amber-50 text-amber-800 border-amber-300/90' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200/90'}">
+              ${mcUiState.comparePinnedA ? `📌 A Sabit (#${mcUiState.compareRunAId || results.meta?.runId || 1})` : '📌 A Olarak Sabitle'}
+            </button>
+            ${Array.isArray(MC_GLOBAL_RUN_STATE.runHistory) && MC_GLOBAL_RUN_STATE.runHistory.length >= 2 ? `
+              <button id="mcQuickCompareBtn" type="button" class="px-3 py-2 rounded-[10px] text-xs font-bold border transition ${mcUiState.activeTab === 'compare' ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200/90'}">
+                ⚖ Kıyasla (${MC_GLOBAL_RUN_STATE.runHistory.length})
+              </button>
+            ` : ''}
             <button id="mcExportJsonBtn" type="button" class="px-3 py-2 rounded-[10px] text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 transition">
               ⬇ JSON Dışa Aktar
             </button>
@@ -476,11 +507,13 @@ function renderMcEmptyState() {
 
 function renderMcSubTabs(results) {
   const m = results.meta;
+  const runHistCount = Array.isArray(MC_GLOBAL_RUN_STATE.runHistory) ? MC_GLOBAL_RUN_STATE.runHistory.length : 0;
   const tabs = [
     { id: 'tbmm', label: '🏛️ TBMM & Ulusal' },
     { id: 'cb', label: '🗳️ Cumhurbaşkanlığı', hidden: !results.presidential },
     { id: 'provinces', label: '🗺️ 81 İl & 87 Seçim Çevresi' },
     { id: 'districts', label: '🏘️ 973 İlçe' },
+    { id: 'compare', label: `⚖️ Koşu Kıyaslama (${runHistCount})`, hidden: runHistCount < 2 },
   ].filter((t) => !t.hidden);
 
   return `
@@ -637,9 +670,9 @@ function renderMcTbmmTab(results) {
                 <th class="py-2.5 px-2 text-center">≥400</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-100">
+            <tbody id="mcPartyProbBody" class="divide-y divide-slate-100">
               ${sortedParties.map((p) => `
-                <tr class="hover:bg-slate-50/80">
+                <tr data-rank-id="${mcEsc(p.id || p.short || p.name)}" class="rank-flip-item hover:bg-slate-50/80">
                   <td class="py-2 px-3 font-bold text-slate-900 whitespace-nowrap">
                     <span class="inline-flex items-center gap-1.5">
                       <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${mcEsc(p.color)}"></span>
@@ -683,9 +716,9 @@ function renderMcTbmmTab(results) {
                   <th class="py-2 px-2 text-center">≥360</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-100">
+              <tbody id="mcAllianceProbBody" class="divide-y divide-slate-100">
                 ${sortedAlliances.map((al) => `
-                  <tr>
+                  <tr data-rank-id="${mcEsc(al.id || al.name)}" class="rank-flip-item">
                     <td class="py-2 px-3 font-bold text-slate-900">
                       <span class="inline-flex items-center gap-1.5">
                         <span class="w-2.5 h-2.5 rounded-full" style="background:${mcEsc(al.color)}"></span>
@@ -1472,6 +1505,534 @@ function renderMcDistrictsTab(results) {
   `;
 }
 
+function getMcResolvedComparePair() {
+  const hist = Array.isArray(MC_GLOBAL_RUN_STATE.runHistory) ? MC_GLOBAL_RUN_STATE.runHistory : [];
+  if (hist.length < 2) return { hist, runA: null, runB: null };
+  let runB = hist.find((r) => r.meta?.runId === mcUiState.compareRunBId) || hist[hist.length - 1];
+  let runA = hist.find((r) => r.meta?.runId === mcUiState.compareRunAId);
+  if (!runA || runA === runB) {
+    runA = hist.slice().reverse().find((r) => r !== runB) || hist[0];
+  }
+  if (runA?.meta?.runId) mcUiState.compareRunAId = runA.meta.runId;
+  if (runB?.meta?.runId) mcUiState.compareRunBId = runB.meta.runId;
+  return { hist, runA, runB };
+}
+
+function formatMcRunOptionLabel(run) {
+  const m = run?.meta || {};
+  const id = m.runId || '?';
+  const sys = m.seatSystem === 'milliBakiye' ? 'MB' : "D'Hondt";
+  const thr = m.thresholdEnabled ? `%${Number(m.thresholdPct || 0).toFixed(0)}` : 'Barajsız';
+  const unc = `U${Math.round(m.uncertaintyNational ?? 0)}/İ${Math.round(m.uncertaintyProvince ?? 0)}/İÇ${Math.round(m.uncertaintyDistrict ?? 0)}`;
+  const t = m.completedAt ? new Date(m.completedAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+  return `#${id} · N=${mcInt(m.numRuns)} · ${sys} · ${thr} · ${unc}${t ? ` · ${t}` : ''}`;
+}
+
+function mcFmtDelta(val, digits = 1, suffix = '', invertGood = false) {
+  if (!Number.isFinite(val)) return '<span class="text-slate-400">—</span>';
+  const eps = Math.pow(10, -digits) * 0.49;
+  if (Math.abs(val) < eps) {
+    return `<span class="text-slate-500 font-semibold tabular-nums">0${digits > 0 ? '.' + '0'.repeat(digits) : ''}${mcEsc(suffix)}</span>`;
+  }
+  const pos = val > 0;
+  const good = invertGood ? !pos : pos;
+  const cls = good ? 'text-emerald-700 bg-emerald-50 border-emerald-200/80' : 'text-rose-700 bg-rose-50 border-rose-200/80';
+  const sign = pos ? '+' : '';
+  return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-extrabold border tabular-nums ${cls}">${sign}${val.toFixed(digits)}${mcEsc(suffix)}</span>`;
+}
+
+function renderMcCompareTab(results) {
+  const { hist, runA, runB } = getMcResolvedComparePair();
+  if (!runA || !runB) {
+    return `
+      <div class="ui-card p-8 text-center space-y-2">
+        <h3 class="text-base font-extrabold text-slate-900">Yan Yana Kıyaslama İçin En Az 2 Koşu Gerekli</h3>
+        <p class="text-xs text-slate-600 max-w-lg mx-auto">
+          Parametreleri, hedef oyları veya belirsizlik ayarlarını değiştirip ikinci bir Monte Carlo simülasyonu çalıştırdığınızda iki koşuyu tüm farklarıyla burada yan yana kıyaslayabilirsiniz.
+        </p>
+      </div>
+    `;
+  }
+
+  const mA = runA.meta || {};
+  const mB = runB.meta || {};
+  const entityMode = mcUiState.compareEntityView === 'alliance' ? 'alliance' : 'party';
+  const sortBy = mcUiState.compareSortBy || 'seatDelta';
+
+  const paramDiffs = [
+    { label: 'Çekiliş (N)', valA: mcInt(mA.numRuns), valB: mcInt(mB.numRuns), changed: mA.numRuns !== mB.numRuns },
+    { label: 'Sistem', valA: mA.seatSystem === 'milliBakiye' ? 'Milli Bakiye' : "D'Hondt", valB: mB.seatSystem === 'milliBakiye' ? 'Milli Bakiye' : "D'Hondt", changed: mA.seatSystem !== mB.seatSystem },
+    { label: 'Baraj', valA: mA.thresholdEnabled ? `%${mcNum(mA.thresholdPct, 1)}` : 'Yok', valB: mB.thresholdEnabled ? `%${mcNum(mB.thresholdPct, 1)}` : 'Yok', changed: mA.thresholdEnabled !== mB.thresholdEnabled || mA.thresholdPct !== mB.thresholdPct },
+    { label: 'Belirsizlik (U/İ/İÇ)', valA: `${Math.round(mA.uncertaintyNational ?? 0)}/${Math.round(mA.uncertaintyProvince ?? 0)}/${Math.round(mA.uncertaintyDistrict ?? 0)}`, valB: `${Math.round(mB.uncertaintyNational ?? 0)}/${Math.round(mB.uncertaintyProvince ?? 0)}/${Math.round(mB.uncertaintyDistrict ?? 0)}`, changed: mA.uncertaintyNational !== mB.uncertaintyNational || mA.uncertaintyProvince !== mB.uncertaintyProvince || mA.uncertaintyDistrict !== mB.uncertaintyDistrict },
+    { label: 'IPF Kilidi', valA: mA.ipfEnabled ? 'Açık' : 'Kapalı', valB: mB.ipfEnabled ? 'Açık' : 'Kapalı', changed: mA.ipfEnabled !== mB.ipfEnabled },
+    { label: 'İttifak Modu', valA: mA.allianceMode === 'joint_list' ? 'Ortak Liste' : mA.allianceMode === 'classic' ? 'Klasik İttifak' : 'Tekil', valB: mB.allianceMode === 'joint_list' ? 'Ortak Liste' : mB.allianceMode === 'classic' ? 'Klasik İttifak' : 'Tekil', changed: mA.allianceMode !== mB.allianceMode },
+    { label: 'Tohum', valA: String(mA.baseSeed ?? '—'), valB: String(mB.baseSeed ?? '—'), changed: mA.baseSeed !== mB.baseSeed },
+  ];
+
+  // Parti / İttifak kıyaslama satırları
+  const listA = entityMode === 'alliance' ? (runA.alliances || []) : (runA.parties || []);
+  const listB = entityMode === 'alliance' ? (runB.alliances || []) : (runB.parties || []);
+  const mapA = new Map(listA.map((x) => [x.id || x.name, x]));
+  const mapB = new Map(listB.map((x) => [x.id || x.name, x]));
+  const allKeys = [...new Set([...mapA.keys(), ...mapB.keys()])];
+  const entityRows = allKeys.map((key) => {
+    const a = mapA.get(key) || null;
+    const b = mapB.get(key) || null;
+    const ref = b || a;
+    const voteA = a?.voteStats?.mean ?? 0;
+    const voteB = b?.voteStats?.mean ?? 0;
+    const seatA = a?.seatStats?.mean ?? 0;
+    const seatB = b?.seatStats?.mean ?? 0;
+    const firstA = a?.firstSeatProb ?? 0;
+    const firstB = b?.firstSeatProb ?? 0;
+    const majA = a?.maj301Prob ?? 0;
+    const majB = b?.maj301Prob ?? 0;
+    const passA = a?.passThresholdProb ?? 0;
+    const passB = b?.passThresholdProb ?? 0;
+    return {
+      key,
+      id: ref?.id || key,
+      name: ref?.short || ref?.name || key,
+      color: ref?.color || '#64748b',
+      isDiger: mcUiIsDiger(ref),
+      inA: Boolean(a),
+      inB: Boolean(b),
+      voteA,
+      voteB,
+      voteDelta: voteB - voteA,
+      seatA,
+      seatB,
+      seatDelta: seatB - seatA,
+      firstA,
+      firstB,
+      firstDelta: firstB - firstA,
+      majA,
+      majB,
+      majDelta: majB - majA,
+      passA,
+      passB,
+      passDelta: passB - passA,
+    };
+  });
+
+  entityRows.sort((x, y) => {
+    const dig = (x.isDiger ? 1 : 0) - (y.isDiger ? 1 : 0);
+    if (dig !== 0) return dig;
+    if (sortBy === 'voteDelta') {
+      return (Math.abs(y.voteDelta) - Math.abs(x.voteDelta)) || (Math.abs(y.seatDelta) - Math.abs(x.seatDelta)) || (y.voteB - x.voteB);
+    }
+    if (sortBy === 'seatsB') {
+      return (y.seatB - x.seatB) || (y.voteB - x.voteB);
+    }
+    return (Math.abs(y.seatDelta) - Math.abs(x.seatDelta)) || (Math.abs(y.voteDelta) - Math.abs(x.voteDelta)) || (y.seatB - x.seatB);
+  });
+
+  // CB kıyaslama satırları
+  const hasPres = Boolean(runA.presidential || runB.presidential);
+  const cbRows = [];
+  if (hasPres) {
+    const candsA = runA.presidential?.candidates || [];
+    const candsB = runB.presidential?.candidates || [];
+    const cbMapA = new Map(candsA.map((c) => [c.id || c.name, c]));
+    const cbMapB = new Map(candsB.map((c) => [c.id || c.name, c]));
+    const cbKeys = [...new Set([...cbMapA.keys(), ...cbMapB.keys()])];
+    cbKeys.forEach((key) => {
+      const a = cbMapA.get(key) || null;
+      const b = cbMapB.get(key) || null;
+      const ref = b || a;
+      const r1A = a?.r1VoteStats?.mean ?? 0;
+      const r1B = b?.r1VoteStats?.mean ?? 0;
+      const r1WinA = a?.r1WinOver50Prob ?? 0;
+      const r1WinB = b?.r1WinOver50Prob ?? 0;
+      const advA = a?.advanceR2Prob ?? 0;
+      const advB = b?.advanceR2Prob ?? 0;
+      const winA = a?.overallWinProb ?? 0;
+      const winB = b?.overallWinProb ?? 0;
+      cbRows.push({
+        key,
+        name: ref?.name || key,
+        color: ref?.color || '#64748b',
+        r1A,
+        r1B,
+        r1Delta: r1B - r1A,
+        r1WinA,
+        r1WinB,
+        r1WinDelta: r1WinB - r1WinA,
+        advA,
+        advB,
+        advDelta: advB - advA,
+        winA,
+        winB,
+        winDelta: winB - winA,
+      });
+    });
+    cbRows.sort((x, y) => Math.max(y.winB, y.winA) - Math.max(x.winB, x.winA) || Math.max(y.r1B, y.r1A) - Math.max(x.r1B, x.r1A));
+  }
+
+  // 81 İl kıyaslaması
+  const provMapA = new Map((runA.provinces || []).map((p) => [p.id, p]));
+  const partiesA = runA.parties || [];
+  const partiesB = runB.parties || [];
+  const partyIdxMapBById = new Map(partiesB.map((p, idx) => [p.id || p.name, idx]));
+
+  const provComparisons = (runB.provinces || []).map((pb) => {
+    const pa = provMapA.get(pb.id);
+    const winA = pa ? partiesA[pa.topWinnerIdx] : null;
+    const winB = partiesB[pb.topWinnerIdx] || null;
+    const winIdA = winA?.id || winA?.name || '';
+    const winIdB = winB?.id || winB?.name || '';
+    const flipped = Boolean(pa && winIdA && winIdB && winIdA !== winIdB);
+    const probA = pa ? (pa.firstVoteProb?.[pa.topWinnerIdx] ?? 0) : 0;
+    const probB = pb.firstVoteProb?.[pb.topWinnerIdx] ?? 0;
+
+    // İldeki parti bazlı ortalama MV değişimleri
+    const seatShifts = [];
+    partiesA.forEach((pMeta, pIdxA) => {
+      const key = pMeta.id || pMeta.name;
+      const pIdxB = partyIdxMapBById.get(key);
+      const sA = pa?.partyStats?.[pIdxA]?.seatMean ?? 0;
+      const sB = pIdxB !== undefined ? (pb.partyStats?.[pIdxB]?.seatMean ?? 0) : 0;
+      const diff = sB - sA;
+      if (Math.abs(diff) >= 0.08) {
+        seatShifts.push({
+          short: (pIdxB !== undefined ? partiesB[pIdxB]?.short : pMeta.short) || pMeta.name,
+          color: (pIdxB !== undefined ? partiesB[pIdxB]?.color : pMeta.color) || '#64748b',
+          diff,
+        });
+      }
+    });
+    partiesB.forEach((pMetaB, pIdxB) => {
+      const key = pMetaB.id || pMetaB.name;
+      if (!partiesA.some((p) => (p.id || p.name) === key)) {
+        const sB = pb.partyStats?.[pIdxB]?.seatMean ?? 0;
+        if (Math.abs(sB) >= 0.08) {
+          seatShifts.push({ short: pMetaB.short || pMetaB.name, color: pMetaB.color || '#64748b', diff: sB });
+        }
+      }
+    });
+    seatShifts.sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));
+    const maxAbsSeatShift = seatShifts[0] ? Math.abs(seatShifts[0].diff) : 0;
+
+    return {
+      id: pb.id,
+      plate: pb.plate,
+      name: pb.name,
+      mv: pb.mv,
+      winA,
+      winB,
+      flipped,
+      probA,
+      probB,
+      probDelta: probB - probA,
+      seatShifts: seatShifts.slice(0, 3),
+      maxAbsSeatShift,
+    };
+  });
+
+  const flippedCount = provComparisons.filter((p) => p.flipped).length;
+  const provQuery = String(mcUiState.compareProvSearch || '').trim().toLocaleLowerCase('tr-TR');
+  const filteredProvs = provComparisons
+    .filter((p) => {
+      if (mcUiState.compareProvFilter === 'flipped' && !p.flipped) return false;
+      if (provQuery) {
+        const hay = `${p.plate} ${p.name}`.toLocaleLowerCase('tr-TR');
+        if (!hay.includes(provQuery)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.flipped !== b.flipped) return a.flipped ? -1 : 1;
+      return (b.maxAbsSeatShift - a.maxAbsSeatShift) || (Math.abs(b.probDelta) - Math.abs(a.probDelta)) || (a.plate - b.plate);
+    });
+
+  const hungA = runA.parliament?.hungParliamentProb ?? 0;
+  const hungB = runB.parliament?.hungParliamentProb ?? 0;
+  const repA = runA.parliament?.representedVoteMean ?? 0;
+  const repB = runB.parliament?.representedVoteMean ?? 0;
+  const dec1A = runA.presidential?.decidedInR1Prob;
+  const dec1B = runB.presidential?.decidedInR1Prob;
+  const leaderA = (runA.parties || []).filter((p) => !mcUiIsDiger(p)).slice().sort((x, y) => (y.seatStats?.mean || 0) - (x.seatStats?.mean || 0))[0];
+  const leaderB = (runB.parties || []).filter((p) => !mcUiIsDiger(p)).slice().sort((x, y) => (y.seatStats?.mean || 0) - (x.seatStats?.mean || 0))[0];
+
+  const maxSeatScale = Math.max(1, ...entityRows.map((r) => Math.max(r.seatA, r.seatB)));
+
+  return `
+    <div class="space-y-4">
+      <!-- Koşu Seçici & Parametre Farkları -->
+      <div class="ui-card p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">İki Monte Carlo Koşusunu Yan Yana Kıyasla</h3>
+            <p class="text-[11px] text-slate-500">Fark (Δ) değerleri her zaman <strong>Koşu B − Koşu A</strong> yönünde hesaplanır.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="mcComparePinABtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${mcUiState.comparePinnedA ? 'bg-amber-50 text-amber-800 border-amber-300/90' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200/90'}">
+              ${mcUiState.comparePinnedA ? '📌 Koşu A Sabitlendi' : '📌 Koşu A Sabitle'}
+            </button>
+            <button id="mcCompareSwapBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/90 transition">
+              ⇄ A ↔ B Yer Değiştir
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="ui-inner-card p-3 space-y-1.5">
+            <div class="flex items-center justify-between text-[11px] font-bold text-slate-700">
+              <span>Referans Koşu (A)</span>
+              <span class="px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700">Koşu #${mA.runId || 1}</span>
+            </div>
+            <select id="mcCompareRunASel" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200/90 bg-white text-xs font-semibold text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-600">
+              ${hist.map((r) => {
+                const rid = r.meta?.runId;
+                return `<option value="${rid}" ${rid === mA.runId ? 'selected' : ''}>${mcEsc(formatMcRunOptionLabel(r))}</option>`;
+              }).join('')}
+            </select>
+          </div>
+
+          <div class="ui-inner-card p-3 space-y-1.5 border-indigo-200/80">
+            <div class="flex items-center justify-between text-[11px] font-bold text-indigo-900">
+              <span>Karşılaştırılan Koşu (B)</span>
+              <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">Koşu #${mB.runId || 2}</span>
+            </div>
+            <select id="mcCompareRunBSel" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200/90 bg-white text-xs font-semibold text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-600">
+              ${hist.map((r) => {
+                const rid = r.meta?.runId;
+                return `<option value="${rid}" ${rid === mB.runId ? 'selected' : ''}>${mcEsc(formatMcRunOptionLabel(r))}</option>`;
+              }).join('')}
+            </select>
+          </div>
+        </div>
+
+        <!-- Parametre Fark Rozetleri -->
+        <div class="flex flex-wrap items-center gap-1.5 pt-1">
+          ${paramDiffs.map((pd) => `
+            <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] border tabular-nums ${pd.changed ? 'bg-amber-50 border-amber-300/90 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200/80 text-slate-600 font-medium'}">
+              <span>${mcEsc(pd.label)}:</span>
+              ${pd.changed ? `<span>${mcEsc(pd.valA)} → ${mcEsc(pd.valB)}</span>` : `<span>${mcEsc(pd.valB)}</span>`}
+            </span>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Makro KPI Özeti -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="ui-card p-3.5 space-y-1">
+          <div class="text-[11px] font-bold text-slate-500">Asılı Meclis (&lt;301) İhtimali</div>
+          <div class="flex items-baseline justify-between gap-2 tabular-nums">
+            <span class="text-sm font-extrabold text-slate-900">${mcPct(hungA, 1)} → ${mcPct(hungB, 1)}</span>
+            ${mcFmtDelta(hungB - hungA, 1, 'p')}
+          </div>
+        </div>
+
+        <div class="ui-card p-3.5 space-y-1">
+          <div class="text-[11px] font-bold text-slate-500">Temsil Edilen Oy Oranı (Ort.)</div>
+          <div class="flex items-baseline justify-between gap-2 tabular-nums">
+            <span class="text-sm font-extrabold text-slate-900">${mcPct(repA, 1)} → ${mcPct(repB, 1)}</span>
+            ${mcFmtDelta(repB - repA, 1, 'p')}
+          </div>
+        </div>
+
+        <div class="ui-card p-3.5 space-y-1">
+          <div class="text-[11px] font-bold text-slate-500">Beklenen TBMM 1. Partisi</div>
+          <div class="flex items-center justify-between gap-2 text-xs font-extrabold text-slate-900">
+            <span class="truncate">
+              ${leaderA ? `<span style="color:${mcEsc(leaderA.color)}">${mcEsc(leaderA.short)}</span> (${mcNum(leaderA.seatStats?.mean, 0)})` : '—'}
+              →
+              ${leaderB ? `<span style="color:${mcEsc(leaderB.color)}">${mcEsc(leaderB.short)}</span> (${mcNum(leaderB.seatStats?.mean, 0)})` : '—'}
+            </span>
+          </div>
+          <div class="text-[10.5px] text-slate-500 tabular-nums">${flippedCount} ilde beklenen 1. parti değişti</div>
+        </div>
+
+        <div class="ui-card p-3.5 space-y-1">
+          <div class="text-[11px] font-bold text-slate-500">CB 1. Turda Bitiş İhtimali</div>
+          ${Number.isFinite(dec1A) && Number.isFinite(dec1B) ? `
+            <div class="flex items-baseline justify-between gap-2 tabular-nums">
+              <span class="text-sm font-extrabold text-slate-900">${mcPct(dec1A, 1)} → ${mcPct(dec1B, 1)}</span>
+              ${mcFmtDelta(dec1B - dec1A, 1, 'p')}
+            </div>
+          ` : `<div class="text-xs font-semibold text-slate-400">CB simülasyonu koşulardan birinde yok</div>`}
+        </div>
+      </div>
+
+      <!-- TBMM Parti / İttifak Yan Yana Tablosu -->
+      <div class="ui-card p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h4 class="text-sm font-extrabold text-slate-900">TBMM ${entityMode === 'alliance' ? 'İttifak' : 'Parti'} Farkları (A → B)</h4>
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold border border-slate-200/80">
+              <button type="button" data-mc-cmp-entity="party" class="px-2.5 py-1 rounded-md transition ${entityMode === 'party' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">Partiler</button>
+              <button type="button" data-mc-cmp-entity="alliance" class="px-2.5 py-1 rounded-md transition ${entityMode === 'alliance' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'}">İttifaklar</button>
+            </div>
+            <select id="mcCompareSortSel" class="px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-[11px] font-bold text-slate-700">
+              <option value="seatDelta" ${sortBy === 'seatDelta' ? 'selected' : ''}>Sırala: |Δ Vekil| Farkı</option>
+              <option value="voteDelta" ${sortBy === 'voteDelta' ? 'selected' : ''}>Sırala: |Δ Oy| Farkı</option>
+              <option value="seatsB" ${sortBy === 'seatsB' ? 'selected' : ''}>Sırala: Koşu B Vekil</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 text-[10.5px] uppercase tracking-wider text-slate-500">
+                <th class="text-left py-2 px-2">Parti / Blok</th>
+                <th class="text-right py-2 px-2">Oy Ort. (A → B)</th>
+                <th class="text-right py-2 px-2">Δ Oy</th>
+                <th class="text-right py-2 px-2">Vekil Ort. (A → B)</th>
+                <th class="text-left py-2 px-2 min-w-[120px]">Görsel MV</th>
+                <th class="text-right py-2 px-2">Δ MV</th>
+                <th class="text-right py-2 px-2">1. Parti Δ</th>
+                <th class="text-right py-2 px-2">≥301 MV Δ</th>
+                <th class="text-right py-2 px-2">Baraj Geçme Δ</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 tabular-nums">
+              ${entityRows.map((r) => {
+                const wA = Math.max(0, Math.min(100, (r.seatA / maxSeatScale) * 100));
+                const wB = Math.max(0, Math.min(100, (r.seatB / maxSeatScale) * 100));
+                return `
+                  <tr class="hover:bg-slate-50/80 transition">
+                    <td class="py-2 px-2 font-bold text-slate-900 whitespace-nowrap">
+                      <span class="inline-flex items-center gap-1.5">
+                        <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background:${mcEsc(r.color)}"></span>
+                        <span>${mcEsc(r.name)}</span>
+                        ${!r.inA ? '<span class="text-[9.5px] px-1 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Yeni</span>' : ''}
+                        ${!r.inB ? '<span class="text-[9.5px] px-1 rounded bg-rose-50 text-rose-700 border border-rose-200">Çıktı</span>' : ''}
+                      </span>
+                    </td>
+                    <td class="py-2 px-2 text-right text-slate-700 whitespace-nowrap">${mcPct(r.voteA, 2)} → <strong class="text-slate-900">${mcPct(r.voteB, 2)}</strong></td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(r.voteDelta, 2, 'p')}</td>
+                    <td class="py-2 px-2 text-right text-slate-700 whitespace-nowrap">${mcNum(r.seatA, 1)} → <strong class="text-slate-900">${mcNum(r.seatB, 1)}</strong></td>
+                    <td class="py-2 px-2">
+                      <div class="space-y-1 min-w-[110px]">
+                        <div class="w-full h-1.5 rounded bg-slate-100 overflow-hidden" title="Koşu A: ${mcNum(r.seatA, 1)} MV">
+                          <div class="h-full opacity-50" style="width:${wA.toFixed(1)}%;background:${mcEsc(r.color)}"></div>
+                        </div>
+                        <div class="w-full h-1.5 rounded bg-slate-100 overflow-hidden" title="Koşu B: ${mcNum(r.seatB, 1)} MV">
+                          <div class="h-full" style="width:${wB.toFixed(1)}%;background:${mcEsc(r.color)}"></div>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(r.seatDelta, 1, '')}</td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(r.firstDelta, 1, 'p')}</td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(r.majDelta, 1, 'p')}</td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(r.passDelta, 1, 'p')}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      ${hasPres && cbRows.length > 0 ? `
+        <div class="ui-card p-4 space-y-3">
+          <h4 class="text-sm font-extrabold text-slate-900">Cumhurbaşkanlığı Aday Kıyaslaması (A → B)</h4>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="border-b border-slate-200 text-[10.5px] uppercase tracking-wider text-slate-500">
+                  <th class="text-left py-2 px-2">Aday</th>
+                  <th class="text-right py-2 px-2">1. Tur Oy (A → B)</th>
+                  <th class="text-right py-2 px-2">Δ 1. Tur Oy</th>
+                  <th class="text-right py-2 px-2">1. Turda %50+1 Δ</th>
+                  <th class="text-right py-2 px-2">2. Tura Kalma Δ</th>
+                  <th class="text-right py-2 px-2">Genel Kazanma (A → B)</th>
+                  <th class="text-right py-2 px-2">Δ Kazanma</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 tabular-nums">
+                ${cbRows.map((c) => `
+                  <tr class="hover:bg-slate-50/80 transition">
+                    <td class="py-2 px-2 font-bold text-slate-900 whitespace-nowrap">
+                      <span class="inline-flex items-center gap-1.5">
+                        <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${mcEsc(c.color)}"></span>
+                        <span>${mcEsc(c.name)}</span>
+                      </span>
+                    </td>
+                    <td class="py-2 px-2 text-right text-slate-700 whitespace-nowrap">${mcPct(c.r1A, 2)} → <strong class="text-slate-900">${mcPct(c.r1B, 2)}</strong></td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(c.r1Delta, 2, 'p')}</td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(c.r1WinDelta, 1, 'p')}</td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(c.advDelta, 1, 'p')}</td>
+                    <td class="py-2 px-2 text-right text-slate-700 whitespace-nowrap">${mcProb(c.winA)} → <strong class="text-slate-900">${mcProb(c.winB)}</strong></td>
+                    <td class="py-2 px-2 text-right whitespace-nowrap">${mcFmtDelta(c.winDelta, 1, 'p')}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- 81 İl Farkları Tablosu -->
+      <div class="ui-card p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <h4 class="text-sm font-extrabold text-slate-900">81 İl Farkları (A → B)</h4>
+            <span class="px-2 py-0.5 rounded-md text-[10.5px] font-bold ${flippedCount > 0 ? 'bg-amber-50 text-amber-800 border border-amber-200/90' : 'bg-slate-100 text-slate-600 border border-slate-200/80'} tabular-nums">
+              ${flippedCount} ilde beklenen lider değişti
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="mcCompareProvSearchInput" type="search" value="${mcEsc(mcUiState.compareProvSearch)}" placeholder="İl veya plaka ara..." class="px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600" />
+            <select id="mcCompareProvFilterSel" class="px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white text-xs font-semibold text-slate-700">
+              <option value="all" ${mcUiState.compareProvFilter === 'all' ? 'selected' : ''}>Tüm İller (${provComparisons.length})</option>
+              <option value="flipped" ${mcUiState.compareProvFilter === 'flipped' ? 'selected' : ''}>Sadece Lideri Değişenler (${flippedCount})</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto max-h-[420px] overflow-y-auto custom-scroll border border-slate-200/80 rounded-xl">
+          <table class="w-full text-xs border-collapse">
+            <thead class="sticky top-0 bg-slate-50 z-10 border-b border-slate-200 text-[10.5px] uppercase tracking-wider text-slate-500">
+              <tr>
+                <th class="text-left py-2 px-2.5">İl (MV)</th>
+                <th class="text-left py-2 px-2">Beklenen 1. Parti (A → B)</th>
+                <th class="text-right py-2 px-2">1. Parti İhtimali (A → B)</th>
+                <th class="text-left py-2 px-2.5">Öne Çıkan Vekil Farkları (Δ MV)</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 tabular-nums">
+              ${filteredProvs.length === 0 ? `
+                <tr><td colspan="4" class="py-6 text-center text-xs text-slate-500">Filtreye uyan il bulunamadı.</td></tr>
+              ` : filteredProvs.map((p) => `
+                <tr class="${p.flipped ? 'bg-amber-50/45' : 'hover:bg-slate-50/80'} transition">
+                  <td class="py-2 px-2.5 whitespace-nowrap">
+                    <span class="font-bold text-slate-900">${p.plate} ${mcEsc(p.name)}</span>
+                    <span class="text-[10.5px] text-slate-500 ml-1">(${p.mv} MV)</span>
+                  </td>
+                  <td class="py-2 px-2 whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1.5 font-bold">
+                      ${p.winA ? `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:${mcEsc(p.winA.color)}"></span><span>${mcEsc(p.winA.short)}</span></span>` : '<span>—</span>'}
+                      <span class="text-slate-400">→</span>
+                      ${p.winB ? `<span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:${mcEsc(p.winB.color)}"></span><span>${mcEsc(p.winB.short)}</span></span>` : '<span>—</span>'}
+                      ${p.flipped ? '<span class="ml-1 px-1.5 py-0.5 rounded text-[9.5px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300/80">EL DEĞİŞTİ</span>' : ''}
+                    </div>
+                  </td>
+                  <td class="py-2 px-2 text-right whitespace-nowrap text-slate-700">
+                    ${mcProb(p.probA)} → <strong class="text-slate-900">${mcProb(p.probB)}</strong>
+                  </td>
+                  <td class="py-2 px-2.5">
+                    <div class="flex flex-wrap items-center gap-1">
+                      ${p.seatShifts.length > 0 ? p.seatShifts.map((s) => `
+                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-bold border ${s.diff > 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200/80' : 'bg-rose-50 text-rose-800 border-rose-200/80'}">
+                          <span class="w-1.5 h-1.5 rounded-full" style="background:${mcEsc(s.color)}"></span>
+                          <span>${s.diff > 0 ? '+' : ''}${s.diff.toFixed(1)} ${mcEsc(s.short)}</span>
+                        </span>
+                      `).join('') : '<span class="text-[10.5px] text-slate-400">Belirgin fark yok</span>'}
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function ensureMcViewContainers(root) {
   let controls = document.getElementById('mcControlsSlot');
   let mapSlot = document.getElementById('mcMapSectionSlot');
@@ -1524,12 +2085,28 @@ function renderMcTabsOnly() {
     body.innerHTML = renderMcEmptyState();
     return;
   }
+  const runTag = String(results.meta?.completedAt || results.meta?.timestamp || results.meta?.numRuns || 0);
+  const mcPartySnap = mcUiState.activeTab === 'tbmm' && typeof captureRankSnapshot === 'function'
+    ? captureRankSnapshot(body, 'mcPartyProb', `mc:tbmm:party:${runTag}`, '#mcPartyProbBody')
+    : null;
+  const mcAllianceSnap = mcUiState.activeTab === 'tbmm' && typeof captureRankSnapshot === 'function'
+    ? captureRankSnapshot(body, 'mcAllianceProb', `mc:tbmm:alliance:${runTag}`, '#mcAllianceProbBody')
+    : null;
   let tabHtml = '';
-  if (mcUiState.activeTab === 'cb' && results.presidential) tabHtml = renderMcCbTab(results);
+  const histLen = Array.isArray(MC_GLOBAL_RUN_STATE.runHistory) ? MC_GLOBAL_RUN_STATE.runHistory.length : 0;
+  if (mcUiState.activeTab === 'compare' && histLen >= 2) tabHtml = renderMcCompareTab(results);
+  else if (mcUiState.activeTab === 'cb' && results.presidential) tabHtml = renderMcCbTab(results);
   else if (mcUiState.activeTab === 'provinces') tabHtml = renderMcProvincesTab(results);
   else if (mcUiState.activeTab === 'districts') tabHtml = renderMcDistrictsTab(results);
-  else tabHtml = renderMcTbmmTab(results);
+  else {
+    if (mcUiState.activeTab === 'compare' && histLen < 2) mcUiState.activeTab = 'tbmm';
+    tabHtml = renderMcTbmmTab(results);
+  }
   body.innerHTML = tabHtml;
+  if (typeof playRankSnapshot === 'function') {
+    playRankSnapshot(mcPartySnap);
+    playRankSnapshot(mcAllianceSnap);
+  }
   bindMonteCarloTabEvents(body);
 }
 
@@ -1568,7 +2145,7 @@ async function startMonteCarloFromUi() {
   if (progWrap) progWrap.classList.remove('hidden');
 
   try {
-    await runMonteCarloSimulation({
+    const newResults = await runMonteCarloSimulation({
       numRuns: mcUiState.numRuns,
       baseSeed: mcUiState.baseSeed,
       includeDistricts: true,
@@ -1581,6 +2158,18 @@ async function startMonteCarloFromUi() {
         if (progBar) progBar.style.width = `${pct.toFixed(1)}%`;
       },
     });
+    const hist = Array.isArray(MC_GLOBAL_RUN_STATE.runHistory) ? MC_GLOBAL_RUN_STATE.runHistory : [];
+    const newId = newResults?.meta?.runId || hist[hist.length - 1]?.meta?.runId || null;
+    if (hist.length >= 2 && newId !== null) {
+      const pinnedValid = mcUiState.comparePinnedA && hist.some((r) => r.meta?.runId === mcUiState.compareRunAId);
+      if (!pinnedValid) {
+        mcUiState.compareRunAId = hist[hist.length - 2].meta.runId;
+      }
+      mcUiState.compareRunBId = newId;
+    } else if (newId !== null) {
+      mcUiState.compareRunAId = newId;
+      mcUiState.compareRunBId = newId;
+    }
   } catch (err) {
     if (err && err.name !== 'AbortError') {
       console.error('Monte Carlo hatası:', err);
@@ -1676,6 +2265,28 @@ function bindMonteCarloControlEvents(controls) {
     mcUiState.abortController?.abort();
   });
 
+  document.getElementById('mcPinBaselineBtn')?.addEventListener('click', () => {
+    const curRunId = MC_GLOBAL_RUN_STATE.lastResults?.meta?.runId || null;
+    if (mcUiState.comparePinnedA) {
+      mcUiState.comparePinnedA = false;
+    } else {
+      if (!mcUiState.compareRunAId && curRunId) mcUiState.compareRunAId = curRunId;
+      else if (mcUiState.activeTab !== 'compare' && curRunId) mcUiState.compareRunAId = curRunId;
+      mcUiState.comparePinnedA = true;
+    }
+    renderMcControlsOnly();
+    if (mcUiState.activeTab === 'compare') renderMcTabsOnly();
+  });
+
+  document.getElementById('mcQuickCompareBtn')?.addEventListener('click', () => {
+    if (!Array.isArray(MC_GLOBAL_RUN_STATE.runHistory) || MC_GLOBAL_RUN_STATE.runHistory.length < 2) return;
+    mcUiState.activeTab = 'compare';
+    renderMcControlsOnly();
+    if (typeof updateMcMapPanel === 'function') updateMcMapPanel(false);
+    renderMcTabsOnly();
+    restoreMcTabScroll('compare');
+  });
+
   document.getElementById('mcExportJsonBtn')?.addEventListener('click', () => {
     const json = exportMcSummaryJson(MC_GLOBAL_RUN_STATE.lastResults);
     if (!json) return;
@@ -1690,7 +2301,13 @@ function bindMonteCarloControlEvents(controls) {
 
   controls.querySelectorAll('[data-mc-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      mcUiState.activeTab = btn.getAttribute('data-mc-tab');
+      const nextTab = btn.getAttribute('data-mc-tab');
+      const prevTab = mcUiState.activeTab;
+      if (!nextTab || nextTab === prevTab) return;
+      if (typeof window !== 'undefined' && typeof window.scrollY === 'number') {
+        mcTabScrollY[prevTab] = window.scrollY;
+      }
+      mcUiState.activeTab = nextTab;
       if (mcUiState.activeTab === 'cb' && MC_GLOBAL_RUN_STATE.lastResults?.presidential) {
         mcUiState.electionFocus = 'cb';
         if (!String(mcUiState.mapMode).startsWith('cb')) {
@@ -1712,6 +2329,7 @@ function bindMonteCarloControlEvents(controls) {
       renderMcControlsOnly();
       if (typeof updateMcMapPanel === 'function') updateMcMapPanel(Boolean(mcUiState.zoomedProvId));
       renderMcTabsOnly();
+      restoreMcTabScroll(nextTab);
     });
   });
 }
@@ -1744,8 +2362,13 @@ function bindMonteCarloTabEvents(body) {
   body.querySelectorAll('[data-mc-jump-cb-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetTab = btn.getAttribute('data-mc-jump-cb-tab');
+      const nextTab = targetTab === 'districts' ? 'districts' : 'provinces';
+      const prevTab = mcUiState.activeTab;
+      if (prevTab !== nextTab && typeof window !== 'undefined' && typeof window.scrollY === 'number') {
+        mcTabScrollY[prevTab] = window.scrollY;
+      }
       mcUiState.electionFocus = 'cb';
-      mcUiState.activeTab = targetTab === 'districts' ? 'districts' : 'provinces';
+      mcUiState.activeTab = nextTab;
       if (mcUiState.activeTab === 'districts' && MC_GLOBAL_RUN_STATE.lastResults?.districts) {
         mcUiState.mapLevel = 'district';
         mcUiState.zoomedProvId = null;
@@ -1760,6 +2383,7 @@ function bindMonteCarloTabEvents(body) {
       renderMcControlsOnly();
       if (typeof updateMcMapPanel === 'function') updateMcMapPanel(Boolean(mcUiState.zoomedProvId));
       renderMcTabsOnly();
+      restoreMcTabScroll(nextTab);
     });
   });
 
@@ -1899,6 +2523,50 @@ function bindMonteCarloTabEvents(body) {
       const gIdx = Number(tr.getAttribute('data-mc-dist-row')) || 0;
       if (typeof handleMcMapDistrictClick === 'function') handleMcMapDistrictClick(gIdx);
     });
+  });
+
+  document.getElementById('mcCompareRunASel')?.addEventListener('change', (e) => {
+    mcUiState.compareRunAId = Number(e.target.value) || null;
+    renderMcControlsOnly();
+    renderMcTabsOnly();
+  });
+  document.getElementById('mcCompareRunBSel')?.addEventListener('change', (e) => {
+    mcUiState.compareRunBId = Number(e.target.value) || null;
+    renderMcControlsOnly();
+    renderMcTabsOnly();
+  });
+  document.getElementById('mcCompareSwapBtn')?.addEventListener('click', () => {
+    const prevA = mcUiState.compareRunAId;
+    mcUiState.compareRunAId = mcUiState.compareRunBId;
+    mcUiState.compareRunBId = prevA;
+    renderMcControlsOnly();
+    renderMcTabsOnly();
+  });
+  document.getElementById('mcComparePinABtn')?.addEventListener('click', () => {
+    mcUiState.comparePinnedA = !mcUiState.comparePinnedA;
+    renderMcControlsOnly();
+    renderMcTabsOnly();
+  });
+  body.querySelectorAll('[data-mc-cmp-entity]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mcUiState.compareEntityView = btn.getAttribute('data-mc-cmp-entity') === 'alliance' ? 'alliance' : 'party';
+      renderMcTabsOnly();
+    });
+  });
+  document.getElementById('mcCompareSortSel')?.addEventListener('change', (e) => {
+    mcUiState.compareSortBy = e.target.value || 'seatDelta';
+    renderMcTabsOnly();
+  });
+  document.getElementById('mcCompareProvSearchInput')?.addEventListener('input', (e) => {
+    const pos = e.target.selectionStart;
+    mcUiState.compareProvSearch = e.target.value;
+    renderMcTabsOnly();
+    const inp = document.getElementById('mcCompareProvSearchInput');
+    if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (_e) {} }
+  });
+  document.getElementById('mcCompareProvFilterSel')?.addEventListener('change', (e) => {
+    mcUiState.compareProvFilter = e.target.value === 'flipped' ? 'flipped' : 'all';
+    renderMcTabsOnly();
   });
 }
 

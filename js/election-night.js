@@ -74,6 +74,42 @@ const EN_REGIONAL_PRESETS = [
   },
 ];
 
+const EN_EFFECT_MODE_STORAGE_KEY = 'tr_sim_en_effect_mode_v1';
+function enLoadSavedEffectMode() {
+  try {
+    const v = typeof localStorage !== 'undefined' ? localStorage.getItem(EN_EFFECT_MODE_STORAGE_KEY) : null;
+    return v === 'off' || v === 'notify' || v === 'sound' ? v : 'notify';
+  } catch (_e) {
+    return 'notify';
+  }
+}
+function enSaveEffectMode(mode) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(EN_EFFECT_MODE_STORAGE_KEY, mode);
+  } catch (_e) {}
+}
+
+const EN_PNG_TPL_STORAGE_KEY = 'tr_sim_en_png_tpl_v1';
+const EN_PNG_TEMPLATES = {
+  broadcast: { id: 'broadcast', label: 'Yayın Panosu', slug: 'yayin-panosu' },
+  socialSquare: { id: 'socialSquare', label: 'Kare 1:1', slug: 'kare-1x1' },
+  story: { id: 'story', label: 'Hikaye 9:16', slug: 'hikaye-9x16' },
+  headline: { id: 'headline', label: 'Manşet 16:9', slug: 'manset-16x9' },
+};
+function enLoadSavedPngTemplate() {
+  try {
+    const v = typeof localStorage !== 'undefined' ? localStorage.getItem(EN_PNG_TPL_STORAGE_KEY) : null;
+    return v && EN_PNG_TEMPLATES[v] ? v : 'broadcast';
+  } catch (_e) {
+    return 'broadcast';
+  }
+}
+function enSavePngTemplate(tpl) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(EN_PNG_TPL_STORAGE_KEY, tpl);
+  } catch (_e) {}
+}
+
 const enState = {
   configured: false,
   showSetupModal: true,
@@ -103,13 +139,13 @@ const enState = {
   selectedDistrictId: null,
   mvMapMode: 'winner', // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'ballot'
   mvMapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity'
-  mvIntensityScale: { mode: 'auto', min: null, max: null, curve: 'linear' },
+  mvIntensityScale: { mode: 'auto', min: null, max: null, curve: 'soft' },
   mvMapPartyId: 'akp',
   mvMapAllianceFocusId: 'all',
   jointListSeatView: 'separate', // 'separate' (Ayrı: üye partilerde) | 'merged' (Birleşik: ana partide)
   cbMapMode: 'winner', // 'winner' | 'candidate' | 'ballot'
   cbMapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity'
-  cbIntensityScale: { mode: 'auto', min: null, max: null, curve: 'linear' },
+  cbIntensityScale: { mode: 'auto', min: null, max: null, curve: 'soft' },
   cbMapCandId: null,
   mapRegionFocus: 'all', // 'all' | coğrafi bölge adı (7 Bölge odak filtresi)
   regionSideView: false, // Bölge tıklandığında sağ panelde bölge sonucu gösterilsin mi
@@ -119,7 +155,7 @@ const enState = {
   seatDotSize: 'lg', // 'off' | 'sm' | 'md' | 'lg'
   tableLevel: 'province', // 'province' | 'district'
   tableEntityMode: 'party', // 'party' | 'alliance'
-  tbmmSortBy: 'vote', // 'vote' | 'seats'
+  tbmmSortBy: 'seats', // 'vote' | 'seats'
   tableRegionFilter: 'all', // 'all' | regionId
   tableSearch: '',
   tableFilter: 'all',
@@ -135,6 +171,8 @@ const enState = {
   banPct: 10, // Yasağın kalkacağı minimum açılan oy oranı (%)
   projEnabled: false, // Canlı final projeksiyon tablosu kurulumda opsiyonel
   projPanelOpen: true, // Projeksiyon aktifse yayında açılıp kapanabilir durumu
+  effectMode: enLoadSavedEffectMode(), // 'off' | 'notify' | 'sound'
+  pngTemplate: enLoadSavedPngTemplate(), // 'broadcast' | 'socialSquare' | 'story' | 'headline'
   mvBiasById: {}, // Meclis parti ilçe açılış sırası/hızı katsayıları (-100 .. +100)
   mvEarlyBiasById: {}, // Meclis parti ilçe içi ilk veri girişi oy yönü katsayıları (-100 .. +100)
   regionalWaveByRegion: {}, // 7 bölge sandık açılış dalgası (-100 .. +100)
@@ -3992,6 +4030,7 @@ function playElectionNight() {
   if (!enState.broadcast) return;
   const bc = enState.broadcast;
   stopElectionNightTimer();
+  if (typeof enUnlockAudioContext === 'function') enUnlockAudioContext();
 
   if (enState.continuousPos >= 1 - 1e-6) {
     enState.continuousPos = 0;
@@ -4285,6 +4324,7 @@ function startNewElectionNightBroadcast(overrides = {}) {
   enTableLastRenderMs = 0;
   enProjLastRenderMs = 0;
   enWasEmbargoActive = false;
+  if (typeof enResetCounterAnimations === 'function') enResetCounterAnimations(bc.id);
 
   // Harita SVG kapsayıcılarını sıfırla (mod değiştiyse yeniden bağlanabilsin)
   for (const kind of ['mv', 'cb']) {
@@ -4380,7 +4420,7 @@ function enResolveIntensityScaleBounds(autoMin, autoMax, cfg) {
   const autoMinVal = Number.isFinite(Number(autoMin)) ? Number(autoMin) : 0;
   const autoMaxVal = Number.isFinite(Number(autoMax)) ? Number(autoMax) : 0;
   const mode = cfg?.mode === 'custom' ? 'custom' : 'auto';
-  const curve = cfg?.curve === 'soft' || cfg?.curve === 'strong' ? cfg.curve : 'linear';
+  const curve = cfg?.curve === 'linear' || cfg?.curve === 'strong' ? cfg.curve : 'soft';
   const gamma = curve === 'soft' ? 0.65 : curve === 'strong' ? 1.6 : 1;
   let minVal = autoMinVal;
   let maxVal = autoMaxVal;
@@ -4396,7 +4436,7 @@ function enResolveIntensityScaleBounds(autoMin, autoMax, cfg) {
       else minVal = Math.max(0, maxVal - 0.1);
     }
   }
-  return { minVal, maxVal, autoMinVal, autoMaxVal, mode, curve, gamma, isCustom: mode === 'custom' || curve !== 'linear' };
+  return { minVal, maxVal, autoMinVal, autoMaxVal, mode, curve, gamma, isCustom: mode === 'custom' || curve !== 'soft' };
 }
 
 function enBuildNeutralIntensityGradient(gamma = 1) {
@@ -4461,7 +4501,7 @@ function enSyncIntensityScaleUI(isMv, isVisible, autoMinVal, autoMaxVal) {
 
   const cfg = isMv ? enState.mvIntensityScale : enState.cbIntensityScale;
   const mode = cfg?.mode === 'custom' ? 'custom' : 'auto';
-  const curve = cfg?.curve === 'soft' || cfg?.curve === 'strong' ? cfg.curve : 'linear';
+  const curve = cfg?.curve === 'linear' || cfg?.curve === 'strong' ? cfg.curve : 'soft';
   const aMin = Number.isFinite(Number(autoMinVal)) ? Number(autoMinVal) : 0;
   const aMax = Number.isFinite(Number(autoMaxVal)) ? Number(autoMaxVal) : 0;
   const activeBg = isMv ? 'bg-rose-600 text-white shadow-xs' : 'bg-violet-600 text-white shadow-xs';
@@ -4493,7 +4533,7 @@ function enSyncIntensityScaleUI(isMv, isVisible, autoMinVal, autoMaxVal) {
   const hintEl = document.getElementById(isMv ? 'enMvScaleAutoHint' : 'enCbScaleAutoHint');
   if (hintEl) hintEl.textContent = `Oto: %${enFmtPct(aMin, 1)}–%${enFmtPct(aMax, 1)}`;
   const resetBtn = document.getElementById(isMv ? 'enMvScaleResetBtn' : 'enCbScaleResetBtn');
-  if (resetBtn) resetBtn.classList.toggle('hidden', mode !== 'custom' && curve === 'linear');
+  if (resetBtn) resetBtn.classList.toggle('hidden', mode !== 'custom' && curve === 'soft');
 }
 
 function enGetWinnerTopPct(res, isRegion = false, isMv = true) {
@@ -4680,11 +4720,22 @@ function initEnMapRuntime(kind) {
   const zoomBehavior = d3
     .zoom()
     .scaleExtent([1, 16])
-    .translateExtent([[-60, -60], [1500, 700]])
-    .on('zoom', (event) => {
+    .translateExtent([[-60, -60], [1500, 700]]);
+  if (typeof window.configureSmoothMapZoom === 'function') {
+    window.configureSmoothMapZoom(svg, rt.rootG, zoomBehavior);
+  } else {
+    zoomBehavior.on('zoom', (event) => {
       rt.rootG.attr('transform', event.transform);
     });
-  svg.call(zoomBehavior).on('dblclick.zoom', null);
+    svg.call(zoomBehavior).on('dblclick.zoom', null);
+  }
+  if (typeof window.attachMapTouchLongPressTooltips === 'function') {
+    window.attachMapTouchLongPressTooltips(svg.node(), {
+      onRegion: (ev, rName) => enShowGeoRegionTooltip(ev, kind, rName),
+      onDistrict: (ev, pId, dId) => enShowTooltip(ev, kind, 'district', pId, dId),
+      onProvince: (ev, pId) => enShowTooltip(ev, kind, 'province', pId, null),
+    });
+  }
   rt.svg = svg;
   rt.zoomBehavior = zoomBehavior;
   rt.viewBox = vb;
@@ -4756,7 +4807,8 @@ function initEnMapRuntime(kind) {
       .attr('d', (d) => d._d)
       .attr('stroke-width', 0.95);
 
-    rg.on('mouseenter', (event) => enShowGeoRegionTooltip(event, kind, rCfg.id))
+    rg.attr('data-geo-region', rCfg.id)
+      .on('mouseenter', (event) => enShowGeoRegionTooltip(event, kind, rCfg.id))
       .on('mousemove', (event) => typeof moveMapTooltip === 'function' && moveMapTooltip(event))
       .on('mouseleave', () => typeof hideMapTooltip === 'function' && hideMapTooltip())
       .on('click', () => enSelectGeoRegion(rCfg.id, true));
@@ -6046,6 +6098,9 @@ function enRenderMapRegionLegend(legEl, kind, bc, frame, embargoActive) {
 /* ---------- Harita Hover Tooltip (Açılan Sandık Verisi Dahil) ---------- */
 
 function enShowGeoRegionTooltip(event, kind, regionName) {
+  if (event && event.type === 'mouseenter' && !event._fromLongPress && typeof window.isTouchTooltipBlocked === 'function' && window.isTouchTooltipBlocked()) {
+    return;
+  }
   const tip = document.getElementById('mapTooltip');
   const bc = enState.broadcast;
   if (!tip || !bc || !regionName) return;
@@ -6128,6 +6183,9 @@ function enShowGeoRegionTooltip(event, kind, regionName) {
 }
 
 function enShowTooltip(event, kind, level, provId, distId) {
+  if (event && event.type === 'mouseenter' && !event._fromLongPress && typeof window.isTouchTooltipBlocked === 'function' && window.isTouchTooltipBlocked()) {
+    return;
+  }
   const tip = document.getElementById('mapTooltip');
   const bc = enState.broadcast;
   if (!tip || !bc) return;
@@ -6457,6 +6515,21 @@ function ensureElectionNightShell() {
                 </p>
               </div>
 
+              <div class="pt-2 border-t border-slate-800 space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-extrabold text-white">🔊 Sayaç Sesi &amp; Bildirim Efekti</span>
+                  <span id="enSetupEffectStatusBadge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40">Görsel Bildirim</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1 text-[10.5px]">
+                  <button type="button" data-en-setup-effect="off" class="en-setup-effect-btn px-2 py-1.5 rounded-lg font-bold border transition">🔇 Kapalı</button>
+                  <button type="button" data-en-setup-effect="notify" class="en-setup-effect-btn px-2 py-1.5 rounded-lg font-bold border transition">🔔 Bildirim</button>
+                  <button type="button" data-en-setup-effect="sound" class="en-setup-effect-btn px-2 py-1.5 rounded-lg font-bold border transition">🔊 Ses + Tık</button>
+                </div>
+                <p class="text-[10.5px] text-slate-400 leading-snug">
+                  Açıkken sayaç artış adımlarında hafif tıklama sesi, koltuk/oy sıçraması ve liderlik değişiminde anlık bildirim verir.
+                </p>
+              </div>
+
               <div id="enSetupSummary" class="text-[11px] text-slate-300 leading-relaxed pt-1 border-t border-slate-800/80 tabular-nums"></div>
             </div>
           </div>
@@ -6569,6 +6642,25 @@ function ensureElectionNightShell() {
                 <input id="enLiveStepValInput" type="number" min="0.5" max="600" step="0.5" value="1" class="w-12 bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-right text-white font-bold tabular-nums focus:outline-none text-[11px]" aria-label="Parçalı güncelleme aralığı" />
                 <span id="enLiveStepUnitSuffix" class="text-[10px] text-slate-400 pr-0.5">sn</span>
               </div>
+              <div id="enPngExportGroup" class="en-tv-hide inline-flex items-center gap-1 rounded-lg bg-slate-900 border border-slate-700 p-0.5 shrink-0">
+                <select id="enPngTemplateSelect" aria-label="PNG dışa aktarma şablonu" title="Yüksek çözünürlüklü PNG şablonu seç" class="bg-slate-800 hover:bg-slate-700 text-slate-100 text-[11px] font-bold rounded-md px-2 py-1 border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer">
+                  <option value="broadcast">📺 Yayın Panosu</option>
+                  <option value="socialSquare">🟦 Kare 1:1</option>
+                  <option value="story">📱 Hikaye 9:16</option>
+                  <option value="headline">📰 Manşet 16:9</option>
+                </select>
+                <button id="enCopyPngBtn" type="button" title="Seçili şablonla yüksek çözünürlüklü PNG panoya kopyala" class="px-2 py-1 rounded-md text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/35 transition whitespace-nowrap">
+                  📋 Kopyala
+                </button>
+                <button id="enExportPngBtn" type="button" title="Seçili şablonla yüksek çözünürlüklü (2× HD) PNG indir" class="px-2 py-1 rounded-md text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/45 transition whitespace-nowrap">
+                  📸 PNG İndir
+                </button>
+              </div>
+              <div id="enEffectControlWrap" class="relative inline-flex items-center rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[11px] shrink-0" title="Canlı sayaç tıklama sesi ve bildirim efektleri (S)">
+                <button type="button" data-en-effect-mode="off" class="en-effect-mode-btn px-2 py-1 rounded-md font-bold transition" title="Ses ve bildirim efektlerini kapat">🔇</button>
+                <button type="button" data-en-effect-mode="notify" class="en-effect-mode-btn px-2 py-1 rounded-md font-bold transition" title="Anlık oy/vekil değişimlerinde görsel bildirim efekti">🔔 Efekt</button>
+                <button type="button" data-en-effect-mode="sound" class="en-effect-mode-btn px-2 py-1 rounded-md font-bold transition" title="Sayaç adımlarında hafif tıklama sesi + bildirim">🔊 Ses</button>
+              </div>
               <button id="enTvModeBtn" type="button" title="Dikkat dağıtmayan tam ekran TV yayınına geç (F / ESC)" class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-500/40 transition whitespace-nowrap shrink-0">
                 📺 Tam Ekran TV
               </button>
@@ -6576,6 +6668,11 @@ function ensureElectionNightShell() {
                 ⚙ Kurulum
               </button>
             </div>
+          </div>
+
+          <!-- Canlı Önemli Değişim Bildirimi -->
+          <div id="enLiveEventToastWrap" class="hidden pt-0.5">
+            <div id="enLiveEventToast" class="inline-flex items-center gap-2 px-3 py-1 rounded-lg border text-[11.5px] font-extrabold shadow-sm"></div>
           </div>
 
           <!-- Zaman Çizelgesi & İleri/Geri Sarma Çubuğu -->
@@ -6760,6 +6857,10 @@ function ensureElectionNightShell() {
                     <button type="button" data-en-jl-seat-view="separate" class="en-jl-seat-view-btn px-2 py-0.5 rounded font-bold transition">Ayrı</button>
                     <button type="button" data-en-jl-seat-view="merged" class="en-jl-seat-view-btn px-2 py-0.5 rounded font-bold transition">Birleşik</button>
                   </div>
+                </div>
+                <div id="enMvScoreSortWrap" class="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[11px]" title="Sıralama ölçütü">
+                  <button type="button" data-en-tbmm-sort="vote" aria-pressed="false" class="en-tbmm-sort-btn px-2 py-1 rounded-md font-bold transition text-slate-300 hover:text-white">Oy</button>
+                  <button type="button" data-en-tbmm-sort="seats" aria-pressed="true" class="en-tbmm-sort-btn px-2 py-1 rounded-md font-bold transition bg-sky-600 text-white">MV</button>
                 </div>
                 <div class="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[11px]">
                   <button type="button" data-en-board-tab="party" class="en-board-tab-btn px-2.5 py-1 rounded-md font-bold transition">Partiler</button>
@@ -7142,6 +7243,16 @@ function bindElectionNightEvents() {
     enState.projEnabled = Boolean(e.target.checked);
     renderSetupSectionOnly();
   });
+  document.querySelectorAll('.en-setup-effect-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      enSetEffectMode(btn.getAttribute('data-en-setup-effect'));
+    });
+  });
+  document.querySelectorAll('.en-effect-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      enSetEffectMode(btn.getAttribute('data-en-effect-mode'));
+    });
+  });
   const toggleEnProjPanel = () => {
     enState.projPanelOpen = !enState.projPanelOpen;
     const collapseEl = document.getElementById('enProjCollapse');
@@ -7304,6 +7415,7 @@ function bindElectionNightEvents() {
   enBindRegionalControlsContainer('enSetupRegionalContent');
 
   document.getElementById('enStartBroadcastBtn')?.addEventListener('click', () => {
+    enUnlockAudioContext();
     const startRound = enState.mode !== 'parliament' && enState.setupCbRound === 2 ? 2 : 1;
     startNewElectionNightBroadcast({
       mode: enState.mode,
@@ -7391,6 +7503,8 @@ function bindElectionNightEvents() {
       enState.isPlaying = false;
       stopElectionNightTimer();
     }
+    enUnlockAudioContext();
+    enAudioArmManualStep(650);
     const stepAmt = Math.max(1, Math.round(enState.broadcast.totalFrames * 0.04));
     const curFramePos = enState.continuousPos * enState.broadcast.totalFrames;
     seekElectionNightFrame(curFramePos - stepAmt);
@@ -7403,6 +7517,8 @@ function bindElectionNightEvents() {
       enState.isPlaying = false;
       stopElectionNightTimer();
     }
+    enUnlockAudioContext();
+    enAudioArmManualStep(650);
     const stepAmt = Math.max(1, Math.round(enState.broadcast.totalFrames * 0.04));
     const curFramePos = enState.continuousPos * enState.broadcast.totalFrames;
     const nextIdx = Math.min(enState.broadcast.totalFrames, curFramePos + stepAmt);
@@ -7582,6 +7698,15 @@ function bindElectionNightEvents() {
       } else if (enState.boardTab === 'party' && enState.mvMapMode === 'alliance') {
         enState.mvMapMode = 'winner';
       }
+      renderElectionNightFrame();
+    });
+  });
+
+  document.querySelectorAll('#enMvScoreSortWrap [data-en-tbmm-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSort = btn.getAttribute('data-en-tbmm-sort') === 'seats' ? 'seats' : 'vote';
+      if (enState.tbmmSortBy === nextSort) return;
+      enState.tbmmSortBy = nextSort;
       renderElectionNightFrame();
     });
   });
@@ -7805,7 +7930,7 @@ function bindElectionNightEvents() {
   const enGetScaleCfg = (kind) => {
     const key = kind === 'cb' ? 'cbIntensityScale' : 'mvIntensityScale';
     if (!enState[key] || typeof enState[key] !== 'object') {
-      enState[key] = { mode: 'auto', min: null, max: null, curve: 'linear' };
+      enState[key] = { mode: 'auto', min: null, max: null, curve: 'soft' };
     }
     return enState[key];
   };
@@ -7874,11 +7999,11 @@ function bindElectionNightEvents() {
   bindEnScaleInput('cb', 'enCbScaleMinInput', 'min');
   bindEnScaleInput('cb', 'enCbScaleMaxInput', 'max');
   document.getElementById('enMvScaleResetBtn')?.addEventListener('click', () => {
-    enState.mvIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
+    enState.mvIntensityScale = { mode: 'auto', min: null, max: null, curve: 'soft' };
     renderElectionNightFrame();
   });
   document.getElementById('enCbScaleResetBtn')?.addEventListener('click', () => {
-    enState.cbIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
+    enState.cbIntensityScale = { mode: 'auto', min: null, max: null, curve: 'soft' };
     renderElectionNightFrame();
   });
 
@@ -8076,6 +8201,19 @@ function bindElectionNightEvents() {
     document.getElementById('enChangePrompt')?.classList.add('hidden');
   });
 
+  const pngTplSel = document.getElementById('enPngTemplateSelect');
+  if (pngTplSel) {
+    pngTplSel.value = enState.pngTemplate;
+    pngTplSel.addEventListener('change', (e) => {
+      const next = e.target.value;
+      if (EN_PNG_TEMPLATES[next]) {
+        enState.pngTemplate = next;
+        enSavePngTemplate(next);
+      }
+    });
+  }
+  document.getElementById('enCopyPngBtn')?.addEventListener('click', (e) => enCopyBroadcastPng(e.currentTarget));
+  document.getElementById('enExportPngBtn')?.addEventListener('click', (e) => enDownloadBroadcastPng(e.currentTarget));
   document.getElementById('enTvModeBtn')?.addEventListener('click', enToggleTvMode);
   document.getElementById('enTvExitBarBtn')?.addEventListener('click', () => enSetTvMode(false));
 
@@ -8102,6 +8240,15 @@ function bindElectionNightEvents() {
         if (!viewEl || viewEl.classList.contains('hidden') || enState.showSetupModal || !enState.configured) return;
         e.preventDefault();
         enToggleTvMode();
+        return;
+      }
+      if ((e.key === 's' || e.key === 'S' || e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = e.target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        const viewEl = document.getElementById('electionNightView');
+        if (!viewEl || viewEl.classList.contains('hidden') || enState.showSetupModal || !enState.configured) return;
+        e.preventDefault();
+        enSetEffectMode(enState.effectMode === 'sound' ? 'notify' : 'sound');
       }
     });
   }
@@ -8271,6 +8418,7 @@ function renderSetupSectionOnly() {
       projBadgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700';
     }
   }
+  enSyncEffectModeControls();
   const banMode = enState.banMode === 'time' || enState.banMode === 'pct' ? enState.banMode : 'either';
   const banTimeStr = enMinutesToTimeStr(enState.banTimeMin);
   const banPctVal = Math.max(1, Math.min(100, Math.round(Number(enState.banPct) || 10)));
@@ -9072,9 +9220,620 @@ function renderElectionNightClockAndTimeline(bc, skipEmbargoCard = false) {
   }
 }
 
+/* ---------- Canlı Sayaç Artış / Değişim Animasyon Motoru & Ses/Bildirim Efektleri ---------- */
+
+const enAudioState = {
+  ctx: null,
+  lastTickMs: 0,
+  lastSeatMs: 0,
+  lastChimeMs: 0,
+  lastKpiPulseMs: 0,
+  manualStepUntilMs: 0,
+  toastTimerId: null,
+  pingTimerId: null,
+  evtBcId: null,
+  evtInitialized: false,
+  lastPos: null,
+  lastEmbargoActive: null,
+  lastMvLeaderId: null,
+  lastCbLeaderId: null,
+  lastCbOver50: false,
+  lastRaceCallKey: null,
+  lastCompleted: false,
+};
+
+function enResetLiveEventTrackers(nextBcId = null) {
+  enAudioState.evtBcId = nextBcId;
+  enAudioState.evtInitialized = false;
+  enAudioState.lastPos = null;
+  enAudioState.lastEmbargoActive = null;
+  enAudioState.lastMvLeaderId = null;
+  enAudioState.lastCbLeaderId = null;
+  enAudioState.lastCbOver50 = false;
+  enAudioState.lastRaceCallKey = null;
+  enAudioState.lastCompleted = false;
+  if (enAudioState.toastTimerId) {
+    clearTimeout(enAudioState.toastTimerId);
+    enAudioState.toastTimerId = null;
+  }
+  const wrap = typeof document !== 'undefined' ? document.getElementById('enLiveEventToastWrap') : null;
+  if (wrap) wrap.classList.add('hidden');
+}
+
+function enAudioArmManualStep(ms = 650) {
+  enAudioState.manualStepUntilMs = enCounterNowMs() + ms;
+}
+
+function enIsElectionNightVisible() {
+  if (typeof document === 'undefined') return false;
+  const viewEl = document.getElementById('electionNightView');
+  return Boolean(viewEl && !viewEl.classList.contains('hidden') && !enState.showSetupModal);
+}
+
+function enCanEmitLiveSound(forcePreview = false) {
+  if (enState.effectMode !== 'sound') return false;
+  if (forcePreview) return true;
+  if (!enIsElectionNightVisible()) return false;
+  if (enState.isScrubbing) return false;
+  return Boolean(enState.isPlaying || enCounterNowMs() <= enAudioState.manualStepUntilMs);
+}
+
+function enEnsureAudioContext(allowCreate = true) {
+  if (typeof window === 'undefined') return null;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) return null;
+  if (!enAudioState.ctx && allowCreate) {
+    try {
+      enAudioState.ctx = new Ctor();
+    } catch (_e) {
+      return null;
+    }
+  }
+  const ctx = enAudioState.ctx;
+  if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+    ctx.resume().catch(() => {});
+  }
+  return ctx && ctx.state === 'running' ? ctx : null;
+}
+
+function enUnlockAudioContext() {
+  if (typeof window === 'undefined') return;
+  if (enState.effectMode !== 'sound') return;
+  enEnsureAudioContext(true);
+}
+
+function enTriggerSoundPingVisual() {
+  if (typeof document === 'undefined' || enCounterReducedMotion()) return;
+  const wrap = document.getElementById('enEffectControlWrap');
+  if (!wrap) return;
+  wrap.classList.remove('en-sound-ping');
+  if (typeof wrap.offsetWidth === 'number') void wrap.offsetWidth;
+  wrap.classList.add('en-sound-ping');
+  if (enAudioState.pingTimerId) clearTimeout(enAudioState.pingTimerId);
+  enAudioState.pingTimerId = setTimeout(() => {
+    wrap.classList.remove('en-sound-ping');
+    enAudioState.pingTimerId = null;
+  }, 400);
+}
+
+function enPlayCounterClickSound(kind = 'tick', dir = 'up', forcePreview = false) {
+  if (!enCanEmitLiveSound(forcePreview)) return;
+  const nowMs = enCounterNowMs();
+  if (!forcePreview) {
+    if (kind === 'seat') {
+      if (nowMs - enAudioState.lastSeatMs < 88) return;
+      enAudioState.lastSeatMs = nowMs;
+    } else if (kind === 'voteJump') {
+      if (nowMs - enAudioState.lastTickMs < 72) return;
+      enAudioState.lastTickMs = nowMs;
+    } else {
+      if (nowMs - enAudioState.lastTickMs < 62) return;
+      enAudioState.lastTickMs = nowMs;
+    }
+  }
+
+  const ctx = enEnsureAudioContext(forcePreview);
+  if (!ctx) return;
+
+  try {
+    const t = ctx.currentTime + 0.002;
+    if (kind === 'seat') {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const f0 = dir === 'down' ? 392 : 523.25;
+      const f1 = dir === 'down' ? 311.13 : 659.25;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f1, t + 0.058);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.042, t + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.088);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.095);
+      enTriggerSoundPingVisual();
+    } else if (kind === 'voteJump') {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(dir === 'down' ? 740 : 987.77, t);
+      osc.frequency.exponentialRampToValueAtTime(dir === 'down' ? 587 : 1174.66, t + 0.032);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.028, t + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.042);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.05);
+    } else {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const fStart = dir === 'down' ? 880 : 1220;
+      const fEnd = dir === 'down' ? 620 : 860;
+      osc.frequency.setValueAtTime(fStart, t);
+      osc.frequency.exponentialRampToValueAtTime(fEnd, t + 0.018);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.022, t + 0.002);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.023);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.028);
+    }
+  } catch (_e) {}
+}
+
+function enPlayBroadcastChime(eventType = 'leadFlip') {
+  if (!enCanEmitLiveSound(false)) return;
+  const nowMs = enCounterNowMs();
+  if (nowMs - enAudioState.lastChimeMs < 420) return;
+  enAudioState.lastChimeMs = nowMs;
+
+  const ctx = enEnsureAudioContext(false);
+  if (!ctx) return;
+
+  const presets = {
+    embargoLift: { notes: [523.25, 659.25, 783.99], step: 0.075, dur: 0.2, gain: 0.042 },
+    leadFlip: { notes: [587.33, 783.99], step: 0.07, dur: 0.17, gain: 0.036 },
+    threshold: { notes: [659.25, 880], step: 0.075, dur: 0.19, gain: 0.04 },
+    raceCall: { notes: [523.25, 783.99, 1046.5], step: 0.065, dur: 0.22, gain: 0.042 },
+    complete: { notes: [523.25, 659.25, 783.99, 1046.5], step: 0.065, dur: 0.26, gain: 0.036 },
+  };
+  const p = presets[eventType] || presets.leadFlip;
+
+  try {
+    const baseT = ctx.currentTime + 0.005;
+    p.notes.forEach((freq, idx) => {
+      const t = baseT + idx * p.step;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(p.gain, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + p.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + p.dur + 0.02);
+    });
+    enTriggerSoundPingVisual();
+  } catch (_e) {}
+}
+
+function enShowLiveEventBanner(icon, text, tone = 'sky') {
+  if (enState.effectMode === 'off' || typeof document === 'undefined') return;
+  const wrap = document.getElementById('enLiveEventToastWrap');
+  const toast = document.getElementById('enLiveEventToast');
+  if (!wrap || !toast) return;
+
+  const toneClsMap = {
+    emerald: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
+    amber: 'bg-amber-950/90 border-amber-500/50 text-amber-200',
+    rose: 'bg-rose-950/90 border-rose-500/50 text-rose-200',
+    violet: 'bg-violet-950/90 border-violet-500/50 text-violet-200',
+    sky: 'bg-sky-950/90 border-sky-500/50 text-sky-200',
+  };
+  toast.className = `en-notify-pill inline-flex items-center gap-2 px-3 py-1 rounded-lg border text-[11.5px] font-extrabold shadow-sm ${toneClsMap[tone] || toneClsMap.sky}`;
+  toast.innerHTML = `<span class="shrink-0">${enEscapeHtml(icon)}</span><span class="truncate">${enEscapeHtml(text)}</span>`;
+  wrap.classList.remove('hidden');
+
+  if (enAudioState.toastTimerId) clearTimeout(enAudioState.toastTimerId);
+  enAudioState.toastTimerId = setTimeout(() => {
+    wrap.classList.add('hidden');
+    enAudioState.toastTimerId = null;
+  }, 2800);
+}
+
+function enTrackLiveBroadcastEvents(bc, frame, embargo, proj, raceCall) {
+  if (!bc || !frame) return;
+  if (enAudioState.evtBcId !== bc.id) {
+    enResetLiveEventTrackers(bc.id);
+  }
+  const curPos = Number(enState.continuousPos || 0);
+  const jumpedBack = enAudioState.lastPos !== null && curPos + 1e-6 < enAudioState.lastPos;
+  enAudioState.lastPos = curPos;
+
+  const isAllMode = enState.boardTab === 'alliance';
+  let curMvLeadId = null;
+  let curMvLeadName = '';
+  if (!embargo?.active && bc.hasMv && frame.mv && (frame.mv.nationalOpenPct || 0) > 1.2) {
+    const mvBoard = isAllMode ? enGetEffectiveAllianceBoard(frame.mv, bc) : enGetEffectivePartyBoard(frame.mv, bc);
+    const nonDiger = enPickNonDiger(mvBoard);
+    if (nonDiger) {
+      curMvLeadId = nonDiger.id;
+      curMvLeadName = nonDiger.name || nonDiger.id;
+    }
+  }
+
+  let curCbLeadId = null;
+  let curCbLeadName = '';
+  let curCbOver50 = false;
+  if (!embargo?.active && bc.hasCb && frame.cb && (frame.cb.nationalOpenPct || 0) > 1.2) {
+    const topC = frame.cb.leader;
+    if (topC) {
+      curCbLeadId = topC.id || topC.cand?.id || topC.cand?.name;
+      curCbLeadName = topC.cand?.name || curCbLeadId;
+      curCbOver50 = !bc.cbIsRunoff && Number(topC.val || 0) > 50;
+    }
+  }
+
+  const curCallKey = raceCall?.primary?.called ? `${raceCall.primary.status}:${raceCall.primary.headline}` : null;
+  const curCompleted = curPos >= 1 - 1e-6;
+  const curEmbargo = Boolean(embargo?.active);
+
+  const canEmitEvent =
+    enAudioState.evtInitialized &&
+    !jumpedBack &&
+    enState.effectMode !== 'off' &&
+    !enState.isScrubbing &&
+    (enState.isPlaying || enCounterNowMs() <= enAudioState.manualStepUntilMs);
+
+  if (canEmitEvent) {
+    if (enAudioState.lastEmbargoActive === true && !curEmbargo) {
+      enShowLiveEventBanner('🔓', 'Seçim Yayın Yasağı Kalktı — Canlı veriler açıldı', 'amber');
+      enPlayBroadcastChime('embargoLift');
+    } else if (!enAudioState.lastCompleted && curCompleted) {
+      enShowLiveEventBanner('🏁', "Sandıkların %100'ü Açıldı — Kesin Sonuç", 'emerald');
+      enPlayBroadcastChime('complete');
+    } else if (curCallKey && curCallKey !== enAudioState.lastRaceCallKey) {
+      enShowLiveEventBanner('✓', raceCall.primary.headline, 'emerald');
+      enPlayBroadcastChime('raceCall');
+    } else if (!enAudioState.lastCbOver50 && curCbOver50 && curCbLeadName) {
+      enShowLiveEventBanner('✨', `CB 1. Tur Eşiği: ${curCbLeadName} %50+1 üzerine çıktı`, 'emerald');
+      enPlayBroadcastChime('threshold');
+    } else if (curMvLeadId && enAudioState.lastMvLeaderId && curMvLeadId !== enAudioState.lastMvLeaderId) {
+      enShowLiveEventBanner('🔄', `TBMM Liderliği Değişti: ${curMvLeadName} 1. sıraya yükseldi`, 'rose');
+      enPlayBroadcastChime('leadFlip');
+    } else if (curCbLeadId && enAudioState.lastCbLeaderId && curCbLeadId !== enAudioState.lastCbLeaderId) {
+      enShowLiveEventBanner('🔄', `CB Yarışında Değişim: ${curCbLeadName} öne geçti`, 'violet');
+      enPlayBroadcastChime('leadFlip');
+    }
+  }
+
+  enAudioState.evtInitialized = true;
+  enAudioState.lastEmbargoActive = curEmbargo;
+  enAudioState.lastMvLeaderId = curMvLeadId;
+  enAudioState.lastCbLeaderId = curCbLeadId;
+  enAudioState.lastCbOver50 = curCbOver50;
+  enAudioState.lastRaceCallKey = curCallKey;
+  enAudioState.lastCompleted = curCompleted;
+}
+
+function enSetEffectMode(nextMode, opts = {}) {
+  const mode = nextMode === 'off' || nextMode === 'sound' ? nextMode : 'notify';
+  const changed = enState.effectMode !== mode;
+  enState.effectMode = mode;
+  enSaveEffectMode(mode);
+  if (mode === 'sound') {
+    enUnlockAudioContext();
+    if (opts.preview !== false && changed) {
+      enPlayCounterClickSound('seat', 'up', true);
+    }
+  } else if (mode === 'off') {
+    const wrap = typeof document !== 'undefined' ? document.getElementById('enLiveEventToastWrap') : null;
+    if (wrap) wrap.classList.add('hidden');
+  }
+  enSyncEffectModeControls();
+}
+
+function enSyncEffectModeControls() {
+  const mode = enState.effectMode === 'off' || enState.effectMode === 'sound' ? enState.effectMode : 'notify';
+  document.querySelectorAll('.en-effect-mode-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-en-effect-mode') === mode;
+    const m = btn.getAttribute('data-en-effect-mode');
+    const activeCls = m === 'sound'
+      ? 'bg-emerald-600 text-white'
+      : m === 'notify'
+        ? 'bg-sky-600 text-white'
+        : 'bg-slate-700 text-slate-100';
+    btn.className = `en-effect-mode-btn px-2 py-1 rounded-md font-bold transition ${active ? activeCls : 'text-slate-300 hover:text-white'}`;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('.en-setup-effect-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-en-setup-effect') === mode;
+    const m = btn.getAttribute('data-en-setup-effect');
+    const activeCls = m === 'sound'
+      ? 'bg-emerald-600/25 border-emerald-400 text-white'
+      : m === 'notify'
+        ? 'bg-sky-600/25 border-sky-400 text-white'
+        : 'bg-slate-800 border-slate-500 text-white';
+    btn.className = `en-setup-effect-btn px-2 py-1.5 rounded-lg font-bold border transition ${active ? activeCls : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'}`;
+  });
+  const badgeEl = document.getElementById('enSetupEffectStatusBadge');
+  if (badgeEl) {
+    if (mode === 'sound') {
+      badgeEl.textContent = 'Ses + Bildirim';
+      badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+    } else if (mode === 'notify') {
+      badgeEl.textContent = 'Görsel Bildirim';
+      badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40';
+    } else {
+      badgeEl.textContent = 'Kapalı';
+      badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700';
+    }
+  }
+}
+
+const enCounterState = {
+  broadcastId: null,
+  entries: new Map(),
+  rafId: null,
+  mvBoardKey: null,
+  cbBoardKey: null,
+  projMvKey: null,
+  projCbKey: null,
+  inspScopeKey: null,
+};
+
+function enCounterNowMs() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+function enCounterReducedMotion() {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function enResetCounterAnimations(nextBcId = null) {
+  if (enCounterState.rafId && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(enCounterState.rafId);
+  }
+  enCounterState.rafId = null;
+  enCounterState.broadcastId = nextBcId;
+  enCounterState.entries.clear();
+  enCounterState.mvBoardKey = null;
+  enCounterState.cbBoardKey = null;
+  enCounterState.projMvKey = null;
+  enCounterState.projCbKey = null;
+  enCounterState.inspScopeKey = null;
+  enResetLiveEventTrackers(nextBcId);
+}
+
+function enClearCountersByPrefix(prefix) {
+  for (const k of enCounterState.entries.keys()) {
+    if (String(k).startsWith(prefix)) enCounterState.entries.delete(k);
+  }
+}
+
+function enFormatCounterVal(val, fmt) {
+  const n = Number(val) || 0;
+  if (fmt === 'pct1') return `%${enFmtPct(Math.max(0, n), 1)}`;
+  if (fmt === 'pct2') return `%${enFmtPct(Math.max(0, n), 2)}`;
+  if (fmt === 'mv600') return `${Math.max(0, Math.round(n))} / 600`;
+  if (fmt === 'mvInt') return `${Math.max(0, Math.round(n))} MV`;
+  if (fmt === 'intDash') {
+    const r = Math.max(0, Math.round(n));
+    return r > 0 ? String(r) : '—';
+  }
+  return String(n);
+}
+
+function enEvalCounterVal(entry, now) {
+  if (!entry || !(entry.duration > 0)) return entry ? entry.to : 0;
+  const elapsed = now - entry.startMs;
+  if (elapsed >= entry.duration) return entry.to;
+  if (elapsed <= 0) return entry.from;
+  const t = elapsed / entry.duration;
+  const eased = 1 - Math.pow(1 - t, 3);
+  return entry.from + (entry.to - entry.from) * eased;
+}
+
+function enScheduleCounterRaf() {
+  if (enCounterState.rafId || typeof requestAnimationFrame !== 'function') return;
+  const step = () => {
+    enCounterState.rafId = null;
+    if (typeof document === 'undefined') return;
+    const viewEl = document.getElementById('electionNightView');
+    if (!viewEl || viewEl.classList.contains('hidden')) return;
+
+    const now = enCounterNowMs();
+    let anyActive = false;
+    let steppedSeatDir = null;
+    let steppedTickDir = null;
+    let steppedOpenPct = false;
+
+    const cntEls = viewEl.querySelectorAll('[data-en-cnt-key]');
+    for (let i = 0; i < cntEls.length; i++) {
+      const el = cntEls[i];
+      const key = el.getAttribute('data-en-cnt-key');
+      const fmt = el.getAttribute('data-en-cnt-fmt') || 'pct2';
+      const entry = key ? enCounterState.entries.get(key) : null;
+      if (!entry) continue;
+      const done = !(entry.duration > 0) || now >= entry.startMs + entry.duration;
+      const cur = done ? entry.to : enEvalCounterVal(entry, now);
+      const nextTxt = enFormatCounterVal(cur, fmt);
+      if (el.textContent !== nextTxt) {
+        el.textContent = nextTxt;
+        const dir = entry.to >= entry.from ? 'up' : 'down';
+        if (key === 'kpi:countedMv' || key.startsWith('mv:seat:')) {
+          if (!steppedSeatDir) steppedSeatDir = dir;
+        } else if (key === 'kpi:openPct' || key.startsWith('mv:pct:') || key.startsWith('cb:pct:')) {
+          if (!steppedTickDir) steppedTickDir = dir;
+          if (key === 'kpi:openPct') steppedOpenPct = true;
+        }
+      }
+      if (!done) anyActive = true;
+    }
+
+    const barEls = viewEl.querySelectorAll('[data-en-bar-key]');
+    for (let i = 0; i < barEls.length; i++) {
+      const bar = barEls[i];
+      const key = bar.getAttribute('data-en-bar-key');
+      const entry = key ? enCounterState.entries.get(key) : null;
+      if (!entry) continue;
+      const done = !(entry.duration > 0) || now >= entry.startMs + entry.duration;
+      const cur = done ? entry.to : enEvalCounterVal(entry, now);
+      const nextW = `${Math.max(0, Math.min(100, cur)).toFixed(1)}%`;
+      if (bar.style.width !== nextW) bar.style.width = nextW;
+      if (!done) anyActive = true;
+    }
+
+    if (steppedOpenPct && enState.effectMode !== 'off' && now - enAudioState.lastKpiPulseMs >= 260) {
+      enAudioState.lastKpiPulseMs = now;
+      const kpiEl = document.getElementById('enNationalOpenPct');
+      if (kpiEl && !enCounterReducedMotion()) {
+        kpiEl.classList.remove('en-kpi-tick');
+        if (typeof kpiEl.offsetWidth === 'number') void kpiEl.offsetWidth;
+        kpiEl.classList.add('en-kpi-tick');
+      }
+    }
+    if (steppedSeatDir) {
+      enPlayCounterClickSound('seat', steppedSeatDir);
+    } else if (steppedTickDir) {
+      enPlayCounterClickSound('tick', steppedTickDir);
+    }
+
+    if (anyActive) {
+      enCounterState.rafId = requestAnimationFrame(step);
+    }
+  };
+  enCounterState.rafId = requestAnimationFrame(step);
+}
+
+function enTrackCounter(key, targetVal, fmt, opts = {}) {
+  const numTarget = Number.isFinite(Number(targetVal)) ? Number(targetVal) : 0;
+  const now = enCounterNowMs();
+  const isDiscrete = fmt === 'mvInt' || fmt === 'mv600' || fmt === 'intDash';
+
+  if (enCounterReducedMotion()) {
+    return {
+      val: numTarget,
+      text: enFormatCounterVal(numTarget, fmt),
+      pulseDir: null,
+      delta: 0,
+      animating: false,
+    };
+  }
+
+  let entry = enCounterState.entries.get(key);
+  if (!entry) {
+    const canRollFromZero = Boolean(opts.rollFromZeroIfNonZero) && numTarget > 0;
+    const initFrom = canRollFromZero ? 0 : numTarget;
+    const dur = canRollFromZero ? (isDiscrete ? 420 : 320) : 0;
+    entry = {
+      from: initFrom,
+      to: numTarget,
+      startMs: now,
+      duration: dur,
+      fmt,
+      delta: canRollFromZero && isDiscrete ? Math.round(numTarget) : 0,
+      deltaExpireMs: canRollFromZero && isDiscrete ? now + 1350 : 0,
+      pulseDir: canRollFromZero ? 'up' : null,
+      pulseExpireMs: canRollFromZero ? now + 720 : 0,
+      bumpSeq: canRollFromZero ? 1 : 0,
+    };
+    enCounterState.entries.set(key, entry);
+    if (dur > 0) enScheduleCounterRaf();
+    const cur = enEvalCounterVal(entry, now);
+    return {
+      val: cur,
+      text: enFormatCounterVal(cur, fmt),
+      pulseDir: entry.pulseDir,
+      delta: entry.delta,
+      bumpSeq: entry.bumpSeq,
+      animating: dur > 0,
+    };
+  }
+
+  const prevTarget = entry.to;
+  const eps = isDiscrete ? 0.5 : 0.004;
+  if (Math.abs(numTarget - prevTarget) >= eps) {
+    const curVal = enEvalCounterVal(entry, now);
+    const isContPlay = Boolean(enState.isPlaying && enState.updateMode === 'continuous');
+    const dur = isContPlay ? (isDiscrete ? 280 : 150) : (isDiscrete ? 480 : 380);
+    const isPrimaryVoteKey = key.startsWith('mv:pct:') || key.startsWith('cb:pct:');
+
+    if (isDiscrete) {
+      const seatDiff = Math.round(numTarget) - Math.round(prevTarget);
+      if (seatDiff !== 0) {
+        entry.delta = seatDiff;
+        entry.deltaExpireMs = now + 1350;
+        entry.pulseDir = seatDiff > 0 ? 'up' : 'down';
+        entry.pulseExpireMs = now + 760;
+        entry.bumpSeq = (entry.bumpSeq || 0) + 1;
+        if (key === 'kpi:countedMv' || key.startsWith('mv:seat:')) {
+          enPlayCounterClickSound('seat', seatDiff > 0 ? 'up' : 'down');
+        }
+      }
+    } else if (Math.abs(numTarget - prevTarget) >= (opts.pulseMinDelta ?? 0.04)) {
+      const pctDiff = numTarget - prevTarget;
+      entry.pulseDir = pctDiff > 0 ? 'up' : 'down';
+      entry.pulseExpireMs = now + 560;
+      entry.bumpSeq = (entry.bumpSeq || 0) + 1;
+      if (opts.trackPctDelta) {
+        entry.delta = pctDiff;
+        entry.deltaExpireMs = now + 1150;
+      }
+      if (isPrimaryVoteKey && Math.abs(pctDiff) >= 0.25) {
+        enPlayCounterClickSound('voteJump', pctDiff > 0 ? 'up' : 'down');
+      }
+    }
+
+    entry.from = curVal;
+    entry.to = numTarget;
+    entry.startMs = now;
+    entry.duration = dur;
+    entry.fmt = fmt;
+    enScheduleCounterRaf();
+  }
+
+  const cur = enEvalCounterVal(entry, now);
+  const pulseDir = entry.pulseExpireMs > now ? entry.pulseDir : null;
+  const delta = entry.deltaExpireMs > now ? entry.delta : 0;
+  return {
+    val: cur,
+    text: enFormatCounterVal(cur, fmt),
+    pulseDir,
+    delta,
+    bumpSeq: entry.bumpSeq || 0,
+    animating: entry.duration > 0 && now < entry.startMs + entry.duration,
+  };
+}
+
+function enApplyElementBumpPulse(el, res, prevAttr = 'data-en-last-bump') {
+  if (!el || !res) return;
+  if (!res.pulseDir) {
+    el.classList.remove('en-cnt-bump-up', 'en-cnt-bump-down');
+    return;
+  }
+  const prevSeq = Number(el.getAttribute(prevAttr) || 0);
+  if (prevSeq === res.bumpSeq) return;
+  el.setAttribute(prevAttr, String(res.bumpSeq));
+  el.classList.remove('en-cnt-bump-up', 'en-cnt-bump-down');
+  if (typeof el.offsetWidth === 'number') void el.offsetWidth;
+  el.classList.add(res.pulseDir === 'up' ? 'en-cnt-bump-up' : 'en-cnt-bump-down');
+}
+
 function renderElectionNightFrame() {
   const bc = enState.broadcast;
   if (!bc) return;
+  if (enCounterState.broadcastId !== bc.id) {
+    enResetCounterAnimations(bc.id);
+  }
   const isCont = enState.updateMode === 'continuous';
   const dataU = isCont ? enState.continuousPos : enState.dataPos;
   const frame = evaluateBroadcastFrame(bc, enState.frameIdx, dataU);
@@ -9086,6 +9845,11 @@ function renderElectionNightFrame() {
   if (embargoChanged) {
     enTsLastRenderMs = 0;
     enTableLastRenderMs = 0;
+    enClearCountersByPrefix('mv:');
+    enClearCountersByPrefix('cb:');
+    enClearCountersByPrefix('proj:');
+    enClearCountersByPrefix('insp:');
+    enCounterState.entries.delete('kpi:countedMv');
   }
 
   // Üst başlık & durum etiketi
@@ -9132,13 +9896,28 @@ function renderElectionNightFrame() {
 
   const natOpenEl = document.getElementById('enNationalOpenPct');
   if (natOpenEl) {
-    natOpenEl.textContent = `%${enFmtPct(frame.overallOpenPct, 1)}`;
+    const openCnt = enTrackCounter('kpi:openPct', frame.overallOpenPct, 'pct1', { pulseMinDelta: 0.25 });
+    natOpenEl.setAttribute('data-en-cnt-key', 'kpi:openPct');
+    natOpenEl.setAttribute('data-en-cnt-fmt', 'pct1');
+    natOpenEl.textContent = openCnt.text;
     natOpenEl.className = 'text-xl sm:text-2xl font-black leading-none text-emerald-400';
   }
   const mvWrap = document.getElementById('enCountedMvWrap');
   if (mvWrap) mvWrap.classList.toggle('hidden', !bc.hasMv);
   if (bc.hasMv && frame.mv) {
-    document.getElementById('enCountedMvText').textContent = embargo.active ? '— / 600' : `${frame.mv.countedMvTotal} / 600`;
+    const mvTextEl = document.getElementById('enCountedMvText');
+    if (mvTextEl) {
+      if (embargo.active) {
+        mvTextEl.removeAttribute('data-en-cnt-key');
+        mvTextEl.textContent = '— / 600';
+      } else {
+        const mvCnt = enTrackCounter('kpi:countedMv', frame.mv.countedMvTotal, 'mv600');
+        mvTextEl.setAttribute('data-en-cnt-key', 'kpi:countedMv');
+        mvTextEl.setAttribute('data-en-cnt-fmt', 'mv600');
+        mvTextEl.textContent = mvCnt.text;
+        enApplyElementBumpPulse(mvTextEl, mvCnt);
+      }
+    }
   }
 
   const ppBtn = document.getElementById('enPlayPauseBtn');
@@ -9222,6 +10001,12 @@ function renderElectionNightFrame() {
   const showProj = Boolean(bc.projEnabled);
   const proj = (!showProj || embargo.active) ? null : computeEnLiveProjection(bc, frame);
   const raceCall = (!showProj || embargo.active) ? null : computeEnRaceCall(bc, frame, proj);
+  enSyncEffectModeControls();
+  const pngTplSel = document.getElementById('enPngTemplateSelect');
+  if (pngTplSel && pngTplSel.value !== (enState.pngTemplate || 'broadcast')) {
+    pngTplSel.value = enState.pngTemplate || 'broadcast';
+  }
+  enTrackLiveBroadcastEvents(bc, frame, embargo, proj, raceCall);
   renderEnProjectionCard(bc, frame, embargo, proj, raceCall);
 
   // Skor kartları yerleşimi (Tekli vs Eşzamanlı — seçilmeyen seçim türü kesinlikle gizlenir)
@@ -9426,6 +10211,12 @@ function renderEnMvScoreboard(bc, mv, embargo = null) {
     ? '🔒 Seçim Yayın Yasağı Aktif'
     : `${thrText} · %${enFmtPct(mv.nationalOpenPct, 1)} sandık`;
 
+  const tbmmSortBy = enState.tbmmSortBy === 'vote' ? 'vote' : 'seats';
+  document.querySelectorAll('#enMvScoreSortWrap .en-tbmm-sort-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-en-tbmm-sort') === tbmmSortBy;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.className = `en-tbmm-sort-btn px-2 py-1 rounded-md font-bold transition ${active ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
+  });
   const barEl = document.getElementById('enMvParliamentBar');
   const gridEl = document.getElementById('enMvScoreGrid');
   if (isEmbargo) {
@@ -9440,9 +10231,32 @@ function renderEnMvScoreboard(bc, mv, embargo = null) {
 
   const isMergedJL = enIsJointListMerged(bc);
   const jlMainSet = new Set(isMergedJL ? (bc.jointListMainPartyIds || []) : []);
-  const items = enState.boardTab === 'alliance'
+  const rawItems = enState.boardTab === 'alliance'
     ? enGetEffectiveAllianceBoard(mv, bc).map((b) => ({ id: b.id, name: b.short || b.name, color: b.color, pct: b.pct, seats: b.seats, passed: b.passed, isNjlPartner: false, isJlMain: false }))
     : enGetEffectivePartyBoard(mv, bc).map((x) => ({ id: x.id, name: x.party.short, color: x.party.color, pct: x.pct, seats: x.seats, passed: x.eligible, isNjlPartner: Boolean(x.isNjlPartner), isJlMain: isMergedJL && jlMainSet.has(x.id) && x.seats > 0 }));
+  const sortedItems = typeof sortElectionResultRows === 'function'
+    ? sortElectionResultRows(rawItems, tbmmSortBy, {
+        getId: (x) => x.id,
+        getSeats: (x) => x.seats,
+        getVal: (x) => x.pct,
+        isDiger: (x) => enIsDigerId(x.id),
+      })
+    : rawItems.slice().sort((a, b) =>
+        enDigerLastCmpById(a.id, b.id) ||
+        (tbmmSortBy === 'seats'
+          ? (b.seats - a.seats) || (b.pct - a.pct)
+          : (b.pct - a.pct) || (b.seats - a.seats))
+      );
+  const scoreP2M = enState.boardTab === 'alliance' || isMergedJL ? {} : (mv.natJlP2M || {});
+  const items = enState.boardTab === 'alliance' || isMergedJL
+    ? sortedItems
+    : enOrderWithJlPartners(sortedItems, scoreP2M, {
+        getId: (x) => x.id,
+        getSeats: (x) => x.seats,
+        getVal: (x) => x.pct,
+        isDiger: (x) => enIsDigerId(x.id),
+        sortBy: tbmmSortBy,
+      });
 
   if (barEl) {
     const mvSegments = items
@@ -9467,32 +10281,51 @@ function renderEnMvScoreboard(bc, mv, embargo = null) {
   }
 
   if (gridEl) {
-    const scoreP2M = enState.boardTab === 'alliance' || isMergedJL ? {} : (mv.natJlP2M || {});
+    const mvBoardKey = `${bc.id}:${enState.boardTab}:${isMergedJL ? 'm' : 's'}`;
+    const mvAllowZeroRoll = enCounterState.mvBoardKey === mvBoardKey;
+    if (enCounterState.mvBoardKey !== mvBoardKey) {
+      enClearCountersByPrefix('mv:');
+      enCounterState.mvBoardKey = mvBoardKey;
+    }
     const scoreItems = typeof slicePreservingJointListPartners === 'function'
       ? slicePreservingJointListPartners(items, 12, scoreP2M, (x) => x.id)
       : items.slice(0, 12);
     const mvGridHtml = () => {
       gridEl.innerHTML = scoreItems.map((it) => {
+        const seatKey = `mv:seat:${mvBoardKey}:${it.id}`;
+        const pctKey = `mv:pct:${mvBoardKey}:${it.id}`;
+        const seatTrack = enTrackCounter(seatKey, it.seats, 'mvInt', { rollFromZeroIfNonZero: mvAllowZeroRoll });
+        const pctTrack = enTrackCounter(pctKey, it.pct, 'pct2', { rollFromZeroIfNonZero: mvAllowZeroRoll });
+        const fxEnabled = enState.effectMode !== 'off';
+        const deltaChipHtml = fxEnabled && seatTrack.delta !== 0
+          ? `<span class="en-delta-chip px-1 py-0.2 rounded text-[9px] font-black leading-tight border ${seatTrack.delta > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-rose-500/20 text-rose-300 border-rose-500/40'}">${seatTrack.delta > 0 ? '+' : ''}${seatTrack.delta}</span>`
+          : '';
+        const cardFlashCls = !fxEnabled ? '' : seatTrack.delta > 0 ? 'en-card-flash-up' : seatTrack.delta < 0 ? 'en-card-flash-down' : '';
+        const seatBumpCls = seatTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : seatTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
+        const pctBumpCls = pctTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : pctTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
         const olBadge = it.isNjlPartner
           ? ' <span class="text-[8.5px] font-bold px-1 rounded bg-fuchsia-500/20 text-fuchsia-200 border border-fuchsia-400/35" title="Ortak liste kontenjanı">OL</span>'
           : it.isJlMain
             ? ' <span class="text-[8.5px] font-bold px-1 rounded bg-fuchsia-500/25 text-fuchsia-100 border border-fuchsia-400/45" title="Ortak liste vekilleri birleşik gösteriliyor">OL+</span>'
             : '';
         return `
-        <div data-rank-id="${enEscapeHtml(it.id)}" class="rank-flip-item rounded-lg bg-slate-900/90 border border-slate-800 p-2 flex flex-col justify-between gap-1">
+        <div data-rank-id="${enEscapeHtml(it.id)}" class="rank-flip-item rounded-lg bg-slate-900/90 border border-slate-800 p-2 flex flex-col justify-between gap-1 ${cardFlashCls}">
           <div class="flex items-center justify-between gap-1">
             <span class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background:${it.color}"></span>
               <span class="text-xs font-extrabold text-white truncate">${enEscapeHtml(it.name)}${olBadge}</span>
             </span>
-            <span class="text-xs font-black text-amber-300">${it.seats} MV</span>
+            <span class="inline-flex items-center gap-1 shrink-0">
+              ${deltaChipHtml}
+              <span data-en-cnt-key="${enEscapeHtml(seatKey)}" data-en-cnt-fmt="mvInt" class="text-xs font-black text-amber-300 ${seatBumpCls}">${seatTrack.text}</span>
+            </span>
           </div>
           <div class="flex items-baseline justify-between">
-            <span class="text-sm font-black text-white">%${enFmtPct(it.pct, 2)}</span>
+            <span data-en-cnt-key="${enEscapeHtml(pctKey)}" data-en-cnt-fmt="pct2" class="text-sm font-black text-white ${pctBumpCls}">${pctTrack.text}</span>
             <span class="text-[9.5px] ${it.isNjlPartner ? 'text-fuchsia-300' : it.passed ? 'text-emerald-400' : 'text-slate-500'}">${it.isNjlPartner ? 'Ortak Liste' : it.id === 'diger' ? 'Havuz' : it.passed ? 'Baraj Üstü' : 'Baraj Altı'}</span>
           </div>
           <div class="w-full h-1 rounded bg-slate-800 overflow-hidden">
-            <div style="width:${Math.min(100, it.pct).toFixed(1)}%;background:${it.color}" class="h-full"></div>
+            <div data-en-bar-key="${enEscapeHtml(pctKey)}" style="width:${Math.min(100, pctTrack.val).toFixed(1)}%;background:${it.color}" class="en-score-bar-fill h-full"></div>
           </div>
         </div>
       `;
@@ -9561,20 +10394,38 @@ function renderEnCbScoreboard(bc, cb, embargo = null, raceCall = null) {
   }
 
   if (gridEl) {
+    const cbBoardKey = `${bc.id}:${bc.cbIsRunoff ? '2' : '1'}`;
+    const cbAllowZeroRoll = enCounterState.cbBoardKey === cbBoardKey;
+    if (enCounterState.cbBoardKey !== cbBoardKey) {
+      enClearCountersByPrefix('cb:');
+      enCounterState.cbBoardKey = cbBoardKey;
+    }
     const cbGridHtml = () => {
       gridEl.innerHTML = cb.nationalRanked.map((it, idx) => {
         const cid = it.id || it.cand?.id || it.cand?.name;
+        const pctKey = `cb:pct:${cbBoardKey}:${cid}`;
+        const pctTrack = enTrackCounter(pctKey, it.val, 'pct2', { rollFromZeroIfNonZero: cbAllowZeroRoll, pulseMinDelta: 0.08, trackPctDelta: true });
+        const fxEnabled = enState.effectMode !== 'off';
+        const pctBumpCls = pctTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : pctTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
+        const hasSigPctShift = fxEnabled && Math.abs(pctTrack.delta || 0) >= 0.15;
+        const cbCardFlashCls = hasSigPctShift ? (pctTrack.delta > 0 ? 'en-card-flash-up' : 'en-card-flash-down') : '';
+        const cbDeltaBadge = hasSigPctShift
+          ? `<span class="en-delta-chip px-1 py-0.2 rounded text-[9px] font-black leading-tight border ${pctTrack.delta > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-rose-500/20 text-rose-300 border-rose-500/40'}">${pctTrack.delta > 0 ? '+' : ''}${enFmtPct(pctTrack.delta, 1)}p</span>`
+          : '';
         return `
-        <div data-rank-id="${enEscapeHtml(cid)}" class="rank-flip-item rounded-lg bg-slate-900/90 border border-slate-800 p-2.5 space-y-1.5">
+        <div data-rank-id="${enEscapeHtml(cid)}" class="rank-flip-item rounded-lg bg-slate-900/90 border border-slate-800 p-2.5 space-y-1.5 ${cbCardFlashCls}">
           <div class="flex items-center justify-between gap-2">
             <span class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${it.cand.color}"></span>
               <span class="text-xs font-extrabold text-white truncate">${idx + 1}. ${enEscapeHtml(it.cand.name)}</span>
             </span>
-            <span class="text-base font-black text-white">%${enFmtPct(it.val, 2)}</span>
+            <span class="inline-flex items-center gap-1.5 shrink-0">
+              ${cbDeltaBadge}
+              <span data-en-cnt-key="${enEscapeHtml(pctKey)}" data-en-cnt-fmt="pct2" class="text-base font-black text-white ${pctBumpCls}">${pctTrack.text}</span>
+            </span>
           </div>
           <div class="w-full h-1.5 rounded bg-slate-800 overflow-hidden">
-            <div style="width:${Math.min(100, it.val).toFixed(1)}%;background:${it.cand.color}" class="h-full"></div>
+            <div data-en-bar-key="${enEscapeHtml(pctKey)}" style="width:${Math.min(100, pctTrack.val).toFixed(1)}%;background:${it.cand.color}" class="en-score-bar-fill h-full"></div>
           </div>
         </div>
       `;
@@ -10027,8 +10878,16 @@ function renderEnProjectionCard(bc, frame, embargo, proj, raceCall = null) {
     const mvRowsEl = document.getElementById('enProjMvRows');
     if (mvRowsEl) {
       const majLinePct = ((301 / 600) * 100).toFixed(2);
+      const projMvScope = `${bc.id}:${enState.boardTab}`;
+      if (enCounterState.projMvKey !== projMvScope) {
+        enClearCountersByPrefix('proj:mv:');
+        enCounterState.projMvKey = projMvScope;
+      }
       const renderProjMv = () => {
         mvRowsEl.innerHTML = shown.map((it) => {
+          const projSeatKey = `proj:mv:${projMvScope}:${it.id}`;
+          const projSeatTrack = enTrackCounter(projSeatKey, it.projSeats, 'mvInt');
+          const projSeatBump = projSeatTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : projSeatTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
           const lowPct = Math.max(0, Math.min(100, (it.seatsLow / 600) * 100));
           const highPct = Math.max(lowPct, Math.min(100, (it.seatsHigh / 600) * 100));
           const p5Val = Number.isFinite(it.seatsP5) ? it.seatsP5 : it.seatsLow;
@@ -10065,7 +10924,7 @@ function renderEnProjectionCard(bc, frame, embargo, proj, raceCall = null) {
                   <span class="text-slate-400 text-[10px]">${pctRangeTxt}</span>
                 </span>
                 <span class="flex items-center gap-1.5 shrink-0">
-                  <span class="font-black text-amber-300">${it.projSeats} MV</span>
+                  <span data-en-cnt-key="${enEscapeHtml(projSeatKey)}" data-en-cnt-fmt="mvInt" class="font-black text-amber-300 ${projSeatBump}">${projSeatTrack.text}</span>
                   <span class="text-[10px] text-slate-400">[${seatRangeTxt}]</span>
                   ${probBadge}
                 </span>
@@ -10133,9 +10992,17 @@ function renderEnProjectionCard(bc, frame, embargo, proj, raceCall = null) {
 
     const cbRowsEl = document.getElementById('enProjCbRows');
     if (cbRowsEl) {
+      const projCbScope = `${bc.id}:${cbP.cbIsRunoff ? '2' : '1'}`;
+      if (enCounterState.projCbKey !== projCbScope) {
+        enClearCountersByPrefix('proj:cb:');
+        enCounterState.projCbKey = projCbScope;
+      }
       const renderProjCb = () => {
         cbRowsEl.innerHTML = cbP.items.map((it) => {
           const cid = it.id || it.cand?.id || it.cand?.name;
+          const projCbKey = `proj:cb:${projCbScope}:${cid}`;
+          const projCbTrack = enTrackCounter(projCbKey, it.projPct, 'pct2');
+          const projCbBump = projCbTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : projCbTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
           const lowPct = Math.max(0, Math.min(100, it.pctLow));
           const highPct = Math.max(lowPct, Math.min(100, it.pctHigh));
           const p5Val = Number.isFinite(it.pctP5) ? it.pctP5 : it.pctLow;
@@ -10167,7 +11034,7 @@ function renderEnProjectionCard(bc, frame, embargo, proj, raceCall = null) {
                   <span class="font-extrabold text-white truncate">${enEscapeHtml(it.cand.name)}</span>
                 </span>
                 <span class="flex items-center gap-1.5 shrink-0">
-                  <span class="font-black text-white">%${enFmtPct(it.projPct, 2)}</span>
+                  <span data-en-cnt-key="${enEscapeHtml(projCbKey)}" data-en-cnt-fmt="pct2" class="font-black text-white ${projCbBump}">${projCbTrack.text}</span>
                   <span class="text-[10px] text-slate-400">${rangeTxt}</span>
                   <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
                     winP >= 50
@@ -10370,7 +11237,7 @@ function renderEnEntitySwitchMarkup(compact = false) {
 }
 
 function renderEnTbmmSortSwitchMarkup(compact = false) {
-  const sortBy = enState.tbmmSortBy === 'seats' ? 'seats' : 'vote';
+  const sortBy = enState.tbmmSortBy === 'vote' ? 'vote' : 'seats';
   const pad = compact ? 'px-1.5 py-0.5 text-[9.5px]' : 'px-2 py-0.5 text-[10.5px]';
   return `<div class="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 shrink-0" title="Sıralama ölçütü">
     <button type="button" data-en-tbmm-sort="vote" aria-pressed="${sortBy === 'vote' ? 'true' : 'false'}" class="en-tbmm-sort-btn ${pad} rounded font-bold transition ${sortBy === 'vote' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}">Oy</button>
@@ -10390,7 +11257,7 @@ function renderEnInspectorPanel(bc, frame) {
   const dIdx = pid && enState.selectedDistrictId ? bc.distIndexById[enState.selectedDistrictId] : undefined;
   const distMeta = pid && dIdx !== undefined && bc.districts[dIdx].provId === pid ? bc.districts[dIdx] : null;
   const isAllMode = Boolean(bc.hasMv && enState.tableEntityMode === 'alliance');
-  const tbmmSortBy = enState.tbmmSortBy === 'seats' ? 'seats' : 'vote';
+  const tbmmSortBy = enState.tbmmSortBy === 'vote' ? 'vote' : 'seats';
   const allCtx = isAllMode ? enBuildAllianceBlocks(bc) : null;
 
   // Bölgesel Bakış: Odaklanmış coğrafi bölge sonucu ve bölgedeki iller
@@ -10403,7 +11270,7 @@ function renderEnInspectorPanel(bc, frame) {
       .slice()
       .sort((a, b) => (b.mv - a.mv) || (b.votes - a.votes));
     const geoMvSnap = typeof captureRankSnapshot === 'function'
-      ? captureRankSnapshot(panel, 'enInspGeoMv', `enInsp:geo:${focusGeoReg}:mv:${bc.id}:${isAllMode ? 'all' : 'pty'}:${tbmmSortBy}`, '#enInspGeoMvBody')
+      ? captureRankSnapshot(panel, 'enInspGeoMv', `enInsp:geo:${focusGeoReg}:mv:${bc.id}:${isAllMode ? 'all' : 'pty'}`, '#enInspGeoMvBody')
       : null;
     const geoCbSnap = typeof captureRankSnapshot === 'function'
       ? captureRankSnapshot(panel, 'enInspGeoCb', `enInsp:geo:${focusGeoReg}:cb:${bc.id}:${bc.cbIsRunoff ? '2' : '1'}`, '#enInspGeoCbBody')
@@ -10461,6 +11328,11 @@ function renderEnInspectorPanel(bc, frame) {
             return slicedGeo.map((r) => ({ ...r, title: '' }));
           })())
       : [];
+    const inspGeoScope = `geo:${bc.id}:${focusGeoReg}:${isAllMode ? 'a' : 'p'}`;
+    if (enCounterState.inspScopeKey !== inspGeoScope) {
+      enClearCountersByPrefix('insp:');
+      enCounterState.inspScopeKey = inspGeoScope;
+    }
     const mvTbl = geoMvRows.length > 0 ? `
       <div class="space-y-1">
         <div class="flex items-center justify-between gap-1 flex-wrap">
@@ -10479,12 +11351,20 @@ function renderEnInspectorPanel(bc, frame) {
             </tr>
           </thead>
           <tbody id="enInspGeoMvBody" class="divide-y divide-slate-800/70">
-            ${geoMvRows.map((r) => `
-              <tr data-rank-id="${enEscapeHtml(r.id || r.short)}" class="rank-flip-item" ${r.title ? `title="${enEscapeHtml(r.title)}"` : ''}>
+            ${geoMvRows.map((r) => {
+              const rowId = r.id || r.short;
+              const geoMvPctKey = `insp:geo:${focusGeoReg}:${isAllMode ? 'a' : 'p'}:mv:pct:${rowId}`;
+              const geoMvSeatKey = `insp:geo:${focusGeoReg}:${isAllMode ? 'a' : 'p'}:mv:seat:${rowId}`;
+              const geoPctTrack = enTrackCounter(geoMvPctKey, r.val, 'pct2');
+              const geoSeatTrack = enTrackCounter(geoMvSeatKey, r.seats, 'intDash');
+              const geoSeatBump = geoSeatTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : geoSeatTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
+              return `
+              <tr data-rank-id="${enEscapeHtml(rowId)}" class="rank-flip-item" ${r.title ? `title="${enEscapeHtml(r.title)}"` : ''}>
                 <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.short)}</span></td>
-                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
-                <td class="py-1 text-right font-black text-amber-300">${r.seats > 0 ? r.seats : '—'}</td>
-              </tr>`).join('')}
+                <td data-en-cnt-key="${enEscapeHtml(geoMvPctKey)}" data-en-cnt-fmt="pct2" class="py-1 text-right font-extrabold text-white">${geoPctTrack.text}</td>
+                <td class="py-1 text-right font-black text-amber-300"><span data-en-cnt-key="${enEscapeHtml(geoMvSeatKey)}" data-en-cnt-fmt="intDash" class="${geoSeatBump}">${geoSeatTrack.text}</span></td>
+              </tr>`;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -10500,11 +11380,16 @@ function renderEnInspectorPanel(bc, frame) {
             </tr>
           </thead>
           <tbody id="enInspGeoCbBody" class="divide-y divide-slate-800/70">
-            ${rr.cbRanked.map((r) => `
-              <tr data-rank-id="${enEscapeHtml(r.id || r.name)}" class="rank-flip-item">
+            ${rr.cbRanked.map((r) => {
+              const rowId = r.id || r.name;
+              const geoCbKey = `insp:geo:${focusGeoReg}:cb:pct:${rowId}`;
+              const geoCbTrack = enTrackCounter(geoCbKey, r.val, 'pct2');
+              return `
+              <tr data-rank-id="${enEscapeHtml(rowId)}" class="rank-flip-item">
                 <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
-                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
-              </tr>`).join('')}
+                <td data-en-cnt-key="${enEscapeHtml(geoCbKey)}" data-en-cnt-fmt="pct2" class="py-1 text-right font-extrabold text-white">${geoCbTrack.text}</td>
+              </tr>`;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -10696,11 +11581,17 @@ function renderEnInspectorPanel(bc, frame) {
     }
 
     const inspMvSnap = typeof captureRankSnapshot === 'function'
-      ? captureRankSnapshot(panel, 'enInspNatMv', `enInsp:nat:mv:${bc.id}:${isAllMode ? 'all' : 'pty'}:${tbmmSortBy}`, '#enInspMvBody')
+      ? captureRankSnapshot(panel, 'enInspNatMv', `enInsp:nat:mv:${bc.id}:${isAllMode ? 'all' : 'pty'}`, '#enInspMvBody')
       : null;
     const inspCbSnap = typeof captureRankSnapshot === 'function'
       ? captureRankSnapshot(panel, 'enInspNatCb', `enInsp:nat:cb:${bc.id}:${bc.cbIsRunoff ? '2' : '1'}`, '#enInspCbBody')
       : null;
+
+    const inspNatScope = `nat:${bc.id}:${isAllMode ? 'a' : 'p'}:${bc.cbIsRunoff ? '2' : '1'}`;
+    if (enCounterState.inspScopeKey !== inspNatScope) {
+      enClearCountersByPrefix('insp:');
+      enCounterState.inspScopeKey = inspNatScope;
+    }
 
     const mvTableHtml = mvRows.length > 0 ? `
       <div class="space-y-1">
@@ -10726,16 +11617,22 @@ function renderEnInspectorPanel(bc, frame) {
               ? slicePreservingJointListPartners(mvRows, 10, frame.mv?.natJlP2M || {}, (x) => x.id)
               : mvRows.slice(0, 10)
             ).map((r) => {
+              const rowId = r.id || r.name;
+              const inspMvPctKey = `insp:nat:mv:pct:${isAllMode ? 'a' : 'p'}:${rowId}`;
+              const inspMvSeatKey = `insp:nat:mv:seat:${isAllMode ? 'a' : 'p'}:${rowId}`;
+              const inspPctTrack = enTrackCounter(inspMvPctKey, r.val, 'pct2');
+              const inspSeatTrack = enTrackCounter(inspMvSeatKey, r.seats, 'intDash');
+              const inspSeatBump = inspSeatTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : inspSeatTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
               const diff = r.base !== null ? r.val - r.base : 0;
               const diffTxt = r.base === null ? '' : `${diff >= 0 ? '+' : ''}${enFmtPct(diff, 1)}`;
               const diffCls = diff > 0.05 ? 'text-emerald-400' : diff < -0.05 ? 'text-rose-400' : 'text-slate-500';
               return `
-              <tr data-rank-id="${enEscapeHtml(r.id || r.name)}" class="rank-flip-item" ${r.title ? `title="${enEscapeHtml(r.title)}"` : ''}>
+              <tr data-rank-id="${enEscapeHtml(rowId)}" class="rank-flip-item" ${r.title ? `title="${enEscapeHtml(r.title)}"` : ''}>
                 <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
                 ${r.base !== null ? `<td class="py-1 text-right text-slate-400">%${enFmtPct(r.base, 1)}</td>` : ''}
-                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+                <td data-en-cnt-key="${enEscapeHtml(inspMvPctKey)}" data-en-cnt-fmt="pct2" class="py-1 text-right font-extrabold text-white">${inspPctTrack.text}</td>
                 ${r.base !== null ? `<td class="py-1 text-right font-bold ${diffCls}">${diffTxt}</td>` : ''}
-                <td class="py-1 text-right font-black text-amber-300">${r.seats > 0 ? r.seats : '—'}</td>
+                <td class="py-1 text-right font-black text-amber-300"><span data-en-cnt-key="${enEscapeHtml(inspMvSeatKey)}" data-en-cnt-fmt="intDash" class="${inspSeatBump}">${inspSeatTrack.text}</span></td>
               </tr>`;
             }).join('')}
           </tbody>
@@ -10754,12 +11651,17 @@ function renderEnInspectorPanel(bc, frame) {
             </tr>
           </thead>
           <tbody id="enInspCbBody" class="divide-y divide-slate-800/70">
-            ${cbRows.map((r) => `
-              <tr data-rank-id="${enEscapeHtml(r.id || r.name)}" class="rank-flip-item">
+            ${cbRows.map((r) => {
+              const rowId = r.id || r.name;
+              const inspCbKey = `insp:nat:cb:pct:${rowId}`;
+              const inspCbTrack = enTrackCounter(inspCbKey, r.val, 'pct2');
+              return `
+              <tr data-rank-id="${enEscapeHtml(rowId)}" class="rank-flip-item">
                 <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
-                <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+                <td data-en-cnt-key="${enEscapeHtml(inspCbKey)}" data-en-cnt-fmt="pct2" class="py-1 text-right font-extrabold text-white">${inspCbTrack.text}</td>
               </tr>
-            `).join('')}
+            `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -11039,11 +11941,17 @@ function renderEnInspectorPanel(bc, frame) {
   const inspScopePrefix = distMeta ? `dist:${distMeta.id}` : regObj ? `reg:${regObj.id}` : `prov:${pid}`;
   const hasSeatCols = mvRows.length > 0 && mvRows[0].seats !== null;
   const inspMvSnap = typeof captureRankSnapshot === 'function'
-    ? captureRankSnapshot(panel, 'enInspMv', `enInsp:${inspScopePrefix}:mv:${bc.id}:${isAllMode ? 'all' : 'pty'}:${hasSeatCols ? tbmmSortBy : 'vote'}`, '#enInspMvBody')
+    ? captureRankSnapshot(panel, 'enInspMv', `enInsp:${inspScopePrefix}:mv:${bc.id}:${isAllMode ? 'all' : 'pty'}:${hasSeatCols ? 'seats' : 'vote'}`, '#enInspMvBody')
     : null;
   const inspCbSnap = typeof captureRankSnapshot === 'function'
     ? captureRankSnapshot(panel, 'enInspCb', `enInsp:${inspScopePrefix}:cb:${bc.id}:${bc.cbIsRunoff ? '2' : '1'}`, '#enInspCbBody')
     : null;
+
+  const inspRegScope = `reg:${bc.id}:${inspScopePrefix}:${isAllMode ? 'a' : 'p'}:${bc.cbIsRunoff ? '2' : '1'}`;
+  if (enCounterState.inspScopeKey !== inspRegScope) {
+    enClearCountersByPrefix('insp:');
+    enCounterState.inspScopeKey = inspRegScope;
+  }
 
   const mvTableHtml = mvRows.length > 0 ? `
     <div class="space-y-1">
@@ -11066,16 +11974,23 @@ function renderEnInspectorPanel(bc, frame) {
         </thead>
         <tbody id="enInspMvBody" class="divide-y divide-slate-800/70">
           ${mvRows.slice(0, 10).map((r) => {
+            const rowId = r.id || r.name;
+            const regTag = `${pid}:${distMeta ? distMeta.id : (regObj ? regObj.id : 'p')}:${isAllMode ? 'a' : 'p'}`;
+            const inspMvPctKey = `insp:reg:${regTag}:mv:pct:${rowId}`;
+            const inspMvSeatKey = `insp:reg:${regTag}:mv:seat:${rowId}`;
+            const inspPctTrack = enTrackCounter(inspMvPctKey, r.val, 'pct2');
+            const inspSeatTrack = r.seats !== null ? enTrackCounter(inspMvSeatKey, r.seats, 'intDash') : null;
+            const inspSeatBump = inspSeatTrack && inspSeatTrack.pulseDir === 'up' ? 'en-cnt-bump-up' : inspSeatTrack && inspSeatTrack.pulseDir === 'down' ? 'en-cnt-bump-down' : '';
             const diff = r.base !== null ? r.val - r.base : 0;
             const diffTxt = r.base === null ? '' : `${diff >= 0 ? '+' : ''}${enFmtPct(diff, 1)}`;
             const diffCls = diff > 0.05 ? 'text-emerald-400' : diff < -0.05 ? 'text-rose-400' : 'text-slate-500';
             return `
-            <tr data-rank-id="${enEscapeHtml(r.id || r.name)}" class="rank-flip-item" ${r.title ? `title="${enEscapeHtml(r.title)}"` : ''}>
+            <tr data-rank-id="${enEscapeHtml(rowId)}" class="rank-flip-item" ${r.title ? `title="${enEscapeHtml(r.title)}"` : ''}>
               <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
               ${r.base !== null ? `<td class="py-1 text-right text-slate-400">%${enFmtPct(r.base, 1)}</td>` : ''}
-              <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+              <td data-en-cnt-key="${enEscapeHtml(inspMvPctKey)}" data-en-cnt-fmt="pct2" class="py-1 text-right font-extrabold text-white">${inspPctTrack.text}</td>
               ${r.base !== null ? `<td class="py-1 text-right font-bold ${diffCls}">${diffTxt}</td>` : ''}
-              ${r.seats !== null ? `<td class="py-1 text-right font-black text-amber-300">${r.seats > 0 ? r.seats : '—'}</td>` : ''}
+              ${r.seats !== null ? `<td class="py-1 text-right font-black text-amber-300"><span data-en-cnt-key="${enEscapeHtml(inspMvSeatKey)}" data-en-cnt-fmt="intDash" class="${inspSeatBump}">${inspSeatTrack.text}</span></td>` : ''}
             </tr>`;
           }).join('')}
         </tbody>
@@ -11094,12 +12009,18 @@ function renderEnInspectorPanel(bc, frame) {
           </tr>
         </thead>
         <tbody id="enInspCbBody" class="divide-y divide-slate-800/70">
-          ${cbRows.map((r) => `
-            <tr data-rank-id="${enEscapeHtml(r.id || r.name)}" class="rank-flip-item">
+          ${cbRows.map((r) => {
+            const rowId = r.id || r.name;
+            const regTag = `${pid}:${distMeta ? distMeta.id : (regObj ? regObj.id : 'p')}`;
+            const inspCbKey = `insp:reg:${regTag}:cb:pct:${rowId}`;
+            const inspCbTrack = enTrackCounter(inspCbKey, r.val, 'pct2');
+            return `
+            <tr data-rank-id="${enEscapeHtml(rowId)}" class="rank-flip-item">
               <td class="py-1 pr-2 font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background:${r.color}"></span><span>${enEscapeHtml(r.name)}</span></td>
-              <td class="py-1 text-right font-extrabold text-white">%${enFmtPct(r.val, 2)}</td>
+              <td data-en-cnt-key="${enEscapeHtml(inspCbKey)}" data-en-cnt-fmt="pct2" class="py-1 text-right font-extrabold text-white">${inspCbTrack.text}</td>
             </tr>
-          `).join('')}
+          `;
+          }).join('')}
         </tbody>
       </table>
     </div>
@@ -12322,4 +13243,1143 @@ function renderEnTimeSeriesChart(bc, frame, forceRender = false) {
   );
 
   enTsReactRoot.render(chartEl);
+}
+
+/* ---------- Seçim Gecesi Anlık Görüntü PNG Dışa Aktarma ---------- */
+
+const EN_EXPORT_FONT_STACK = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+function enCanvasRoundRect(ctx, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function enTruncateCanvasText(ctx, text, maxW) {
+  const raw = String(text || '');
+  if (!raw || maxW <= 0) return '';
+  if (ctx.measureText(raw).width <= maxW) return raw;
+  let out = raw;
+  while (out.length > 1 && ctx.measureText(out + '…').width > maxW) {
+    out = out.slice(0, -1);
+  }
+  return out + '…';
+}
+
+function enSerializeSvgForPng(svgEl) {
+  if (!svgEl) return null;
+  const vbRaw = String(svgEl.getAttribute('viewBox') || '-15 -15 1470 660').trim().split(/[\s,]+/).map(Number);
+  const vb = vbRaw.length === 4 && vbRaw.every(Number.isFinite)
+    ? { x: vbRaw[0], y: vbRaw[1], w: vbRaw[2], h: vbRaw[3] }
+    : { x: -15, y: -15, w: 1470, h: 660 };
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+  clone.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  clone.setAttribute('width', String(Math.round(vb.w)));
+  clone.setAttribute('height', String(Math.round(vb.h)));
+  clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  clone.removeAttribute('class');
+  clone.style.fontFamily = EN_EXPORT_FONT_STACK;
+  clone.style.overflow = 'visible';
+
+  clone.querySelectorAll('g').forEach((g) => {
+    if (g.style && g.style.display === 'none') g.remove();
+  });
+  clone.querySelectorAll('text').forEach((t) => {
+    t.style.fontFamily = EN_EXPORT_FONT_STACK;
+  });
+
+  const markup = new XMLSerializer().serializeToString(clone);
+  return { markup, vb };
+}
+
+function enSvgMarkupToImage(markup) {
+  return new Promise((resolve, reject) => {
+    if (!markup) {
+      resolve(null);
+      return;
+    }
+    const blob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err || new Error('SVG görseli yüklenemedi'));
+    };
+    img.src = url;
+  });
+}
+
+function enGetExportMapCaption(bc, kind) {
+  if (kind === 'cb') {
+    const mode = enState.cbMapMode || 'winner';
+    if (mode === 'ballot') return 'Açılan Sandık (%)';
+    if (mode === 'candidate') {
+      const c = (bc?.presSim?.candidates || []).find((x) => x.id === enState.cbMapCandId);
+      return c ? `Tek Aday: ${c.name}` : 'Tek Aday';
+    }
+    if (enState.cbMapWinnerStyle === 'solid') return 'Kazanan Aday (Klasik)';
+    if (enState.cbMapWinnerStyle === 'intensity') return 'Kazanan Aday (Yoğunluk)';
+    return 'Kazanan Aday';
+  }
+  const mode = enState.mvMapMode || 'winner';
+  if (mode === 'ballot') return 'Açılan Sandık (%)';
+  if (mode === 'flipped') return 'El Değiştirenler (2023)';
+  if (mode === 'alliance') return 'İttifak Haritası';
+  if (mode === 'party' || mode === 'partyDelta') {
+    const p = (bc?.parties || []).find((x) => x.id === enState.mvMapPartyId);
+    const prefix = mode === 'partyDelta' ? 'Oy Değişimi' : 'Tek Parti';
+    return p ? `${prefix}: ${p.short || p.name}` : prefix;
+  }
+  if (enState.mvMapWinnerStyle === 'solid') return 'Kazanan Parti (Klasik)';
+  if (enState.mvMapWinnerStyle === 'intensity') return 'Kazanan Parti (Yoğunluk)';
+  return 'Kazanan Parti';
+}
+
+async function enRenderBroadcastSnapshotCanvas(templateOverride = null) {
+  const bc = enState.broadcast;
+  if (!bc) throw new Error('Aktif seçim gecesi yayını bulunamadı.');
+  const tplId = templateOverride && EN_PNG_TEMPLATES[templateOverride]
+    ? templateOverride
+    : (EN_PNG_TEMPLATES[enState.pngTemplate] ? enState.pngTemplate : 'broadcast');
+  const tplCfg = EN_PNG_TEMPLATES[tplId];
+
+  const isCont = enState.updateMode === 'continuous';
+  const dataU = isCont ? enState.continuousPos : enState.dataPos;
+  const frame = evaluateBroadcastFrame(bc, enState.frameIdx, dataU);
+  if (!frame) throw new Error('Yayın karesi okunamadı.');
+
+  const embargo = enEvaluateEmbargoStatus(bc, frame);
+  const proj = (!embargo.active && bc.projEnabled && typeof evaluateBroadcastProjection === 'function')
+    ? evaluateBroadcastProjection(bc, frame)
+    : null;
+  const raceCall = (!embargo.active && typeof computeEnRaceCall === 'function')
+    ? computeEnRaceCall(bc, frame, proj)
+    : null;
+
+  const finished = enState.continuousPos >= 1 - 1e-6;
+  const statusInfo = enState.isPlaying
+    ? { label: 'CANLI', bg: 'rgba(225,29,72,0.24)', border: 'rgba(244,63,94,0.65)', dot: '#f43f5e', text: '#fda4af' }
+    : finished
+      ? { label: 'SONUÇLANDI', bg: 'rgba(16,185,129,0.2)', border: 'rgba(52,211,153,0.55)', dot: '#34d399', text: '#6ee7b7' }
+      : { label: 'DURAKLATILDI', bg: 'rgba(245,158,11,0.2)', border: 'rgba(251,191,36,0.55)', dot: '#fbbf24', text: '#fcd34d' };
+
+  const clockStr = enFormatClock(enState.continuousPos);
+  const openPctStr = `%${enFmtPct(frame.overallOpenPct, 1)}`;
+  const sysLabel = bc.seatSystem === 'milliBakiye' ? 'Milli Bakiye' : "D'Hondt";
+  const modeLabel = bc.mode === 'both'
+    ? (bc.cbIsRunoff ? 'TBMM + CB 2. Tur Özel Yayını' : 'TBMM + Cumhurbaşkanlığı Özel Yayını')
+    : bc.mode === 'parliament'
+      ? 'TBMM Seçim Özel Yayını'
+      : (bc.cbIsRunoff ? 'Cumhurbaşkanlığı 2. Tur Özel Yayını' : 'Cumhurbaşkanlığı 1. Tur Özel Yayını');
+  const subLabel = embargo.active
+    ? `Seçim Yayın Yasağı Aktif · ${frame.openDistrictsCount}/973 İlçe · ${frame.openProvincesCount}/81 İl Sandık Girişi`
+    : `${bc.hasMv ? `${sysLabel} · ` : ''}${frame.openDistrictsCount}/973 İlçe · ${frame.openProvincesCount}/81 İl Veri Girişi`;
+
+  const needMaps = tplId !== 'headline';
+  const mvSvgSer = (needMaps && bc.hasMv) ? enSerializeSvgForPng(document.getElementById('enMvMapSvg')) : null;
+  const cbSvgSer = (needMaps && bc.hasCb) ? enSerializeSvgForPng(document.getElementById('enCbMapSvg')) : null;
+  const [mvImg, cbImg] = await Promise.all([
+    mvSvgSer ? enSvgMarkupToImage(mvSvgSer.markup).catch(() => null) : Promise.resolve(null),
+    cbSvgSer ? enSvgMarkupToImage(cbSvgSer.markup).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  let mvItems = [];
+  let mvSubNote = '';
+  if (bc.hasMv && frame.mv && !embargo.active) {
+    const isMergedJL = enIsJointListMerged(bc);
+    const jlMainSet = new Set(isMergedJL ? (bc.jointListMainPartyIds || []) : []);
+    const tbmmSortBy = enState.tbmmSortBy === 'vote' ? 'vote' : 'seats';
+    const rawItems = enState.boardTab === 'alliance'
+      ? enGetEffectiveAllianceBoard(frame.mv, bc).map((b) => ({ id: b.id, name: b.short || b.name, color: b.color, pct: b.pct, seats: b.seats, passed: b.passed, isNjlPartner: false, isJlMain: false }))
+      : enGetEffectivePartyBoard(frame.mv, bc).map((x) => ({ id: x.id, name: x.party.short || x.party.name, color: x.party.color, pct: x.pct, seats: x.seats, passed: x.eligible, isNjlPartner: Boolean(x.isNjlPartner), isJlMain: isMergedJL && jlMainSet.has(x.id) && x.seats > 0 }));
+    const sortedItems = typeof sortElectionResultRows === 'function'
+      ? sortElectionResultRows(rawItems, tbmmSortBy, {
+          getId: (x) => x.id,
+          getSeats: (x) => x.seats,
+          getVal: (x) => x.pct,
+          isDiger: (x) => enIsDigerId(x.id),
+        })
+      : rawItems.slice().sort((a, b) =>
+          enDigerLastCmpById(a.id, b.id) ||
+          (tbmmSortBy === 'seats' ? ((b.seats - a.seats) || (b.pct - a.pct)) : ((b.pct - a.pct) || (b.seats - a.seats)))
+        );
+    const scoreP2M = enState.boardTab === 'alliance' || isMergedJL ? {} : (frame.mv.natJlP2M || {});
+    const ordered = enState.boardTab === 'alliance' || isMergedJL
+      ? sortedItems
+      : enOrderWithJlPartners(sortedItems, scoreP2M, {
+          getId: (x) => x.id,
+          getSeats: (x) => x.seats,
+          getVal: (x) => x.pct,
+          isDiger: (x) => enIsDigerId(x.id),
+          sortBy: tbmmSortBy,
+        });
+    mvItems = typeof slicePreservingJointListPartners === 'function'
+      ? slicePreservingJointListPartners(ordered, 10, scoreP2M, (x) => x.id)
+      : ordered.slice(0, 10);
+    const thrText = bc.thresholdEnabled
+      ? (frame.mv.thresholdIgnored ? 'Baraj Geçersiz' : `Baraj %${enFmtPct(bc.thresholdPct, 1)}`)
+      : 'Barajsız';
+    mvSubNote = `${enState.boardTab === 'alliance' ? 'İttifak Bazlı' : 'Parti Bazlı'} · ${thrText} · ${frame.mv.countedMvTotal}/600 MV`;
+  }
+
+  let cbItems = [];
+  let cbCallNote = '';
+  if (bc.hasCb && frame.cb && !embargo.active) {
+    cbItems = (frame.cb.nationalRanked || []).slice(0, 6);
+    const top = frame.cb.leader;
+    if (!top || frame.cb.nationalOpenPct <= 1e-6) cbCallNote = 'Sandık bekleniyor';
+    else if (raceCall?.cb?.called) cbCallNote = raceCall.cb.headline;
+    else if (top.val > 50) cbCallNote = `${top.cand.name} %50+1 üstünde (%${enFmtPct(top.val, 2)})`;
+    else cbCallNote = `2. Tur sınırında · %${enFmtPct(frame.cb.nationalOpenPct, 1)} sandık`;
+  }
+
+  let chyronTag = finished ? 'KESİN SONUÇ' : (raceCall?.primary?.called ? 'ÇAĞRI İLANI' : 'SON DAKİKA');
+  let chyronText = '';
+  if (embargo.active) {
+    chyronTag = 'YAYIN YASAĞI';
+    chyronText = embargo.mode === 'pct'
+      ? `Oyların %${enFmtPct(embargo.pct, embargo.pct % 1 ? 1 : 0)}'i girilene kadar sonuçlar gizli (Açılan sandık: ${openPctStr})`
+      : `Seçim yasağı sürüyor · Saat ${embargo.timeStr} hedefine kalan: ${enFormatClockCountdownHMS(embargo.remainingBroadcastMin)}`;
+  } else {
+    const visibleMs = (bc.milestones || []).filter((m) => m.frameIdx <= frame.frameIdx);
+    const latestM = visibleMs.length > 0 ? visibleMs[visibleMs.length - 1] : null;
+    const parts = [];
+    if (raceCall?.primary?.called) parts.push(raceCall.primary.headline);
+    if (latestM?.text) parts.push(latestM.text);
+    if (proj?.mv) {
+      const mvList = enState.boardTab === 'alliance' ? proj.mv.allianceItems : proj.mv.partyItems;
+      const lead = enPickNonDiger(mvList) || mvList?.[0];
+      if (lead) parts.push(`TBMM Projeksiyon: ${lead.name} ${lead.projSeats} MV (301+: ${enFmtProjProb(lead.majorityProb)})`);
+    }
+    if (proj?.cb?.items?.[0]) {
+      const c = proj.cb.items[0];
+      parts.push(
+        proj.cb.cbIsRunoff
+          ? `CB 2. Tur Projeksiyon: ${c.cand.name} %${enFmtPct(c.projPct, 2)}`
+          : `CB %50+1: ${c.cand.name} %${enFmtPct(c.projPct, 1)} · 1. Tur Bitiş ${enFmtProjProb(proj.cb.firstRoundFinishProb)}`
+      );
+    }
+    chyronText = parts.length > 0 ? parts.join('   •   ') : 'İlçe ve illerden gelen sandık verileri canlı yayına aktarılıyor.';
+  }
+
+  const drawChyronBar = (ctx, x, y, w, h) => {
+    ctx.fillStyle = '#090f1d';
+    enCanvasRoundRect(ctx, x, y, w, h, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(225,29,72,0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.font = `900 11.5px ${EN_EXPORT_FONT_STACK}`;
+    const tagTextW = ctx.measureText(chyronTag).width;
+    const tagW = tagTextW + 24;
+    ctx.fillStyle = embargo.active ? '#d97706' : (finished ? '#059669' : '#e11d48');
+    enCanvasRoundRect(ctx, x + 10, y + (h - 32) / 2, tagW, 32, 7);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(chyronTag, x + 22, y + h / 2 + 0.5);
+
+    const stampText = `${openPctStr} Sandık  ·  ${clockStr}`;
+    ctx.font = `700 11.5px ${EN_EXPORT_FONT_STACK}`;
+    const stampW = ctx.measureText(stampText).width + 20;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(stampText, x + w - 14, y + h / 2 + 0.5);
+    ctx.textAlign = 'left';
+
+    const headlineMaxW = Math.max(80, w - tagW - stampW - 44);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = `700 13px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(enTruncateCanvasText(ctx, chyronText, headlineMaxW), x + 10 + tagW + 14, y + h / 2 + 0.5);
+  };
+
+  const drawBroadcastHeader = (ctx, W, hdrH, pad, compact = false) => {
+    const hdrGrad = ctx.createLinearGradient(0, 0, W, hdrH);
+    hdrGrad.addColorStop(0, '#0f172a');
+    hdrGrad.addColorStop(1, '#111827');
+    ctx.fillStyle = hdrGrad;
+    ctx.fillRect(0, 0, W, hdrH);
+
+    const topBarGrad = ctx.createLinearGradient(0, 0, W, 0);
+    topBarGrad.addColorStop(0, '#e11d48');
+    topBarGrad.addColorStop(0.5, '#0284c7');
+    topBarGrad.addColorStop(1, '#10b981');
+    ctx.fillStyle = topBarGrad;
+    ctx.fillRect(0, 0, W, 4);
+
+    ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, hdrH);
+    ctx.lineTo(W, hdrH);
+    ctx.stroke();
+
+    ctx.font = `800 ${compact ? 12 : 13}px ${EN_EXPORT_FONT_STACK}`;
+    const stTextW = ctx.measureText(statusInfo.label).width;
+    const pillW = stTextW + 34;
+    const pillX = pad;
+    const pillY = compact ? 18 : 24;
+    ctx.fillStyle = statusInfo.bg;
+    enCanvasRoundRect(ctx, pillX, pillY, pillW, 28, 8);
+    ctx.fill();
+    ctx.strokeStyle = statusInfo.border;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = statusInfo.dot;
+    ctx.beginPath();
+    ctx.arc(pillX + 14, pillY + 14, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = statusInfo.text;
+    ctx.fillText(statusInfo.label, pillX + 24, pillY + 14.5);
+
+    const titleX = pillX + pillW + 14;
+    let kpiRightX = W - pad;
+
+    const drawHeaderKpi = (label, value, color) => {
+      ctx.font = `900 ${compact ? 20 : 24}px ${EN_EXPORT_FONT_STACK}`;
+      const vW = ctx.measureText(value).width;
+      ctx.font = `700 ${compact ? 9.5 : 10.5}px ${EN_EXPORT_FONT_STACK}`;
+      const lW = ctx.measureText(label).width;
+      const blockW = Math.max(vW, lW, compact ? 76 : 92);
+      const x0 = kpiRightX - blockW;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `700 ${compact ? 9.5 : 10.5}px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(label, kpiRightX, compact ? 28 : 34);
+      ctx.fillStyle = color;
+      ctx.font = `900 ${compact ? 20 : 24}px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(value, kpiRightX, compact ? 55 : 64);
+      ctx.textAlign = 'left';
+      kpiRightX = x0 - (compact ? 20 : 28);
+      ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+      ctx.beginPath();
+      ctx.moveTo(kpiRightX + (compact ? 10 : 14), compact ? 20 : 24);
+      ctx.lineTo(kpiRightX + (compact ? 10 : 14), hdrH - 22);
+      ctx.stroke();
+    };
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 ${compact ? 9.5 : 10.5}px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText('YAYIN SAATİ', kpiRightX, compact ? 28 : 34);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = `900 ${compact ? 20 : 24}px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(clockStr, kpiRightX, compact ? 55 : 64);
+    ctx.textAlign = 'left';
+    kpiRightX -= compact ? 98 : 118;
+    ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+    ctx.beginPath();
+    ctx.moveTo(kpiRightX + 12, compact ? 20 : 24);
+    ctx.lineTo(kpiRightX + 12, hdrH - 22);
+    ctx.stroke();
+
+    if (bc.hasMv && frame.mv) {
+      const mvCountVal = embargo.active ? '— / 600' : `${frame.mv.countedMvTotal} / 600`;
+      drawHeaderKpi('AÇILAN MV', mvCountVal, '#f8fafc');
+    }
+    drawHeaderKpi('AÇILAN SANDIK', openPctStr, '#34d399');
+
+    const maxTitleW = Math.max(180, kpiRightX - titleX - 18);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `800 ${compact ? 18 : 22}px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(enTruncateCanvasText(ctx, modeLabel, maxTitleW), titleX, compact ? 31 : 37);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `600 ${compact ? 11.5 : 13}px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(enTruncateCanvasText(ctx, subLabel, maxTitleW), titleX, compact ? 58 : 68);
+  };
+
+  const drawEmbargoBlock = (ctx, x, y, w, h) => {
+    ctx.fillStyle = 'rgba(120,53,15,0.22)';
+    enCanvasRoundRect(ctx, x, y, w, h, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245,158,11,0.5)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fcd34d';
+    ctx.font = `800 17px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText('🔒 SEÇİM YAYIN YASAĞI AKTİF', x + 22, y + 36);
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `600 13.5px ${EN_EXPORT_FONT_STACK}`;
+    const embMsg = embargo.mode === 'pct'
+      ? `Oyların %${enFmtPct(embargo.pct, embargo.pct % 1 ? 1 : 0)}'i girilene kadar TBMM ve Cumhurbaşkanlığı oy/sandalye sonuçları yayınlanmıyor.`
+      : `Saat ${embargo.timeStr} hedefine kadar sonuçlar gizli tutuluyor (Açılan sandık: ${openPctStr}).`;
+    ctx.fillText(enTruncateCanvasText(ctx, embMsg, w - 44), x + 22, y + 68);
+  };
+
+  const drawMvScoreCard = (ctx, x, y, w, cols = 5, maxItems = 10) => {
+    const shown = mvItems.slice(0, maxItems);
+    const rows = Math.max(1, Math.ceil(shown.length / cols));
+    const h = 96 + rows * 66 + 14;
+
+    ctx.fillStyle = '#0f172a';
+    enCanvasRoundRect(ctx, x, y, w, h, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `800 15px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText('🏛️ TBMM ANLIK SONUÇLAR', x + 18, y + 26);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 11.5px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(enTruncateCanvasText(ctx, mvSubNote, w * 0.56), x + w - 18, y + 26);
+    ctx.textAlign = 'left';
+
+    const barX = x + 18;
+    const barY = y + 48;
+    const barW = w - 36;
+    const barH = 22;
+    ctx.fillStyle = '#1e293b';
+    enCanvasRoundRect(ctx, barX, barY, barW, barH, 6);
+    ctx.fill();
+
+    ctx.save();
+    enCanvasRoundRect(ctx, barX, barY, barW, barH, 6);
+    ctx.clip();
+    let segX = barX;
+    for (const it of mvItems) {
+      if (!(it.seats > 0)) continue;
+      const segW = (it.seats / 600) * barW;
+      ctx.fillStyle = it.color || '#64748b';
+      ctx.fillRect(segX, barY, segW, barH);
+      segX += segW;
+    }
+    ctx.restore();
+
+    const majX = barX + (301 / 600) * barW;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(majX, barY - 3);
+    ctx.lineTo(majX, barY + barH + 3);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `700 10px ${EN_EXPORT_FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('301', majX, barY + barH + 12);
+    ctx.textAlign = 'left';
+
+    const cardGap = 10;
+    const itemW = (barW - cardGap * (cols - 1)) / cols;
+    const itemH = 58;
+    const gridStartY = y + 96;
+    shown.forEach((it, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const ix = barX + col * (itemW + cardGap);
+      const iy = gridStartY + row * (itemH + 8);
+
+      ctx.fillStyle = '#111c33';
+      enCanvasRoundRect(ctx, ix, iy, itemW, itemH, 9);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(51,65,85,0.9)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = it.color || '#64748b';
+      enCanvasRoundRect(ctx, ix + 8, iy + 10, 4, 38, 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `800 12.5px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(enTruncateCanvasText(ctx, it.name, itemW - 88), ix + 18, iy + 20);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#fcd34d';
+      ctx.font = `900 13px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(`${it.seats} MV`, ix + itemW - 10, iy + 20);
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = `800 14px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(`%${enFmtPct(it.pct, 2)}`, ix + 18, iy + 42);
+
+      const statusTxt = it.isNjlPartner ? 'Ortak Liste' : it.id === 'diger' ? 'Havuz' : it.passed ? 'Baraj Üstü' : 'Baraj Altı';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = it.isNjlPartner ? '#e879f9' : it.passed ? '#34d399' : '#64748b';
+      ctx.font = `700 10px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(statusTxt, ix + itemW - 10, iy + 42);
+      ctx.textAlign = 'left';
+    });
+    return h;
+  };
+
+  const drawCbScoreCard = (ctx, x, y, w, maxCols = 4, maxItems = 6) => {
+    const shown = cbItems.slice(0, maxItems);
+    const cbCols = Math.min(maxCols, Math.max(2, shown.length || 2));
+    const cbRows = Math.max(1, Math.ceil(shown.length / cbCols));
+    const h = 88 + cbRows * 62 + 14;
+
+    ctx.fillStyle = '#0f172a';
+    enCanvasRoundRect(ctx, x, y, w, h, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `800 15px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(bc.cbIsRunoff ? '🗳️ CUMHURBAŞKANLIĞI 2. TUR' : '🗳️ CUMHURBAŞKANLIĞI 1. TUR', x + 18, y + 26);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = raceCall?.cb?.called ? '#6ee7b7' : '#fcd34d';
+    ctx.font = `700 11.5px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(enTruncateCanvasText(ctx, cbCallNote, w * 0.52), x + w - 18, y + 26);
+    ctx.textAlign = 'left';
+
+    const barX = x + 18;
+    const barY = y + 48;
+    const barW = w - 36;
+    const barH = 18;
+    ctx.fillStyle = '#1e293b';
+    enCanvasRoundRect(ctx, barX, barY, barW, barH, 6);
+    ctx.fill();
+
+    ctx.save();
+    enCanvasRoundRect(ctx, barX, barY, barW, barH, 6);
+    ctx.clip();
+    let segX = barX;
+    for (const it of cbItems) {
+      const pctVal = Math.max(0, Number(it.val) || 0);
+      if (pctVal <= 0.01) continue;
+      const segW = (pctVal / 100) * barW;
+      ctx.fillStyle = it.cand?.color || '#64748b';
+      ctx.fillRect(segX, barY, segW, barH);
+      segX += segW;
+    }
+    ctx.restore();
+
+    const midX = barX + 0.5 * barW;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(midX, barY - 2);
+    ctx.lineTo(midX, barY + barH + 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const cardGap = 12;
+    const itemW = (barW - cardGap * (cbCols - 1)) / cbCols;
+    const itemH = 54;
+    const gridStartY = y + 88;
+    shown.forEach((it, idx) => {
+      const col = idx % cbCols;
+      const row = Math.floor(idx / cbCols);
+      const ix = barX + col * (itemW + cardGap);
+      const iy = gridStartY + row * (itemH + 8);
+
+      ctx.fillStyle = '#111c33';
+      enCanvasRoundRect(ctx, ix, iy, itemW, itemH, 9);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(51,65,85,0.9)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const cColor = it.cand?.color || '#64748b';
+      ctx.fillStyle = cColor;
+      ctx.beginPath();
+      ctx.arc(ix + 16, iy + 20, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `800 13px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(enTruncateCanvasText(ctx, `${idx + 1}. ${it.cand?.name || ''}`, itemW - 105), ix + 28, iy + 20);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `900 14.5px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(`%${enFmtPct(it.val, 2)}`, ix + itemW - 10, iy + 20);
+      ctx.textAlign = 'left';
+
+      const pBarX = ix + 12;
+      const pBarY = iy + 39;
+      const pBarW = itemW - 24;
+      ctx.fillStyle = '#1e293b';
+      enCanvasRoundRect(ctx, pBarX, pBarY, pBarW, 6, 3);
+      ctx.fill();
+      const fillW = Math.max(0, Math.min(1, (Number(it.val) || 0) / 100)) * pBarW;
+      if (fillW > 0) {
+        ctx.fillStyle = cColor;
+        enCanvasRoundRect(ctx, pBarX, pBarY, fillW, 6, 3);
+        ctx.fill();
+      }
+    });
+    return h;
+  };
+
+  const drawMapPanels = (ctx, x, y, w, h, stackVertical = false) => {
+    const mapCards = [];
+    if (bc.hasMv && mvImg) {
+      mapCards.push({
+        title: '🏛️ TBMM Seçim Haritası',
+        subtitle: enGetExportMapCaption(bc, 'mv'),
+        img: mvImg,
+        vb: mvSvgSer.vb,
+      });
+    }
+    if (bc.hasCb && cbImg) {
+      mapCards.push({
+        title: bc.cbIsRunoff ? '🗳️ CB 2. Tur Haritası' : '🗳️ Cumhurbaşkanlığı Haritası',
+        subtitle: enGetExportMapCaption(bc, 'cb'),
+        img: cbImg,
+        vb: cbSvgSer.vb,
+      });
+    }
+    if (!mapCards.length) return;
+    const cardGap = 14;
+    if (stackVertical && mapCards.length === 2) {
+      const mH = (h - cardGap) / 2;
+      mapCards.forEach((mc, idx) => {
+        const my = y + idx * (mH + cardGap);
+        ctx.fillStyle = '#0f172a';
+        enCanvasRoundRect(ctx, x, my, w, mH, 14);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `800 13.5px ${EN_EXPORT_FONT_STACK}`;
+        ctx.fillText(mc.title, x + 16, my + 22);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#7dd3fc';
+        ctx.font = `700 11px ${EN_EXPORT_FONT_STACK}`;
+        ctx.fillText(enTruncateCanvasText(ctx, mc.subtitle, w * 0.52), x + w - 16, my + 22);
+        ctx.textAlign = 'left';
+
+        const stageX = x + 12;
+        const stageY = my + 38;
+        const stageW = w - 24;
+        const stageH = mH - 48;
+        ctx.fillStyle = '#080e1a';
+        enCanvasRoundRect(ctx, stageX, stageY, stageW, stageH, 10);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(30,41,59,0.95)';
+        ctx.stroke();
+
+        const imgRatio = (mc.vb.w > 0 && mc.vb.h > 0) ? mc.vb.w / mc.vb.h : (1470 / 660);
+        let drawW = stageW - 14;
+        let drawH = drawW / imgRatio;
+        if (drawH > stageH - 10) {
+          drawH = stageH - 10;
+          drawW = drawH * imgRatio;
+        }
+        ctx.drawImage(mc.img, stageX + (stageW - drawW) / 2, stageY + (stageH - drawH) / 2, drawW, drawH);
+      });
+      return;
+    }
+
+    const mW = mapCards.length === 2 ? (w - cardGap) / 2 : w;
+    mapCards.forEach((mc, idx) => {
+      const mx = x + idx * (mW + cardGap);
+      ctx.fillStyle = '#0f172a';
+      enCanvasRoundRect(ctx, mx, y, mW, h, 14);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `800 14px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(mc.title, mx + 16, y + 23);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = `700 11px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(enTruncateCanvasText(ctx, mc.subtitle, mW * 0.5), mx + mW - 16, y + 23);
+      ctx.textAlign = 'left';
+
+      const stageX = mx + 12;
+      const stageY = y + 40;
+      const stageW = mW - 24;
+      const stageH = h - 52;
+      ctx.fillStyle = '#080e1a';
+      enCanvasRoundRect(ctx, stageX, stageY, stageW, stageH, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(30,41,59,0.95)';
+      ctx.stroke();
+
+      const imgRatio = (mc.vb.w > 0 && mc.vb.h > 0) ? mc.vb.w / mc.vb.h : (1470 / 660);
+      let drawW = stageW - 14;
+      let drawH = drawW / imgRatio;
+      if (drawH > stageH - 10) {
+        drawH = stageH - 10;
+        drawW = drawH * imgRatio;
+      }
+      ctx.drawImage(mc.img, stageX + (stageW - drawW) / 2, stageY + (stageH - drawH) / 2, drawW, drawH);
+    });
+  };
+
+  const SCALE = 2;
+
+  // ŞABLON 1: SOSYAL KARE 1:1 (1080×1080 -> 2160×2160 px)
+  if (tplId === 'socialSquare') {
+    const W = 1080;
+    const H = 1080;
+    const PAD = 28;
+    const INNER_W = W - PAD * 2;
+    const HEADER_H = 86;
+    const GAP = 14;
+    const CHYRON_H = 52;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W * SCALE;
+    canvas.height = H * SCALE;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(SCALE, SCALE);
+    ctx.textBaseline = 'middle';
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#070b14');
+    bgGrad.addColorStop(1, '#0b1120');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    drawBroadcastHeader(ctx, W, HEADER_H, PAD, true);
+    let y = HEADER_H + 14;
+
+    if (embargo.active) {
+      drawEmbargoBlock(ctx, PAD, y, INNER_W, 108);
+      y += 108 + GAP;
+    } else {
+      if (bc.hasMv) {
+        const mvH = drawMvScoreCard(ctx, PAD, y, INNER_W, 3, bc.hasCb ? 6 : 9);
+        y += mvH + GAP;
+      }
+      if (bc.hasCb) {
+        const cbH = drawCbScoreCard(ctx, PAD, y, INNER_W, 2, bc.hasMv ? 4 : 6);
+        y += cbH + GAP;
+      }
+    }
+
+    const footerY = H - PAD - CHYRON_H;
+    const mapAvailH = footerY - y - GAP;
+    if (mapAvailH >= 170 && ((bc.hasMv && mvImg) || (bc.hasCb && cbImg))) {
+      drawMapPanels(ctx, PAD, y, INNER_W, mapAvailH, false);
+    }
+
+    drawChyronBar(ctx, PAD, footerY, INNER_W, CHYRON_H);
+    return { canvas, clockStr, openPct: frame.overallOpenPct, templateCfg: tplCfg };
+  }
+
+  // ŞABLON 2: DİKEY HİKAYE 9:16 (1080×1920 -> 2160×3840 px)
+  if (tplId === 'story') {
+    const W = 1080;
+    const H = 1920;
+    const PAD = 34;
+    const INNER_W = W - PAD * 2;
+    const HEADER_H = 128;
+    const GAP = 18;
+    const CHYRON_H = 60;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W * SCALE;
+    canvas.height = H * SCALE;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(SCALE, SCALE);
+    ctx.textBaseline = 'middle';
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#070b14');
+    bgGrad.addColorStop(0.5, '#0a1020');
+    bgGrad.addColorStop(1, '#060a13');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Üst hikaye masthead
+    const hdrGrad = ctx.createLinearGradient(0, 0, W, HEADER_H);
+    hdrGrad.addColorStop(0, '#0f172a');
+    hdrGrad.addColorStop(1, '#111827');
+    ctx.fillStyle = hdrGrad;
+    ctx.fillRect(0, 0, W, HEADER_H);
+    const barGrad = ctx.createLinearGradient(0, 0, W, 0);
+    barGrad.addColorStop(0, '#e11d48');
+    barGrad.addColorStop(0.5, '#0284c7');
+    barGrad.addColorStop(1, '#10b981');
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(0, 0, W, 6);
+
+    ctx.font = `800 14px ${EN_EXPORT_FONT_STACK}`;
+    const pillW = ctx.measureText(statusInfo.label).width + 38;
+    ctx.fillStyle = statusInfo.bg;
+    enCanvasRoundRect(ctx, PAD, 26, pillW, 32, 9);
+    ctx.fill();
+    ctx.strokeStyle = statusInfo.border;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = statusInfo.dot;
+    ctx.beginPath();
+    ctx.arc(PAD + 16, 42, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = statusInfo.text;
+    ctx.fillText(statusInfo.label, PAD + 28, 42.5);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `900 26px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(enTruncateCanvasText(ctx, modeLabel, INNER_W - pillW - 24), PAD + pillW + 16, 42);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `600 13.5px ${EN_EXPORT_FONT_STACK}`;
+    ctx.fillText(enTruncateCanvasText(ctx, subLabel, INNER_W), PAD, 92);
+
+    let y = HEADER_H + 18;
+    // 3'lü Büyük KPI şeridi
+    const kpiItems = [
+      { label: 'AÇILAN SANDIK', value: openPctStr, color: '#34d399' },
+      ...(bc.hasMv && frame.mv ? [{ label: 'AÇILAN MV', value: embargo.active ? '— / 600' : `${frame.mv.countedMvTotal} / 600`, color: '#fcd34d' }] : []),
+      { label: 'YAYIN SAATİ', value: clockStr, color: '#7dd3fc' },
+    ];
+    const kGap = 12;
+    const kW = (INNER_W - kGap * (kpiItems.length - 1)) / kpiItems.length;
+    const kH = 78;
+    kpiItems.forEach((k, i) => {
+      const kx = PAD + i * (kW + kGap);
+      ctx.fillStyle = '#0f172a';
+      enCanvasRoundRect(ctx, kx, y, kW, kH, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `700 11px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(k.label, kx + 16, y + 24);
+      ctx.fillStyle = k.color;
+      ctx.font = `900 26px ${EN_EXPORT_FONT_STACK}`;
+      ctx.fillText(k.value, kx + 16, y + 54);
+    });
+    y += kH + GAP;
+
+    if (embargo.active) {
+      drawEmbargoBlock(ctx, PAD, y, INNER_W, 114);
+      y += 114 + GAP;
+    } else {
+      if (bc.hasMv) {
+        const mvH = drawMvScoreCard(ctx, PAD, y, INNER_W, 3, bc.hasCb ? 6 : 9);
+        y += mvH + GAP;
+      }
+      if (bc.hasCb) {
+        const cbH = drawCbScoreCard(ctx, PAD, y, INNER_W, 2, 6);
+        y += cbH + GAP;
+      }
+    }
+
+    const footerY = H - PAD - CHYRON_H;
+    const mapAvailH = footerY - y - GAP;
+    if (mapAvailH >= 220 && ((bc.hasMv && mvImg) || (bc.hasCb && cbImg))) {
+      drawMapPanels(ctx, PAD, y, INNER_W, mapAvailH, true);
+    }
+
+    drawChyronBar(ctx, PAD, footerY, INNER_W, CHYRON_H);
+    return { canvas, clockStr, openPct: frame.overallOpenPct, templateCfg: tplCfg };
+  }
+
+  // ŞABLON 3: MANŞET ÖZET KARTI 16:9 (1280×720 -> 2560×1440 px)
+  if (tplId === 'headline') {
+    const W = 1280;
+    const H = 720;
+    const PAD = 32;
+    const INNER_W = W - PAD * 2;
+    const HEADER_H = 92;
+    const CHYRON_H = 54;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W * SCALE;
+    canvas.height = H * SCALE;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(SCALE, SCALE);
+    ctx.textBaseline = 'middle';
+
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, '#070b14');
+    bgGrad.addColorStop(1, '#0d1527');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    drawBroadcastHeader(ctx, W, HEADER_H, PAD, true);
+    let y = HEADER_H + 18;
+    const footerY = H - PAD - CHYRON_H;
+    const availH = footerY - y - 14;
+
+    if (embargo.active) {
+      drawEmbargoBlock(ctx, PAD, y + 40, INNER_W, 118);
+    } else if (bc.hasMv && bc.hasCb) {
+      const gap = 16;
+      const leftW = Math.round((INNER_W - gap) * 0.56);
+      const rightW = INNER_W - gap - leftW;
+      drawMvScoreCard(ctx, PAD, y, leftW, 2, 6);
+      drawCbScoreCard(ctx, PAD + leftW + gap, y, rightW, 2, 4);
+      // Alt boşlukta öne çıkan çağrı/özet kartı
+      const mvYEnd = y + 96 + Math.ceil(Math.min(6, mvItems.length) / 2) * 66 + 14;
+      const cbYEnd = y + 88 + Math.ceil(Math.min(4, cbItems.length) / 2) * 62 + 14;
+      const remTop = Math.max(mvYEnd, cbYEnd) + 14;
+      const remH = footerY - remTop - 12;
+      if (remH >= 64) {
+        const topMv = enPickNonDiger(mvItems) || mvItems[0];
+        const topCb = cbItems[0];
+        ctx.fillStyle = 'rgba(15,23,42,0.92)';
+        enCanvasRoundRect(ctx, PAD, remTop, INNER_W, remH, 12);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56,189,248,0.35)';
+        ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = `800 12px ${EN_EXPORT_FONT_STACK}`;
+        ctx.fillText('CANLI MANŞET ÖZETİ', PAD + 18, remTop + 22);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `800 17px ${EN_EXPORT_FONT_STACK}`;
+        const summaryLine = [
+          topMv ? `TBMM Lideri: ${topMv.name} %${enFmtPct(topMv.pct, 2)} (${topMv.seats} MV)` : '',
+          topCb ? `CB Lideri: ${topCb.cand?.name} %${enFmtPct(topCb.val, 2)}` : '',
+        ].filter(Boolean).join('   |   ');
+        ctx.fillText(enTruncateCanvasText(ctx, summaryLine, INNER_W - 36), PAD + 18, remTop + remH - 22);
+      }
+    } else if (bc.hasMv) {
+      drawMvScoreCard(ctx, PAD, y, INNER_W, 4, 8);
+      if (raceCall?.mv?.headline && availH > 340) {
+        ctx.fillStyle = 'rgba(16,185,129,0.14)';
+        enCanvasRoundRect(ctx, PAD, footerY - 64, INNER_W, 50, 10);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(52,211,153,0.45)';
+        ctx.stroke();
+        ctx.fillStyle = '#6ee7b7';
+        ctx.font = `800 15px ${EN_EXPORT_FONT_STACK}`;
+        ctx.fillText(enTruncateCanvasText(ctx, raceCall.mv.headline, INNER_W - 36), PAD + 18, footerY - 39);
+      }
+    } else if (bc.hasCb) {
+      drawCbScoreCard(ctx, PAD, y, INNER_W, 3, 6);
+    }
+
+    drawChyronBar(ctx, PAD, footerY, INNER_W, CHYRON_H);
+    return { canvas, clockStr, openPct: frame.overallOpenPct, templateCfg: tplCfg };
+  }
+
+  // ŞABLON 4 (VARSAYILAN): YAYIN PANOSU (TAM EKRAN)
+  const W = 1440;
+  const PAD = 32;
+  const INNER_W = W - PAD * 2;
+  const HEADER_H = 104;
+  const GAP = 16;
+
+  let curY = HEADER_H + 18;
+  const embargoH = embargo.active ? 104 : 0;
+  if (embargo.active) curY += embargoH + GAP;
+
+  const mvRows = mvItems.length > 0 ? Math.ceil(mvItems.length / 5) : 0;
+  const mvCardH = (!embargo.active && bc.hasMv) ? (96 + Math.max(1, mvRows) * 66 + 14) : 0;
+  if (mvCardH > 0) curY += mvCardH + GAP;
+
+  const cbCols = Math.min(4, Math.max(2, cbItems.length || 2));
+  const cbRows = cbItems.length > 0 ? Math.ceil(cbItems.length / cbCols) : 0;
+  const cbCardH = (!embargo.active && bc.hasCb) ? (88 + Math.max(1, cbRows) * 62 + 14) : 0;
+  if (cbCardH > 0) curY += cbCardH + GAP;
+
+  const hasMaps = Boolean((bc.hasMv && mvImg) || (bc.hasCb && cbImg));
+  const dualMaps = Boolean(bc.hasMv && mvImg && bc.hasCb && cbImg);
+  const mapCardH = hasMaps ? (dualMaps ? 380 : 480) : 0;
+  if (mapCardH > 0) curY += mapCardH + GAP;
+
+  const CHYRON_H = 56;
+  const H = curY + CHYRON_H + 22;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W * SCALE;
+  canvas.height = H * SCALE;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(SCALE, SCALE);
+  ctx.textBaseline = 'middle';
+
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+  bgGrad.addColorStop(0, '#070b14');
+  bgGrad.addColorStop(1, '#0b1120');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  drawBroadcastHeader(ctx, W, HEADER_H, PAD, false);
+
+  let y = HEADER_H + 18;
+  if (embargo.active) {
+    drawEmbargoBlock(ctx, PAD, y, INNER_W, embargoH);
+    y += embargoH + GAP;
+  }
+  if (mvCardH > 0) {
+    drawMvScoreCard(ctx, PAD, y, INNER_W, 5, 10);
+    y += mvCardH + GAP;
+  }
+  if (cbCardH > 0) {
+    drawCbScoreCard(ctx, PAD, y, INNER_W, 4, 6);
+    y += cbCardH + GAP;
+  }
+  if (hasMaps) {
+    drawMapPanels(ctx, PAD, y, INNER_W, mapCardH, false);
+    y += mapCardH + GAP;
+  }
+  drawChyronBar(ctx, PAD, y, INNER_W, CHYRON_H);
+
+  return { canvas, clockStr, openPct: frame.overallOpenPct, templateCfg: tplCfg };
+}
+
+function enCanvasToPngBlob(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('PNG çıktısı oluşturulamadı.'));
+    }, 'image/png');
+  });
+}
+
+function enFlashBtnFeedback(btnEl, msg) {
+  if (!btnEl) return;
+  if (!btnEl.dataset.enOrigHtml) btnEl.dataset.enOrigHtml = btnEl.innerHTML;
+  btnEl.innerHTML = msg;
+  if (btnEl._enFlashTimer) clearTimeout(btnEl._enFlashTimer);
+  btnEl._enFlashTimer = setTimeout(() => {
+    if (btnEl.dataset.enOrigHtml) btnEl.innerHTML = btnEl.dataset.enOrigHtml;
+  }, 1800);
+}
+
+async function enDownloadBroadcastPng(btnEl = null, templateOverride = null) {
+  if (!enState.broadcast) {
+    if (typeof showToast === 'function') showToast('İndirilecek aktif seçim gecesi yayını yok.', true);
+    return;
+  }
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const { canvas, clockStr, openPct, templateCfg } = await enRenderBroadcastSnapshotCanvas(templateOverride);
+    const blob = await enCanvasToPngBlob(canvas);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeClock = String(clockStr || 'yayin').replace(/[:\s]+/g, '-');
+    const safePct = Math.round(Number(openPct) || 0);
+    const tplSlug = templateCfg?.slug ? `-${templateCfg.slug}` : '';
+    a.href = url;
+    a.download = `secim-gecesi${tplSlug}-${safeClock}-sandik-${safePct}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    enFlashBtnFeedback(btnEl, '✓ İndirildi');
+    if (typeof showToast === 'function') {
+      showToast(`Seçim gecesi (${templateCfg?.label || 'PNG'} · ${clockStr} · %${safePct}) indirildi (${canvas.width}×${canvas.height} px).`);
+    }
+  } catch (err) {
+    console.error('Seçim gecesi PNG indirme hatası:', err);
+    if (typeof showToast === 'function') showToast(err?.message || 'Seçim gecesi PNG indirilemedi.', true);
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+async function enCopyBroadcastPng(btnEl = null, templateOverride = null) {
+  if (!enState.broadcast) {
+    if (typeof showToast === 'function') showToast('Kopyalanacak aktif seçim gecesi yayını yok.', true);
+    return;
+  }
+  if (btnEl?.dataset?.enCopying === '1') return;
+  if (btnEl) {
+    btnEl.dataset.enCopying = '1';
+    btnEl.setAttribute('aria-busy', 'true');
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.focus === 'function') {
+      try { window.focus(); } catch {}
+    }
+
+    let rendered = null;
+    const getRendered = async () => {
+      if (!rendered) {
+        rendered = await enRenderBroadcastSnapshotCanvas(templateOverride);
+      }
+      return rendered;
+    };
+
+    const canClipboard = typeof navigator !== 'undefined'
+      && navigator.clipboard
+      && typeof navigator.clipboard.write === 'function'
+      && typeof window.ClipboardItem === 'function';
+
+    if (canClipboard) {
+      let copied = false;
+      // Tarayıcı kullanıcı etkileşimi ve odak kaybını önlemek için önce Promise tabanlı ClipboardItem dene
+      try {
+        const lazyItem = new window.ClipboardItem({
+          'image/png': getRendered().then(({ canvas }) => enCanvasToPngBlob(canvas)),
+        });
+        await navigator.clipboard.write([lazyItem]);
+        copied = true;
+      } catch (firstErr) {
+        // Promise tabanlı ClipboardItem desteklenmiyorsa (örn. eski tarayıcı), hazır Blob ile tekrar dene
+        if (firstErr?.name !== 'NotAllowedError') {
+          try {
+            const { canvas } = await getRendered();
+            const blob = await enCanvasToPngBlob(canvas);
+            if (typeof window.focus === 'function') {
+              try { window.focus(); } catch {}
+            }
+            await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
+            copied = true;
+          } catch {
+            copied = false;
+          }
+        }
+      }
+
+      if (copied) {
+        const { clockStr, openPct, templateCfg } = await getRendered();
+        enFlashBtnFeedback(btnEl, '✓ Kopyalandı');
+        if (typeof showToast === 'function') {
+          showToast(`Seçim gecesi (${templateCfg?.label || 'PNG'} · ${clockStr} · %${Math.round(Number(openPct) || 0)}) panoya kopyalandı.`);
+        }
+        return;
+      }
+    }
+
+    // Pano erişimi / odak kısıtı varsa PNG dosyası olarak indir
+    const { canvas, clockStr, openPct, templateCfg } = await getRendered();
+    const blob = await enCanvasToPngBlob(canvas);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeClock = String(clockStr || 'yayin').replace(/[:\s]+/g, '-');
+    const safePct = Math.round(Number(openPct) || 0);
+    const tplSlug = templateCfg?.slug ? `-${templateCfg.slug}` : '';
+    a.href = url;
+    a.download = `secim-gecesi${tplSlug}-${safeClock}-sandik-${safePct}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    enFlashBtnFeedback(btnEl, '✓ İndirildi');
+    if (typeof showToast === 'function') {
+      showToast(`Pano izni veya odak bulunamadığı için PNG indirildi (${templateCfg?.label || 'PNG'} · ${canvas.width}×${canvas.height} px).`);
+    }
+  } catch (err) {
+    console.warn('Seçim gecesi PNG kopyalama uyarısı:', err);
+    if (typeof showToast === 'function') {
+      showToast('Görsel kopyalanamadı; "PNG İndir" düğmesini kullanabilirsiniz.', true);
+    }
+  } finally {
+    if (btnEl) {
+      delete btnEl.dataset.enCopying;
+      btnEl.removeAttribute('aria-busy');
+    }
+  }
 }

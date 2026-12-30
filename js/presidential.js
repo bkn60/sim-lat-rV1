@@ -468,6 +468,33 @@ function sumPresTurnouts(list) {
   return out;
 }
 
+function getActivePresSwingRules(candIds) {
+  if (typeof getSwingGeoRegionsAndTiers !== 'function' || typeof normalizeSwingRuleScope !== 'function') {
+    return [];
+  }
+  const { regions, tiers } = getSwingGeoRegionsAndTiers();
+  const rawRules = typeof state !== 'undefined' && Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
+  const candSet = new Set(candIds || []);
+  const activeRules = [];
+  for (const r of rawRules) {
+    if (!r || r.enabled === false || r.kind !== 'cb') continue;
+    const delta = Number(r.delta) || 0;
+    if (Math.abs(delta) <= 1e-6) continue;
+    const cid = r.candidateId;
+    if (!cid || !candSet.has(cid)) continue;
+    const scopeObj = normalizeSwingRuleScope(r, regions, tiers);
+    if (!scopeObj) continue;
+    activeRules.push({
+      id: r.id,
+      kind: 'cb',
+      candidateId: cid,
+      delta,
+      ...scopeObj,
+    });
+  }
+  return activeRules;
+}
+
 function runPresidentialSimulation(sim) {
   if (!sim || !state.presCandidates || state.presCandidates.length === 0) {
     return null;
@@ -606,6 +633,16 @@ function runPresidentialSimulation(sim) {
   const firstRoundWinner = totalValidVotes > 0.5 && top1 && top1.pct > 50.0 ? top1 : null;
 
   // 5) 973 İlçe: parti kısmı il sonucuna IPF ile dengelenir, katılmayanlar sonra eklenir
+  const activeCbRules = getActivePresSwingRules(candIds);
+  const canApplyCbRules =
+    activeCbRules.length > 0 &&
+    Boolean(sim.districtDemos) &&
+    typeof doesSwingRuleMatchDistrict === 'function' &&
+    typeof applySwingRuleDeltasToDistrictRow === 'function' &&
+    typeof getDistrictDemographicTierId === 'function';
+
+  const baseDistCompByProv = canApplyCbRules ? {} : null;
+  const baseDistRawByProv = canApplyCbRules ? {} : null;
   const districtResultsByProv = {};
   const nationalDistWinners = Object.fromEntries(candIds.map((id) => [id, 0]));
   let totalDistrictsCount = 0;
@@ -660,11 +697,19 @@ function runPresidentialSimulation(sim) {
       const distWinnersCount = Object.fromEntries(candIds.map((id) => [id, 0]));
       const provCountSums = Object.fromEntries(candIds.map((id) => [id, 0]));
       const distTurnouts = [];
+      if (canApplyCbRules) {
+        baseDistCompByProv[pid] = {};
+        baseDistRawByProv[pid] = {};
+      }
 
       for (const dist of districts) {
         const comp = composePresRegion(balancedDistMatrix[dist.id], distTb[dist.id], candIds, nonVoterNorm);
         const rawD = composePresRegion(rawDistMatrix[dist.id], distTb[dist.id], candIds, nonVoterNorm).pct;
         const finalD = comp.pct;
+        if (canApplyCbRules) {
+          baseDistCompByProv[pid][dist.id] = comp;
+          baseDistRawByProv[pid][dist.id] = rawD;
+        }
         distTurnouts.push(comp.turnout);
         for (const cid of candIds) provCountSums[cid] += comp.turnout.counts[cid];
 
@@ -719,7 +764,264 @@ function runPresidentialSimulation(sim) {
     }
   }
 
-  attachPresidentialRegions(provinceResults, districtResultsByProv, candidates, nationalTargets);
+  // 5B) CB Bölge & Demografi Kuralları: ilçelere uygula -> il ortalaması -> ülke geneli IPF dengelemesi -> ilçe IPF dengelemesi
+  let cbSwingSummary = null;
+  let finalProvIpfIterations = provIpf.iterations;
+  let finalProvIpfMaxErrPct = provIpf.maxErrPct;
+  let finalTop1 = top1;
+  let finalTop2 = top2;
+  let finalFirstRoundWinner = firstRoundWinner;
+  let finalNationalRanked = nationalRanked;
+  let finalNationalTargets = nationalTargets;
+
+  if (canApplyCbRules) {
+    const baseNationalTargets = { ...nationalTargets };
+    const ruleStats = Object.fromEntries(activeCbRules.map((r) => [r.id, { affectedDistricts: 0, affectedProvs: new Set() }]));
+    const preBalProvMatrix = {};
+    const preBalDistMatrixByProv = {};
+    const provValidWeightList = [];
+    const preBalNatSums = Object.fromEntries(candIds.map((id) => [id, 0]));
+    let totalPreBalValid = 0;
+    let affectedDistricts = 0;
+    let affectedProvinces = 0;
+
+    for (const prov of PROVINCES) {
+      const pid = prov.id;
+      const pRes = provinceResults[pid];
+      const dDemo = districtResultsByProv[pid];
+      const compMap = baseDistCompByProv[pid];
+      const baseProvPct = pRes ? pRes.simVotes : {};
+      const provValid = Math.max(1, Number(pRes?.turnout?.valid) || Number(prov.votes) || 1);
+      let provTouched = false;
+
+      if (dDemo && Array.isArray(dDemo.districts) && compMap) {
+        const distMatrix = {};
+        const distWeightedSums = Object.fromEntries(candIds.map((id) => [id, 0]));
+        let distValidSum = 0;
+
+        for (const dist of dDemo.districts) {
+          const dComp = compMap[dist.id];
+          if (!dComp) continue;
+          const dv = Math.max(1, Number(dComp.turnout?.valid) || Number(dist.votes) || 1);
+          const row = { ...dComp.pct };
+          const tierId = getDistrictDemographicTierId(dist);
+          const candDeltas = {};
+          let hasDelta = false;
+          for (const rule of activeCbRules) {
+            if (!doesSwingRuleMatchDistrict(rule, prov, dist, tierId)) continue;
+            candDeltas[rule.candidateId] = (candDeltas[rule.candidateId] || 0) + rule.delta;
+            hasDelta = true;
+            if (ruleStats[rule.id]) {
+              ruleStats[rule.id].affectedDistricts += 1;
+              ruleStats[rule.id].affectedProvs.add(pid);
+            }
+          }
+          if (hasDelta && applySwingRuleDeltasToDistrictRow(row, candIds, candDeltas)) {
+            affectedDistricts += 1;
+            provTouched = true;
+          }
+          distMatrix[dist.id] = row;
+          distValidSum += dv;
+          for (const cid of candIds) {
+            distWeightedSums[cid] += ((row[cid] || 0) / 100) * dv;
+          }
+        }
+
+        preBalDistMatrixByProv[pid] = distMatrix;
+        const provRawRow = {};
+        if (distValidSum > 1e-9) {
+          for (const cid of candIds) provRawRow[cid] = (distWeightedSums[cid] / distValidSum) * 100;
+        } else {
+          for (const cid of candIds) provRawRow[cid] = baseProvPct[cid] || 0;
+        }
+        preBalProvMatrix[pid] = provRawRow;
+      } else {
+        preBalProvMatrix[pid] = { ...baseProvPct };
+      }
+
+      provValidWeightList.push({ id: pid, votes: provValid });
+      totalPreBalValid += provValid;
+      for (const cid of candIds) {
+        preBalNatSums[cid] += ((preBalProvMatrix[pid][cid] || 0) / 100) * provValid;
+      }
+      if (provTouched) affectedProvinces += 1;
+    }
+
+    if (affectedDistricts > 0) {
+      const preBalanceNationalByCand = Object.fromEntries(
+        candIds.map((id) => [id, totalPreBalValid > 0 ? (preBalNatSums[id] / totalPreBalValid) * 100 : 0])
+      );
+      const useIpf = typeof state === 'undefined' || state.ipfEnabled !== false;
+      let balancedCbProvMatrix = preBalProvMatrix;
+      if (useIpf) {
+        const cbProvIpf = applyIPFMatrixForRegions(
+          preBalProvMatrix,
+          provValidWeightList,
+          candIds,
+          baseNationalTargets,
+          null,
+          45,
+          0.001
+        );
+        balancedCbProvMatrix = cbProvIpf.result;
+        finalProvIpfIterations = Math.max(finalProvIpfIterations, cbProvIpf.iterations);
+        finalProvIpfMaxErrPct = Math.max(finalProvIpfMaxErrPct, cbProvIpf.maxErrPct);
+      }
+
+      // İl sonuçlarını ve oy sayılarını güncelle (ulusal toplamları yeniden hesapla)
+      for (const cid of candIds) {
+        natCounts[cid] = 0;
+        provinceWinnersCount[cid] = 0;
+        nationalDistWinners[cid] = 0;
+      }
+      for (const prov of PROVINCES) {
+        const pid = prov.id;
+        const pRes = provinceResults[pid];
+        if (!pRes) continue;
+        const finalVotes = balancedCbProvMatrix[pid] || pRes.simVotes;
+        const preBalVotes = preBalProvMatrix[pid] || finalVotes;
+        const pValid = Math.max(0, Number(pRes.turnout?.valid) || 0);
+        const updatedCounts = {};
+        for (const cid of candIds) {
+          const cVal = pValid * ((finalVotes[cid] || 0) / 100);
+          updatedCounts[cid] = cVal;
+          natCounts[cid] += cVal;
+        }
+        pRes.turnout.counts = updatedCounts;
+        pRes.simVotes = finalVotes;
+        pRes.rawVotes = preBalVotes;
+      }
+
+      for (const cid of candIds) {
+        weightedNational[cid] = totalValidVotes > 0 ? (natCounts[cid] / totalValidVotes) * 100 : 100 / candIds.length;
+      }
+      finalNationalTargets = { ...weightedNational };
+
+      for (const prov of PROVINCES) {
+        const pid = prov.id;
+        const pRes = provinceResults[pid];
+        if (!pRes) continue;
+        const ranked = candidates
+          .map((c) => ({
+            id: c.id,
+            val: pRes.simVotes[c.id] || 0,
+            rawVal: pRes.rawVotes[c.id] || 0,
+            natVal: finalNationalTargets[c.id] || 0,
+            diffNat: (pRes.simVotes[c.id] || 0) - (finalNationalTargets[c.id] || 0),
+          }))
+          .sort((a, b) => b.val - a.val);
+        const winnerId = ranked[0]?.id || candIds[0];
+        pRes.ranked = ranked;
+        pRes.winnerId = winnerId;
+        provinceWinnersCount[winnerId] = (provinceWinnersCount[winnerId] || 0) + 1;
+      }
+
+      // İlçeleri her ilin dengelenmiş CB sonucuna IPF ile kilitle ve oy sayılarını güncelle
+      for (const provKey of Object.keys(districtResultsByProv)) {
+        const pid = Number(provKey);
+        const dDemo = districtResultsByProv[pid];
+        const pRes = provinceResults[pid];
+        const distMatrix = preBalDistMatrixByProv[pid];
+        const compMap = baseDistCompByProv[pid];
+        if (!dDemo || !pRes || !distMatrix || !compMap) continue;
+
+        const districts = dDemo.districts || [];
+        const distWeightList = districts.map((d) => ({
+          id: d.id,
+          votes: Math.max(1, Number(compMap[d.id]?.turnout?.valid) || Number(d.votes) || 1),
+        }));
+        const dIpf = applyIPFMatrixForRegions(distMatrix, distWeightList, candIds, pRes.simVotes, null, 35, 0.002);
+        const balancedDist = dIpf.result;
+
+        const distWinnersCount = Object.fromEntries(candIds.map((id) => [id, 0]));
+        const provCountSums = Object.fromEntries(candIds.map((id) => [id, 0]));
+        let totalDValid = 0;
+
+        for (const dist of districts) {
+          const dRes = dDemo.districtResults?.[dist.id];
+          if (!dRes) continue;
+          const finalD = balancedDist[dist.id] || distMatrix[dist.id] || dRes.simVotes;
+          const rawD = distMatrix[dist.id] || dRes.rawVotes;
+          const dValid = Math.max(0, Number(dRes.turnout?.valid) || 0);
+          totalDValid += dValid;
+          const updatedDCounts = {};
+          for (const cid of candIds) {
+            const cVal = dValid * ((finalD[cid] || 0) / 100);
+            updatedDCounts[cid] = cVal;
+            provCountSums[cid] += cVal;
+          }
+          dRes.turnout.counts = updatedDCounts;
+          dRes.simVotes = finalD;
+          dRes.rawVotes = rawD;
+          const ranked = candidates
+            .map((c) => ({
+              id: c.id,
+              val: finalD[c.id] || 0,
+              rawVal: rawD[c.id] || 0,
+              provVal: pRes.simVotes[c.id] || 0,
+              diffProv: (finalD[c.id] || 0) - (pRes.simVotes[c.id] || 0),
+            }))
+            .sort((a, b) => b.val - a.val);
+          const winId = ranked[0]?.id || candIds[0];
+          dRes.ranked = ranked;
+          dRes.winnerId = winId;
+          distWinnersCount[winId] = (distWinnersCount[winId] || 0) + 1;
+          nationalDistWinners[winId] = (nationalDistWinners[winId] || 0) + 1;
+        }
+
+        dDemo.districtWinnersCount = distWinnersCount;
+        dDemo.provTargetVotes = pRes.simVotes;
+        dDemo.ipfIterations = Math.max(dDemo.ipfIterations || 0, dIpf.iterations);
+        dDemo.ipfMaxErrPct = Math.max(dDemo.ipfMaxErrPct || 0, dIpf.maxErrPct);
+        const wCheck = {};
+        for (const cid of candIds) {
+          wCheck[cid] = totalDValid > 0 ? (provCountSums[cid] / totalDValid) * 100 : 0;
+        }
+        dDemo.weightedProvinceCheck = wCheck;
+      }
+
+      finalNationalRanked = candidates
+        .map((c) => ({
+          id: c.id,
+          cand: c,
+          targetPct: finalNationalTargets[c.id] || 0,
+          pct: weightedNational[c.id] || 0,
+          votes: natCounts[c.id] || 0,
+          provinceWins: provinceWinnersCount[c.id] || 0,
+          indirectParties: candidateIndirectParties[c.id] || [],
+        }))
+        .sort((a, b) => b.pct - a.pct);
+      finalTop1 = finalNationalRanked[0] || null;
+      finalTop2 = finalNationalRanked[1] || null;
+      finalFirstRoundWinner = totalValidVotes > 0.5 && finalTop1 && finalTop1.pct > 50.0 ? finalTop1 : null;
+
+      cbSwingSummary = {
+        active: true,
+        balancedAfterRules: useIpf,
+        ruleCount: activeCbRules.length,
+        affectedProvinces,
+        affectedDistricts,
+        byCand: candIds.map((cid) => ({
+          candId: cid,
+          prePct: baseNationalTargets[cid] || 0,
+          preBalancePct: preBalanceNationalByCand[cid] || 0,
+          postPct: weightedNational[cid] || 0,
+          preBalanceDeltaPct: (preBalanceNationalByCand[cid] || 0) - (baseNationalTargets[cid] || 0),
+          deltaPct: (weightedNational[cid] || 0) - (baseNationalTargets[cid] || 0),
+        })),
+        byRule: activeCbRules.map((r) => ({
+          id: r.id,
+          kind: 'cb',
+          candidateId: r.candidateId,
+          delta: r.delta,
+          affectedDistricts: ruleStats[r.id]?.affectedDistricts || 0,
+          affectedProvinces: ruleStats[r.id]?.affectedProvs?.size || 0,
+        })),
+      };
+    }
+  }
+
+  attachPresidentialRegions(provinceResults, districtResultsByProv, candidates, finalNationalTargets);
 
   const presResult = {
     isRunoff: false,
@@ -734,19 +1036,20 @@ function runPresidentialSimulation(sim) {
     partyAssignment,
     candidateIndirectParties,
     directByParty,
-    nationalTargets,
+    nationalTargets: finalNationalTargets,
     nationalBreakdownByCand,
     weightedNational,
-    nationalRanked,
-    top1,
-    top2,
-    firstRoundWinner,
+    nationalRanked: finalNationalRanked,
+    top1: finalTop1,
+    top2: finalTop2,
+    firstRoundWinner: finalFirstRoundWinner,
     totalValidVotes,
     turnoutSummary,
     provinceResults,
     provinceWinnersCount,
-    provIpfIterations: provIpf.iterations,
-    provIpfMaxErrPct: provIpf.maxErrPct,
+    provIpfIterations: finalProvIpfIterations,
+    provIpfMaxErrPct: finalProvIpfMaxErrPct,
+    swingStudioSummary: cbSwingSummary,
     districtDemos: districtResultsByProv,
     districtSummary: {
       totalDistricts: totalDistrictsCount,

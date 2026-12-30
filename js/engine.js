@@ -6040,7 +6040,7 @@ function getActiveSimSwingRules(simPartyIds, njlActivePartnerMap) {
   const rawRules = Array.isArray(state.simSwingRules) ? state.simSwingRules : [];
   const activeRules = [];
   for (const r of rawRules) {
-    if (!r || r.enabled === false || r.kind === 'turnout') continue;
+    if (!r || r.enabled === false || r.kind === 'turnout' || r.kind === 'cb') continue;
     const delta = Number(r.delta) || 0;
     if (Math.abs(delta) <= 1e-6) continue;
     let tPid = r.partyId;

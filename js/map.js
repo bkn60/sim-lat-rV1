@@ -115,7 +115,7 @@ const INTENSITY_CURVE_GAMMA = { soft: 0.65, linear: 1, strong: 1.6 };
 
 function normalizeIntensityScaleConfig(cfg) {
   const mode = cfg?.mode === 'custom' ? 'custom' : 'auto';
-  const curve = cfg?.curve === 'soft' || cfg?.curve === 'strong' ? cfg.curve : 'linear';
+  const curve = cfg?.curve === 'linear' || cfg?.curve === 'strong' ? cfg.curve : 'soft';
   const minRaw = cfg?.min !== null && cfg?.min !== undefined && cfg?.min !== '' ? Number(cfg.min) : null;
   const maxRaw = cfg?.max !== null && cfg?.max !== undefined && cfg?.max !== '' ? Number(cfg.max) : null;
   const min = minRaw !== null && Number.isFinite(minRaw) ? Math.max(0, Math.min(100, minRaw)) : null;
@@ -137,7 +137,7 @@ function resolveIntensityScaleBounds(autoMin, autoMax, cfg) {
       else minVal = Math.max(0, maxVal - 0.1);
     }
   }
-  const isCustom = norm.mode === 'custom' || norm.curve !== 'linear';
+  const isCustom = norm.mode === 'custom' || norm.curve !== 'soft';
   return {
     minVal,
     maxVal,
@@ -1212,18 +1212,299 @@ function initMapCanvas() {
     .translateExtent([
       [-60, -60],
       [1500, 700],
-    ])
-    .on('zoom', (event) => {
-      mapRuntime.rootG.attr('transform', event.transform);
-    });
+    ]);
 
-  svg.call(zoomBehavior).on('dblclick.zoom', null);
+  configureSmoothMapZoom(svg, mapRuntime.rootG, zoomBehavior);
+  attachMapTouchLongPressTooltips(svg.node(), {
+    onRegion: (ev, rName) => showGeoRegionTooltip(ev, rName),
+    onDistrict: (ev, provId, distId) => showDistrictTooltip(ev, provId, distId, true),
+    onProvince: (ev, provId) => showMapTooltip(ev, provId),
+  });
   mapRuntime.zoomBehavior = zoomBehavior;
   mapRuntime.nationalDistrictsBuilt = false;
   mapRuntime.focusedProvId = null;
   mapRuntime.initialized = true;
 
   renderLocalSvgMap();
+}
+
+/* ========================================================================= */
+/* DOKUNMATİK PAN/ZOOM VE AKICI TOOLTIP YARDIMCILARI                         */
+/* ========================================================================= */
+let _lastMapTouchTs = 0;
+let _suppressMapClickUntil = 0;
+let _tooltipRafId = null;
+let _tooltipPendingEvent = null;
+let _tooltipPendingTouch = false;
+let _activeTouchTipTimer = null;
+let _globalTooltipGuardsReady = false;
+
+function isTouchTooltipBlocked() {
+  return Date.now() - _lastMapTouchTs < 550;
+}
+
+function isTouchLikeEvent(event) {
+  if (!event) return false;
+  if (event._fromLongPress) return true;
+  if (event.touches || event.changedTouches) return true;
+  if (event.pointerType === 'touch') return true;
+  if (event.sourceCapabilities && event.sourceCapabilities.firesTouchEvents) return true;
+  return false;
+}
+
+function cancelActiveTouchTooltipTimer() {
+  if (_activeTouchTipTimer) {
+    clearTimeout(_activeTouchTipTimer);
+    _activeTouchTipTimer = null;
+  }
+}
+
+function ensureGlobalMapTooltipTouchGuards() {
+  if (_globalTooltipGuardsReady || typeof document === 'undefined') return;
+  _globalTooltipGuardsReady = true;
+
+  document.addEventListener(
+    'touchstart',
+    () => {
+      _lastMapTouchTs = Date.now();
+    },
+    { capture: true, passive: true }
+  );
+
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.pointerType === 'touch') _lastMapTouchTs = Date.now();
+      const target = e.target;
+      const tip = document.getElementById('mapTooltip');
+      if (!tip || tip.classList.contains('hidden')) return;
+      if (tip.contains(target)) return;
+      if (target && typeof target.closest === 'function' && target.closest('.map-zoom-svg')) return;
+      hideMapTooltip();
+    },
+    { capture: true, passive: true }
+  );
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (window.innerWidth < 1024 || Date.now() - _lastMapTouchTs < 1200) {
+          hideMapTooltip();
+        }
+      },
+      { passive: true }
+    );
+  }
+}
+
+function configureSmoothMapZoom(svg, rootG, zoomBehavior, opts = {}) {
+  if (!svg || !rootG || !zoomBehavior) return zoomBehavior;
+  ensureGlobalMapTooltipTouchGuards();
+
+  const onTransform = typeof opts.onTransform === 'function' ? opts.onTransform : null;
+  const svgNode = svg.node ? svg.node() : null;
+  let rafId = null;
+  let pendingTransform = null;
+  let startTransform = null;
+  let panActivated = false;
+
+  const flushTransform = () => {
+    rafId = null;
+    if (!pendingTransform) return;
+    const t = pendingTransform;
+    pendingTransform = null;
+    rootG.attr('transform', t);
+  };
+
+  if (svgNode) {
+    svg.classed('map-zoom-svg', true);
+  }
+  rootG.classed('map-zoom-root', true);
+
+  zoomBehavior
+    .clickDistance(8)
+    .filter((event) => {
+      // Sağ tık ve ikincil fare düğmelerini yok say; dokunmatik/tekerlek/sol tık akıcı çalışsın
+      if (event.type === 'mousedown' || event.type === 'pointerdown') {
+        if (event.button && event.button !== 0) return false;
+      }
+      if (event.type === 'touchstart' && event.touches && event.touches.length > 0) {
+        _lastMapTouchTs = Date.now();
+        if (event.touches.length >= 2) {
+          cancelActiveTouchTooltipTimer();
+          hideMapTooltip();
+        }
+      }
+      return !event.ctrlKey || event.type === 'wheel';
+    })
+    .on('start', (event) => {
+      const t = event && event.transform;
+      startTransform = t ? { k: t.k, x: t.x, y: t.y } : null;
+      panActivated = false;
+      if (event && event.sourceEvent) {
+        if (event.sourceEvent.type === 'touchstart' || event.sourceEvent.pointerType === 'touch') {
+          _lastMapTouchTs = Date.now();
+        }
+      }
+    })
+    .on('zoom', (event) => {
+      const t = event.transform;
+      pendingTransform = t;
+      if (onTransform) onTransform(pendingTransform);
+      if (!panActivated) {
+        const moved =
+          !startTransform ||
+          Math.abs(t.x - startTransform.x) > 3 ||
+          Math.abs(t.y - startTransform.y) > 3 ||
+          Math.abs(t.k - startTransform.k) > 0.001;
+        if (moved) {
+          panActivated = true;
+          hideMapTooltip();
+          if (svgNode) svgNode.classList.add('is-map-panning');
+        }
+      }
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flushTransform);
+      }
+    })
+    .on('end', () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      flushTransform();
+      panActivated = false;
+      startTransform = null;
+      if (svgNode) svgNode.classList.remove('is-map-panning');
+    });
+
+  svg.call(zoomBehavior).on('dblclick.zoom', null);
+  return zoomBehavior;
+}
+
+function attachMapTouchLongPressTooltips(svgNode, handlers = {}) {
+  if (!svgNode || svgNode._touchLongPressBound) return;
+  svgNode._touchLongPressBound = true;
+  ensureGlobalMapTooltipTouchGuards();
+
+  let startX = 0;
+  let startY = 0;
+  let activeTarget = null;
+  let triggered = false;
+
+  const cancel = () => {
+    cancelActiveTouchTooltipTimer();
+    activeTarget = null;
+  };
+
+  svgNode.addEventListener(
+    'touchstart',
+    (e) => {
+      _lastMapTouchTs = Date.now();
+      triggered = false;
+      if (!e.touches || e.touches.length !== 1) {
+        cancel();
+        hideMapTooltip();
+        return;
+      }
+      const touch = e.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      activeTarget = e.target;
+
+      cancelActiveTouchTooltipTimer();
+      _activeTouchTipTimer = setTimeout(() => {
+        _activeTouchTipTimer = null;
+        if (!activeTarget || typeof activeTarget.closest !== 'function') return;
+        const synthEvent = {
+          clientX: startX,
+          clientY: startY,
+          pointerType: 'touch',
+          _fromLongPress: true,
+        };
+        let shown = false;
+
+        if (typeof handlers.onLongPressTarget === 'function') {
+          shown = Boolean(handlers.onLongPressTarget(synthEvent, activeTarget));
+        } else {
+          const distEl = activeTarget.closest('[data-dist-id]');
+          const provEl = activeTarget.closest('[data-prov-id]');
+          const regEl = activeTarget.closest('[data-geo-region]');
+
+          if (distEl && handlers.onDistrict) {
+            const pId = Number(distEl.getAttribute('data-prov-id') || (provEl && provEl.getAttribute('data-prov-id')));
+            const dId = distEl.getAttribute('data-dist-id');
+            if (Number.isFinite(pId) && dId) {
+              handlers.onDistrict(synthEvent, pId, dId);
+              shown = true;
+            }
+          } else if (regEl && handlers.onRegion) {
+            const rName = regEl.getAttribute('data-geo-region');
+            if (rName) {
+              handlers.onRegion(synthEvent, rName);
+              shown = true;
+            }
+          } else if (provEl && handlers.onProvince) {
+            const pId = Number(provEl.getAttribute('data-prov-id'));
+            if (Number.isFinite(pId)) {
+              handlers.onProvince(synthEvent, pId);
+              shown = true;
+            }
+          }
+        }
+
+        if (shown) {
+          triggered = true;
+          _suppressMapClickUntil = Date.now() + 500;
+        }
+      }, 280);
+    },
+    { passive: true }
+  );
+
+  svgNode.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!e.touches || e.touches.length !== 1) {
+        cancel();
+        return;
+      }
+      const touch = e.touches[0];
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+      if (dx * dx + dy * dy > 64) {
+        cancel();
+        if (triggered) {
+          hideMapTooltip();
+          triggered = false;
+        }
+      }
+    },
+    { passive: true }
+  );
+
+  svgNode.addEventListener('touchend', cancel, { passive: true });
+  svgNode.addEventListener('touchcancel', cancel, { passive: true });
+  svgNode.addEventListener(
+    'click',
+    (e) => {
+      if (Date.now() < _suppressMapClickUntil) {
+        _suppressMapClickUntil = 0;
+        e.stopPropagation();
+        e.preventDefault();
+      } else if (isTouchTooltipBlocked()) {
+        hideMapTooltip();
+      }
+    },
+    true
+  );
+}
+
+if (typeof window !== 'undefined') {
+  window.configureSmoothMapZoom = configureSmoothMapZoom;
+  window.attachMapTouchLongPressTooltips = attachMapTouchLongPressTooltips;
+  window.isTouchTooltipBlocked = isTouchTooltipBlocked;
 }
 
 function zoomMainMap(factor) {
@@ -1352,6 +1633,7 @@ function zoomMainMapToProvince(provId) {
 }
 
 function handleMainMapProvinceClick(provId) {
+  hideMapTooltip();
   const isRegMode = state.mapLevel === 'region';
   if (isRegMode) {
     const regName = PROVINCE_MAP[Number(provId)]?.region || 'Marmara';
@@ -3133,14 +3415,16 @@ function initDemoTierModalMapIfNeeded() {
     .translateExtent([
       [-80, -80],
       [1540, 720],
-    ])
-    .on('zoom', (event) => {
-      demoTierModalMapRuntime.currentTransform = event.transform;
-      rootG.attr('transform', event.transform);
-    });
+    ]);
 
-  svg.call(zoomBehavior);
-  svg.on('dblclick.zoom', null);
+  configureSmoothMapZoom(svg, rootG, zoomBehavior, {
+    onTransform: (t) => {
+      demoTierModalMapRuntime.currentTransform = t;
+    },
+  });
+  attachMapTouchLongPressTooltips(svg.node(), {
+    onDistrict: (ev, provId, distId) => showDemoTierDistrictTooltip(ev, provId, distId),
+  });
 
   demoTierModalMapRuntime.svg = svg;
   demoTierModalMapRuntime.rootG = rootG;
@@ -3650,8 +3934,7 @@ function showMapTooltip(event, provId) {
   moveMapTooltip(event);
 }
 
-function moveMapTooltip(event) {
-  const tooltipEl = document.getElementById('mapTooltip');
+function applyTooltipPosition(tooltipEl, event, touchMode) {
   if (!tooltipEl || tooltipEl.classList.contains('hidden') || !event) return;
   const src =
     (event.touches && event.touches[0]) ||
@@ -3659,7 +3942,7 @@ function moveMapTooltip(event) {
     event;
   const cx = Number.isFinite(src.clientX) ? src.clientX : 16;
   const cy = Number.isFinite(src.clientY) ? src.clientY : 16;
-  const pad = 14;
+  const pad = touchMode ? 18 : 14;
   let w = tooltipEl._cachedW;
   let h = tooltipEl._cachedH;
   if (!(w > 0 && h > 0)) {
@@ -3670,15 +3953,40 @@ function moveMapTooltip(event) {
   }
   const vw = window.innerWidth || 360;
   const vh = window.innerHeight || 640;
+  const stickyBar = vw < 1024 ? document.getElementById('mobileStickySimBar') : null;
+  const bottomSafe =
+    stickyBar && getComputedStyle(stickyBar).display !== 'none'
+      ? Math.max(8, (stickyBar.offsetHeight || 56) + 10)
+      : 8;
   const effW = Math.min(w, Math.max(120, vw - 16));
-  let x = cx + pad;
-  let y = cy + pad;
-  if (x + effW > vw - 8) x = cx - effW - pad;
-  if (y + h > vh - 8) y = cy - h - pad;
+
+  let x = touchMode ? cx - effW / 2 : cx + pad;
+  let y = touchMode ? cy - h - pad : cy + pad;
+
+  if (!touchMode && x + effW > vw - 8) x = cx - effW - pad;
+  if (touchMode && y < 8) y = cy + pad + 8;
+  else if (!touchMode && y + h > vh - bottomSafe) y = cy - h - pad;
+
   x = Math.max(8, Math.min(x, vw - effW - 8));
-  y = Math.max(8, Math.min(y, Math.max(8, vh - h - 8)));
-  tooltipEl.style.left = `${x}px`;
-  tooltipEl.style.top = `${y}px`;
+  y = Math.max(8, Math.min(y, Math.max(8, vh - bottomSafe - h)));
+  tooltipEl.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+}
+
+function moveMapTooltip(event) {
+  const tooltipEl = document.getElementById('mapTooltip');
+  if (!tooltipEl || tooltipEl.classList.contains('hidden') || !event) return;
+  if (!event._fromLongPress && isTouchTooltipBlocked()) return;
+  _tooltipPendingEvent = event;
+  _tooltipPendingTouch = isTouchLikeEvent(event);
+  if (_tooltipRafId !== null) return;
+  _tooltipRafId = requestAnimationFrame(() => {
+    _tooltipRafId = null;
+    const ev = _tooltipPendingEvent;
+    const touchMode = _tooltipPendingTouch;
+    _tooltipPendingEvent = null;
+    const el = document.getElementById('mapTooltip');
+    if (el && ev) applyTooltipPosition(el, ev, touchMode);
+  });
 }
 
 function showGeoRegionTooltip(event, regionName) {
@@ -3786,11 +4094,17 @@ function showGeoRegionTooltip(event, regionName) {
 }
 
 function hideMapTooltip() {
+  if (_tooltipRafId !== null) {
+    cancelAnimationFrame(_tooltipRafId);
+    _tooltipRafId = null;
+  }
+  _tooltipPendingEvent = null;
   const tooltipEl = document.getElementById('mapTooltip');
   if (tooltipEl) {
     tooltipEl.classList.add('hidden');
     tooltipEl._cachedW = 0;
     tooltipEl._cachedH = 0;
+    tooltipEl.style.transform = 'translate3d(-9999px, -9999px, 0)';
   }
 }
 
@@ -4090,6 +4404,7 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
   };
   if (typeof baseProv === 'function') {
     window.showMapTooltip = function (event, provId, ...rest) {
+      if (!event?._fromLongPress && isTouchTooltipBlocked()) return;
       const r = baseProv.call(this, event, provId, ...rest);
       let modified = false;
       const el = document.getElementById('mapTooltip');
@@ -4106,6 +4421,7 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
   }
   if (typeof baseDist === 'function') {
     window.showDistrictTooltip = function (event, provId, distId, ...rest) {
+      if (!event?._fromLongPress && isTouchTooltipBlocked()) return;
       const r = baseDist.call(this, event, provId, distId, ...rest);
       let modified = false;
       const el = document.getElementById('mapTooltip');
@@ -4118,6 +4434,20 @@ function showDistrictTooltip(event, provId, distId, isNational = false) {
       if (el && el.innerHTML.length !== beforeLen) modified = true;
       if (modified) refreshEnhancedPos(event);
       return r;
+    };
+  }
+  const baseGeo = window.showGeoRegionTooltip;
+  if (typeof baseGeo === 'function') {
+    window.showGeoRegionTooltip = function (event, regionName, ...rest) {
+      if (!event?._fromLongPress && isTouchTooltipBlocked()) return;
+      return baseGeo.call(this, event, regionName, ...rest);
+    };
+  }
+  const baseDemoTier = window.showDemoTierDistrictTooltip;
+  if (typeof baseDemoTier === 'function') {
+    window.showDemoTierDistrictTooltip = function (event, provId, distId, ...rest) {
+      if (!event?._fromLongPress && isTouchTooltipBlocked()) return;
+      return baseDemoTier.call(this, event, provId, distId, ...rest);
     };
   }
 })();

@@ -65,11 +65,60 @@
     },
   };
 
+  const STYLE_TEMPLATES = {
+    classic: {
+      id: 'classic',
+      label: 'Standart Rapor',
+      hint: 'Seçili içerik ve boyut düzeni',
+      slug: '',
+      defaultPreset: null,
+      forceTheme: null,
+      defaultSize: null,
+    },
+    headline: {
+      id: 'headline',
+      label: 'Haber Manşet',
+      hint: 'Lider KPI manşet kartı + ilk 6 sıra (16:9)',
+      slug: 'haber-manset',
+      defaultPreset: 'wide',
+      forceTheme: null,
+      defaultSize: { w: 1280, h: 720 },
+    },
+    tvStudio: {
+      id: 'tvStudio',
+      label: 'TV Stüdyo',
+      hint: 'Koyu yayın stüdyosu + alt haber kuşağı',
+      slug: 'tv-studyo',
+      defaultPreset: 'auto',
+      forceTheme: 'dark',
+      defaultSize: { w: 1440, h: 820 },
+    },
+    socialSquare: {
+      id: 'socialSquare',
+      label: 'Sosyal Kare 1:1',
+      hint: 'Kare sosyal medya posteri · 1080×1080',
+      slug: 'sosyal-kare-1x1',
+      defaultPreset: 'square',
+      forceTheme: null,
+      defaultSize: { w: 1080, h: 1080 },
+    },
+    story: {
+      id: 'story',
+      label: 'Hikaye 9:16',
+      hint: 'Dikey hikaye özet posteri · 1080×1920',
+      slug: 'hikaye-9x16',
+      defaultPreset: 'story',
+      forceTheme: null,
+      defaultSize: { w: 1080, h: 1920 },
+    },
+  };
+
   const exportState = {
     initialized: false,
     isOpen: false,
     isRendering: false,
     renderSeq: 0,
+    template: 'classic', // 'classic' | 'headline' | 'tvStudio' | 'socialSquare' | 'story'
     scope: 'both', // 'both' | 'parliament' | 'map'
     layout: 'side', // 'side' | 'stack' (yalnızca 'both' modunda)
     preset: 'auto', // 'auto' | 'square' | 'story' | 'wide' | 'a4_landscape' | 'a4_portrait'
@@ -121,7 +170,7 @@
     }
   }
 
-  function buildSlugFilename(ext) {
+  function buildSlugFilename(ext, opts = {}) {
     const rawTitle = (exportState.title || 'turkiye-secim-simulasyonu')
       .toLowerCase()
       .replace(/ğ/g, 'g')
@@ -133,12 +182,17 @@
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 52);
-    const scopeTag = exportState.scope === 'both' ? 'parlamento-harita' : exportState.scope === 'parliament' ? 'parlamento' : 'harita';
-    const presetCfg = DIMENSION_PRESETS[exportState.preset] || DIMENSION_PRESETS.auto;
-    const presetTag = presetCfg.slug ? `-${presetCfg.slug}` : '';
+    const scope = opts.scope || exportState.scope;
+    const tplId = opts.template || exportState.template || 'classic';
+    const presetId = opts.preset || exportState.preset || 'auto';
+    const scopeTag = scope === 'both' ? 'parlamento-harita' : scope === 'parliament' ? 'parlamento' : 'harita';
+    const tplCfg = STYLE_TEMPLATES[tplId] || STYLE_TEMPLATES.classic;
+    const tplTag = tplCfg.slug ? `-${tplCfg.slug}` : '';
+    const presetCfg = DIMENSION_PRESETS[presetId] || DIMENSION_PRESETS.auto;
+    const presetTag = (!tplTag && presetCfg.slug) ? `-${presetCfg.slug}` : '';
     const d = new Date();
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
-    return `${rawTitle || 'secim-simulasyonu'}-${scopeTag}${presetTag}-${stamp}.${ext}`;
+    return `${rawTitle || 'secim-simulasyonu'}${tplTag}-${scopeTag}${presetTag}-${stamp}.${ext}`;
   }
 
   function roundRectPath(ctx, x, y, w, h, r) {
@@ -501,10 +555,10 @@
     _snapCache.rasterByTheme.dark.map = null;
   }
 
-  function prepareFreshSnapshots(sim) {
+  function prepareFreshSnapshots(sim, opts = {}) {
     // 1. Diyagram SVG'sini her açılışta bir kez güncel tut
     const hcSvg = document.getElementById('parliamentHemicycleSvg');
-    const needHc = exportState.scope !== 'map';
+    const needHc = opts.needHc !== undefined ? Boolean(opts.needHc) : exportState.scope !== 'map';
     if (hcSvg && sim && typeof renderParliamentHemicycle === 'function') {
       if (!hcSvg.querySelector('circle.hc-seat') || (needHc && !_snapCache.hcPrepared)) {
         try {
@@ -518,7 +572,7 @@
 
     // 2. Harita SVG'si Diyagram modundayken güncellenmez; modal başına bir kez son harita modunu çizip geri al
     const mapSvg = document.getElementById('turkeyMapSvg');
-    const needMap = exportState.scope !== 'parliament';
+    const needMap = opts.needMap !== undefined ? Boolean(opts.needMap) : exportState.scope !== 'parliament';
     if (
       mapSvg &&
       sim &&
@@ -544,6 +598,29 @@
     }
 
     return { hcSvg, mapSvg };
+  }
+
+  async function getSingleAssetRaster(kind, isDark, sim) {
+    const isHc = kind === 'parliament';
+    const { hcSvg, mapSvg } = prepareFreshSnapshots(sim, {
+      needHc: isHc,
+      needMap: !isHc,
+    });
+    const svgEl = isHc ? hcSvg : mapSvg;
+    if (!svgEl) {
+      throw new Error(isHc ? 'Parlamento diyagramı bulunamadı.' : 'Harita görseli bulunamadı.');
+    }
+    const themeKey = isDark ? 'dark' : 'light';
+    const cacheKey = isHc ? 'hc' : 'map';
+    const rBucket = _snapCache.rasterByTheme[themeKey];
+    if (rBucket[cacheKey]) {
+      return { ...rBucket[cacheKey], svgEl };
+    }
+    const serialized = serializeSvgWithStyles(svgEl, { isDark, isHemicycle: isHc });
+    const img = await svgToImage(serialized.markup);
+    const res = { img, vb: serialized.vb };
+    rBucket[cacheKey] = res;
+    return { ...res, svgEl };
   }
 
   function getPalette(isDark) {
@@ -900,28 +977,716 @@
     }
   }
 
-  async function renderExportCanvas() {
-    const seq = ++exportState.renderSeq;
+  function getRankedDisplayEntities(sim, scope) {
+    const isPresView = typeof state !== 'undefined' && state.electionView === 'presidential' && scope !== 'parliament';
+    const presData = isPresView && typeof getActivePresData === 'function' ? getActivePresData() : null;
+    if (isPresView && presData && Array.isArray(presData.rankedNational) && presData.rankedNational.length > 0) {
+      return {
+        isPres: true,
+        presData,
+        items: presData.rankedNational
+          .filter((c) => Number(c.val) > 0.05)
+          .map((c) => ({
+            id: c.cand?.id || c.name,
+            name: c.cand?.name || c.name || 'Aday',
+            short: c.cand?.name || c.name || 'Aday',
+            color: safeHex(c.cand?.color || c.color, '#64748b'),
+            pct: Number(c.val || 0),
+            seats: 0,
+            isPres: true,
+          })),
+      };
+    }
+
+    let items = getParliamentEntities(sim);
+    if (!items.length && sim?.weightedNational && typeof PARTIES !== 'undefined') {
+      items = PARTIES
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          short: p.short || p.name,
+          color: safeHex(p.color, '#64748b'),
+          seats: 0,
+          pct: Number(sim.weightedNational[p.id] || 0),
+        }))
+        .filter((e) => e.pct > 0.1)
+        .sort((a, b) => b.pct - a.pct);
+    } else {
+      items = items.slice().sort((a, b) => (b.seats - a.seats) || (b.pct - a.pct));
+    }
+    return { isPres: false, presData: null, items };
+  }
+
+  function drawScopePanels(ctx, x, y, w, h, scope, layout, isTallRatio, hcResult, mapResult, coalSnap, hcSubtitle, mapText, pal, isDark) {
+    if (scope === 'both') {
+      const gap = isTallRatio ? 18 : 16;
+      if (layout === 'stack' || isTallRatio) {
+        const stackAvail = Math.max(180, h - gap);
+        const hcH = Math.round(stackAvail * 0.47);
+        const mapH = stackAvail - hcH;
+        drawPanelCard(
+          ctx, x, y, w, hcH,
+          'TBMM Parlamento Diyagramı',
+          coalSnap && coalSnap.groups?.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon Aktif` : hcSubtitle,
+          hcResult?.img, hcResult?.vb, pal, isDark
+        );
+        drawPanelCard(
+          ctx, x, y + hcH + gap, w, mapH,
+          state.electionView === 'presidential' ? 'Cumhurbaşkanlığı Seçim Haritası' : 'Türkiye Seçim Haritası',
+          mapText,
+          mapResult?.img, mapResult?.vb, pal, isDark
+        );
+      } else {
+        const leftW = Math.round((w - gap) * 0.44);
+        const rightW = w - gap - leftW;
+        drawPanelCard(
+          ctx, x, y, leftW, h,
+          'TBMM Parlamento Diyagramı',
+          coalSnap && coalSnap.groups?.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon` : hcSubtitle,
+          hcResult?.img, hcResult?.vb, pal, isDark
+        );
+        drawPanelCard(
+          ctx, x + leftW + gap, y, rightW, h,
+          state.electionView === 'presidential' ? 'Cumhurbaşkanlığı Seçim Haritası' : 'Türkiye Seçim Haritası',
+          mapText,
+          mapResult?.img, mapResult?.vb, pal, isDark
+        );
+      }
+    } else if (scope === 'parliament') {
+      drawPanelCard(
+        ctx, x, y, w, h,
+        'TBMM Parlamento Diyagramı',
+        coalSnap && coalSnap.groups?.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon Aktif` : hcSubtitle,
+        hcResult?.img, hcResult?.vb, pal, isDark
+      );
+    } else {
+      drawPanelCard(
+        ctx, x, y, w, h,
+        state.electionView === 'presidential' ? 'Cumhurbaşkanlığı Seçim Haritası' : 'Türkiye Seçim Haritası',
+        mapText,
+        mapResult?.img, mapResult?.vb, pal, isDark
+      );
+    }
+  }
+
+  function drawHeadlineTemplateCanvas(ctx, logicalW, logicalH, stateSnap) {
+    const {
+      pal, isDark, scope, layout, titleText, systemText, mapText, dateStr,
+      sim, entities, coalSnap, hcSubtitle, hcResult, mapResult, hasSummary, hasFooter, scale,
+    } = stateSnap;
+    const rankedInfo = getRankedDisplayEntities(sim, scope);
+    const items = rankedInfo.items;
+    const leader = items[0] || null;
+    const runner = items[1] || null;
+    const isPres = rankedInfo.isPres;
+
+    drawBackground(ctx, logicalW, logicalH, pal, isDark);
+
+    // Üst manşet aksan şeridi
+    const leadGrad = ctx.createLinearGradient(0, 0, logicalW, 0);
+    leadGrad.addColorStop(0, leader ? leader.color : '#4f46e5');
+    leadGrad.addColorStop(0.55, '#4f46e5');
+    leadGrad.addColorStop(1, runner ? runner.color : '#0ea5e9');
+    ctx.fillStyle = leadGrad;
+    ctx.fillRect(0, 0, logicalW, 6);
+
+    const pad = logicalW >= 1200 ? 26 : 22;
+    const gap = 14;
+    const contentW = logicalW - pad * 2;
+    const headerH = 56;
+    const topY = pad + 2;
+
+    // Sol manşet etiketi + Başlık
+    const badgeW = 108;
+    fillRoundRect(ctx, pad, topY + 4, badgeW, 24, 6, leader ? leader.color : '#4f46e5', null);
+    ctx.font = `900 10.5px ${FONT_STACK}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SEÇİM MANŞETİ', pad + badgeW / 2, topY + 16.5);
+
+    ctx.font = `900 22px ${FONT_STACK}`;
+    ctx.fillStyle = pal.textPrimary;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(truncateText(ctx, titleText, contentW - badgeW - 220), pad + badgeW + 12, topY + 16.5);
+
+    ctx.font = `600 11px ${FONT_STACK}`;
+    ctx.fillStyle = pal.textMuted;
+    const subParts = ['Türkiye Seçim Simülasyonu', systemText];
+    if (scope !== 'parliament') subParts.push(mapText);
+    ctx.fillText(truncateText(ctx, subParts.join('  ·  '), contentW - 210), pad, topY + 42);
+
+    ctx.font = `700 11px ${FONT_STACK}`;
+    const pillW = Math.max(140, ctx.measureText(dateStr).width + 22);
+    fillRoundRect(ctx, logicalW - pad - pillW, topY + 6, pillW, 26, 7, pal.cardBg, pal.cardBorder, 1);
+    ctx.fillStyle = pal.textSecondary;
+    ctx.textAlign = 'center';
+    ctx.fillText(dateStr, logicalW - pad - pillW / 2, topY + 19.5);
+
+    let curY = topY + headerH + 6;
+    const heroH = hasSummary ? 116 : 0;
+    const footerH = hasFooter ? 24 : 0;
+    const footerGap = hasFooter ? 10 : 0;
+
+    if (hasSummary) {
+      const leftCardW = Math.round(contentW * 0.37);
+      const rightCardW = contentW - leftCardW - gap;
+
+      // Sol Lider Manşet Kartı
+      fillRoundRect(ctx, pad, curY, leftCardW, heroH, 13, pal.cardBg, pal.cardBorder, 1);
+      if (leader) {
+        fillRoundRect(ctx, pad, curY, 7, heroH, 4, leader.color, null);
+        ctx.font = `800 10.5px ${FONT_STACK}`;
+        ctx.fillStyle = leader.color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(isPres ? '1. SIRA ADAY' : '1. PARTİ · TBMM LİDERİ', pad + 18, curY + 20);
+
+        ctx.font = `900 22px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.fillText(truncateText(ctx, leader.name, leftCardW - 150), pad + 18, curY + 48);
+
+        ctx.font = `900 28px ${FONT_STACK}`;
+        ctx.fillStyle = leader.color;
+        ctx.textAlign = 'right';
+        const leadStat = isPres ? `%${formatTrPct(leader.pct, 2)}` : `${leader.seats} MV`;
+        ctx.fillText(leadStat, pad + leftCardW - 16, curY + 46);
+
+        ctx.font = `700 12px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textSecondary;
+        ctx.textAlign = 'left';
+        const subMetric = isPres
+          ? (rankedInfo.presData?.isRunoff ? '2. Tur Kesinleşme Tahmini' : (leader.pct >= 50.01 ? '1. Turda %50+1 Aşıldı' : '2. Tur Eşiği: %50+1'))
+          : `Ulusal Oy: %${formatTrPct(leader.pct, 2)}  ·  ${leader.seats >= 301 ? '301 Salt Çoğunluk Sağlandı' : `301'e ${301 - leader.seats} MV`}`;
+        ctx.fillText(truncateText(ctx, subMetric, leftCardW - 34), pad + 18, curY + 76);
+
+        if (runner) {
+          const diffStr = isPres
+            ? `2. ${runner.short}: %${formatTrPct(runner.pct, 2)} (Fark +${formatTrPct(leader.pct - runner.pct, 2)} puan)`
+            : `2. ${runner.short}: ${runner.seats} MV · %${formatTrPct(runner.pct, 1)} (Fark +${leader.seats - runner.seats} MV)`;
+          ctx.font = `600 10.5px ${FONT_STACK}`;
+          ctx.fillStyle = pal.textMuted;
+          ctx.fillText(truncateText(ctx, diffStr, leftCardW - 34), pad + 18, curY + 98);
+        }
+      }
+
+      // Sağ İlk 6 Sıra & Çoğunluk Çubuğu Kartı
+      const rx = pad + leftCardW + gap;
+      fillRoundRect(ctx, rx, curY, rightCardW, heroH, 13, pal.cardBg, pal.cardBorder, 1);
+
+      const topList = items.slice(0, 6);
+      const cols = 3;
+      const cellGap = 8;
+      const cellW = Math.floor((rightCardW - 28 - cellGap * (cols - 1)) / cols);
+      const cellH = 32;
+
+      topList.forEach((ent, i) => {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const cx = rx + 14 + col * (cellW + cellGap);
+        const cy = curY + 12 + row * (cellH + 6);
+        fillRoundRect(ctx, cx, cy, cellW, cellH, 7, pal.subBg, pal.subBorder, 1);
+        ctx.fillStyle = ent.color;
+        ctx.fillRect(cx + 6, cy + 7, 4, cellH - 14);
+
+        ctx.font = `800 11px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(truncateText(ctx, `${i + 1}. ${ent.short}`, cellW - 76), cx + 15, cy + 16);
+
+        ctx.font = `800 11px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textSecondary;
+        ctx.textAlign = 'right';
+        const valStr = isPres ? `%${formatTrPct(ent.pct, 1)}` : `${ent.seats} MV`;
+        ctx.fillText(valStr, cx + cellW - 8, cy + 16);
+      });
+
+      const totalSeats = entities.reduce((acc, e) => acc + e.seats, 0) || 600;
+      const barEntities = isPres
+        ? items.slice(0, 6).map((c) => ({ seats: c.pct, color: c.color }))
+        : entities;
+      const barDenom = isPres ? Math.max(100, barEntities.reduce((a, b) => a + b.seats, 0)) : totalSeats;
+      drawStackedBar(
+        ctx,
+        rx + 14,
+        curY + heroH - 22,
+        rightCardW - 28,
+        11,
+        barEntities,
+        barDenom,
+        pal,
+        true,
+        isPres ? '%50' : '301'
+      );
+
+      curY += heroH + gap;
+    }
+
+    const bodyH = Math.max(220, logicalH - curY - footerGap - footerH - pad);
+    drawScopePanels(
+      ctx, pad, curY, contentW, bodyH,
+      scope, layout, logicalW < logicalH,
+      hcResult, mapResult, coalSnap, hcSubtitle, mapText, pal, isDark
+    );
+
+    if (hasFooter) {
+      const fy = logicalH - pad - footerH / 2;
+      ctx.font = `600 10.5px ${FONT_STACK}`;
+      ctx.fillStyle = pal.textMuted;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`Haber Manşet Özeti · ${systemText} · ${logicalW * scale}×${logicalH * scale} px`, pad, fy);
+      ctx.textAlign = 'right';
+      ctx.fillText(dateStr, logicalW - pad, fy);
+    }
+  }
+
+  function drawTvStudioTemplateCanvas(ctx, logicalW, logicalH, stateSnap) {
+    const {
+      scope, layout, titleText, systemText, mapText, dateStr,
+      sim, entities, coalSnap, hcSubtitle, hcResult, mapResult, hasSummary, hasFooter, scale,
+    } = stateSnap;
+    const isDark = true;
+    const studioPal = {
+      ...getPalette(true),
+      bgTop: '#040814',
+      bgBottom: '#0a1224',
+      cardBg: 'rgba(13, 21, 38, 0.94)',
+      cardBorder: 'rgba(56, 189, 248, 0.28)',
+      subBg: 'rgba(23, 35, 58, 0.78)',
+      subBorder: 'rgba(148, 163, 184, 0.22)',
+      divider: 'rgba(56, 189, 248, 0.18)',
+      badgeBg: 'rgba(15, 23, 42, 0.96)',
+      badgeBorder: 'rgba(56, 189, 248, 0.34)',
+      pdfBgRgb: [4, 8, 20],
+    };
+    const rankedInfo = getRankedDisplayEntities(sim, scope);
+    const items = rankedInfo.items;
+    const isPres = rankedInfo.isPres;
+
+    drawBackground(ctx, logicalW, logicalH, studioPal, true);
+
+    // 3 renkli yayın stüdyosu üst şeridi
+    const thirdW = Math.ceil(logicalW / 3);
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(0, 0, thirdW, 5);
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(thirdW, 0, thirdW, 5);
+    ctx.fillStyle = '#10b981';
+    ctx.fillRect(thirdW * 2, 0, logicalW - thirdW * 2, 5);
+
+    const pad = 26;
+    const gap = 14;
+    const contentW = logicalW - pad * 2;
+    const headerH = 66;
+    const topY = 20;
+
+    // Stüdyo rozeti
+    fillRoundRect(ctx, pad, topY + 6, 128, 30, 7, '#e11d48', null);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(pad + 16, topY + 21, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = `900 11px ${FONT_STACK}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SEÇİM STÜDYOSU', pad + 26, topY + 21.5);
+
+    ctx.font = `900 23px ${FONT_STACK}`;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(truncateText(ctx, titleText, contentW - 360), pad + 142, topY + 21);
+
+    ctx.font = `600 11.5px ${FONT_STACK}`;
+    ctx.fillStyle = '#94a3b8';
+    const metaSub = `${systemText}${scope !== 'parliament' ? `  ·  ${mapText}` : ''}`;
+    ctx.fillText(truncateText(ctx, metaSub, contentW - 260), pad, topY + 52);
+
+    // Sağ üst tarih & çözünürlük kutusu
+    ctx.font = `700 11px ${FONT_STACK}`;
+    const dW = Math.max(152, ctx.measureText(dateStr).width + 24);
+    fillRoundRect(ctx, logicalW - pad - dW, topY + 8, dW, 28, 7, studioPal.cardBg, studioPal.cardBorder, 1);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'center';
+    ctx.fillText(dateStr, logicalW - pad - dW / 2, topY + 22.5);
+
+    ctx.strokeStyle = studioPal.divider;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, topY + headerH);
+    ctx.lineTo(logicalW - pad, topY + headerH);
+    ctx.stroke();
+
+    let curY = topY + headerH + 12;
+    const stripH = hasSummary ? 78 : 0;
+    const chyronH = hasFooter ? 46 : 0;
+    const chyronGap = hasFooter ? 12 : 0;
+
+    if (hasSummary) {
+      const topCards = items.slice(0, 5);
+      const nCards = Math.max(1, topCards.length);
+      const cW = Math.floor((contentW - gap * (nCards - 1)) / nCards);
+      topCards.forEach((ent, idx) => {
+        const cx = pad + idx * (cW + gap);
+        fillRoundRect(ctx, cx, curY, cW, stripH, 11, studioPal.cardBg, hexToRgba(ent.color, 0.5), 1.2);
+        fillRoundRect(ctx, cx, curY, cW, 4, 2, ent.color, null);
+
+        ctx.font = `800 12px ${FONT_STACK}`;
+        ctx.fillStyle = '#cbd5e1';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(truncateText(ctx, `${idx + 1}. ${ent.short}`, cW - 24), cx + 12, curY + 24);
+
+        ctx.font = `900 22px ${FONT_STACK}`;
+        ctx.fillStyle = '#ffffff';
+        const mainVal = isPres ? `%${formatTrPct(ent.pct, 2)}` : `${ent.seats} MV`;
+        ctx.fillText(mainVal, cx + 12, curY + 54);
+
+        if (!isPres) {
+          ctx.font = `700 13px ${FONT_STACK}`;
+          ctx.fillStyle = ent.color;
+          ctx.textAlign = 'right';
+          ctx.fillText(`%${formatTrPct(ent.pct, 1)}`, cx + cW - 12, curY + 55);
+        }
+      });
+      curY += stripH + gap;
+    }
+
+    const bodyH = Math.max(240, logicalH - curY - chyronGap - chyronH - 18);
+    drawScopePanels(
+      ctx, pad, curY, contentW, bodyH,
+      scope, layout, logicalW < logicalH,
+      hcResult, mapResult, coalSnap, hcSubtitle, mapText, studioPal, isDark
+    );
+
+    if (hasFooter) {
+      const cy = logicalH - 18 - chyronH;
+      fillRoundRect(ctx, pad, cy, contentW, chyronH, 10, '#0f172a', 'rgba(56, 189, 248, 0.36)', 1.2);
+      fillRoundRect(ctx, pad, cy, 118, chyronH, 10, '#e11d48', null);
+      ctx.font = `900 12px ${FONT_STACK}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SONUÇ ÖZETİ', pad + 59, cy + chyronH / 2 + 0.5);
+
+      const tickerParts = items.slice(0, 5).map((e) =>
+        isPres ? `${e.short} %${formatTrPct(e.pct, 2)}` : `${e.short}: ${e.seats} MV (%${formatTrPct(e.pct, 1)})`
+      );
+      if (coalSnap && coalSnap.groups?.some((g) => g.selected?.length > 0)) {
+        const gTxt = coalSnap.groups.filter((g) => g.selected?.length > 0).map((g) => `${g.name} ${g.sumSeats} MV`).join(' · ');
+        if (gTxt) tickerParts.push(`Koalisyon: ${gTxt}`);
+      }
+      ctx.font = `700 12.5px ${FONT_STACK}`;
+      ctx.fillStyle = '#f1f5f9';
+      ctx.textAlign = 'left';
+      ctx.fillText(truncateText(ctx, tickerParts.join('   •   '), contentW - 260), pad + 134, cy + chyronH / 2 + 0.5);
+
+      ctx.font = `600 10.5px ${FONT_STACK}`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${logicalW * scale}×${logicalH * scale} px`, pad + contentW - 14, cy + chyronH / 2 + 0.5);
+    }
+  }
+
+  function drawSocialSquareTemplateCanvas(ctx, logicalW, logicalH, stateSnap) {
+    const {
+      pal, isDark, scope, titleText, systemText, mapText, dateStr,
+      sim, entities, coalSnap, hcSubtitle, hcResult, mapResult, hasSummary, hasFooter, scale,
+    } = stateSnap;
+    const rankedInfo = getRankedDisplayEntities(sim, scope);
+    const items = rankedInfo.items;
+    const isPres = rankedInfo.isPres;
+
+    drawBackground(ctx, logicalW, logicalH, pal, isDark);
+
+    const pad = 26;
+    const gap = 14;
+    const contentW = logicalW - pad * 2;
+    const headerH = 66;
+
+    fillRoundRect(ctx, pad, pad + 6, 42, 42, 10, isDark ? '#f8fafc' : '#0f172a', null);
+    ctx.font = `900 15px ${FONT_STACK}`;
+    ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TR', pad + 21, pad + 27);
+
+    ctx.font = `900 20px ${FONT_STACK}`;
+    ctx.fillStyle = pal.textPrimary;
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, titleText, contentW - 190), pad + 54, pad + 19);
+
+    ctx.font = `600 11px ${FONT_STACK}`;
+    ctx.fillStyle = pal.textMuted;
+    ctx.fillText(truncateText(ctx, `${systemText}  ·  ${mapText}`, contentW - 190), pad + 54, pad + 40);
+
+    ctx.font = `700 10.5px ${FONT_STACK}`;
+    const pillW = Math.max(122, ctx.measureText(dateStr).width + 18);
+    fillRoundRect(ctx, logicalW - pad - pillW, pad + 12, pillW, 24, 6, pal.cardBg, pal.cardBorder, 1);
+    ctx.fillStyle = pal.textSecondary;
+    ctx.textAlign = 'center';
+    ctx.fillText(dateStr, logicalW - pad - pillW / 2, pad + 24.5);
+
+    let curY = pad + headerH;
+
+    // İlk 3 lider özet kartları
+    if (hasSummary && items.length > 0) {
+      const top3 = items.slice(0, 3);
+      const cardW = Math.floor((contentW - gap * (top3.length - 1)) / top3.length);
+      const cardH = 66;
+      top3.forEach((ent, idx) => {
+        const cx = pad + idx * (cardW + gap);
+        fillRoundRect(ctx, cx, curY, cardW, cardH, 11, pal.cardBg, pal.cardBorder, 1);
+        fillRoundRect(ctx, cx, curY, 6, cardH, 4, ent.color, null);
+
+        ctx.font = `800 11.5px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(truncateText(ctx, `${idx + 1}. ${ent.short}`, cardW - 24), cx + 14, curY + 21);
+
+        ctx.font = `900 19px ${FONT_STACK}`;
+        ctx.fillStyle = ent.color;
+        ctx.fillText(isPres ? `%${formatTrPct(ent.pct, 2)}` : `${ent.seats} MV`, cx + 14, curY + 46);
+
+        if (!isPres) {
+          ctx.font = `700 11.5px ${FONT_STACK}`;
+          ctx.fillStyle = pal.textMuted;
+          ctx.textAlign = 'right';
+          ctx.fillText(`%${formatTrPct(ent.pct, 1)}`, cx + cardW - 12, curY + 46);
+        }
+      });
+      curY += cardH + gap;
+    }
+
+    const summaryStripH = hasSummary ? 106 : 0;
+    const summaryStripGap = hasSummary ? gap : 0;
+    const footerH = hasFooter ? 24 : 0;
+    const footerGap = hasFooter ? 8 : 0;
+
+    const bodyH = Math.max(260, logicalH - curY - summaryStripGap - summaryStripH - footerGap - footerH - pad);
+    drawScopePanels(
+      ctx, pad, curY, contentW, bodyH,
+      scope, 'stack', true,
+      hcResult, mapResult, coalSnap, hcSubtitle, mapText, pal, isDark
+    );
+    curY += bodyH + summaryStripGap;
+
+    if (hasSummary) {
+      drawSummaryStrip(ctx, pad, curY, contentW, summaryStripH, sim, entities, coalSnap, pal, isDark);
+      curY += summaryStripH + footerGap;
+    }
+
+    if (hasFooter) {
+      ctx.font = `600 10.5px ${FONT_STACK}`;
+      ctx.fillStyle = pal.textMuted;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`Türkiye Seçim Simülasyonu · Kare 1:1 (${logicalW * scale}×${logicalH * scale} px)`, pad, logicalH - pad - footerH / 2);
+      ctx.textAlign = 'right';
+      ctx.fillText(dateStr, logicalW - pad, logicalH - pad - footerH / 2);
+    }
+  }
+
+  function drawStoryTemplateCanvas(ctx, logicalW, logicalH, stateSnap) {
+    const {
+      pal, isDark, scope, titleText, systemText, mapText, dateStr,
+      sim, coalSnap, hcSubtitle, hcResult, mapResult, hasSummary, hasFooter, scale,
+    } = stateSnap;
+    const rankedInfo = getRankedDisplayEntities(sim, scope);
+    const items = rankedInfo.items;
+    const leader = items[0] || null;
+    const runner = items[1] || null;
+    const isPres = rankedInfo.isPres;
+
+    drawBackground(ctx, logicalW, logicalH, pal, isDark);
+
+    // Üst hikaye vurgu barı
+    const topGrad = ctx.createLinearGradient(0, 0, logicalW, 0);
+    topGrad.addColorStop(0, leader ? leader.color : '#4f46e5');
+    topGrad.addColorStop(1, runner ? runner.color : '#0ea5e9');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, logicalW, 8);
+
+    const pad = 34;
+    const gap = 18;
+    const contentW = logicalW - pad * 2;
+    let curY = 34;
+
+    // Üst hikaye başlığı
+    fillRoundRect(ctx, pad, curY, 48, 48, 12, isDark ? '#f8fafc' : '#0f172a', null);
+    ctx.font = `900 18px ${FONT_STACK}`;
+    ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TR', pad + 24, curY + 24);
+
+    ctx.font = `900 25px ${FONT_STACK}`;
+    ctx.fillStyle = pal.textPrimary;
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, titleText, contentW - 66), pad + 62, curY + 16);
+
+    ctx.font = `600 12.5px ${FONT_STACK}`;
+    ctx.fillStyle = pal.textMuted;
+    ctx.fillText(truncateText(ctx, `${systemText}  ·  ${mapText}`, contentW - 66), pad + 62, curY + 41);
+
+    curY += 66;
+
+    // 2×2 Özet KPI Kartları
+    if (hasSummary && items.length > 0) {
+      const gridW = Math.floor((contentW - gap) / 2);
+      const tileH = 92;
+      const kpiCards = [
+        leader ? {
+          kicker: isPres ? '1. SIRA ADAY' : 'TBMM LİDERİ',
+          title: leader.name,
+          value: isPres ? `%${formatTrPct(leader.pct, 2)}` : `${leader.seats} MV`,
+          sub: isPres ? 'Ulusal Oy Oranı' : `%${formatTrPct(leader.pct, 2)} Ulusal Oy`,
+          color: leader.color,
+        } : null,
+        runner ? {
+          kicker: isPres ? '2. SIRA ADAY' : '2. PARTİ',
+          title: runner.name,
+          value: isPres ? `%${formatTrPct(runner.pct, 2)}` : `${runner.seats} MV`,
+          sub: isPres
+            ? `Fark: -${formatTrPct(Math.max(0, (leader?.pct || 0) - runner.pct), 2)} puan`
+            : `%${formatTrPct(runner.pct, 2)} · Fark: -${Math.max(0, (leader?.seats || 0) - runner.seats)} MV`,
+          color: runner.color,
+        } : null,
+      ].filter(Boolean);
+
+      kpiCards.forEach((kc, idx) => {
+        const kx = pad + idx * (gridW + gap);
+        fillRoundRect(ctx, kx, curY, gridW, tileH, 13, pal.cardBg, pal.cardBorder, 1);
+        fillRoundRect(ctx, kx, curY, 6, tileH, 4, kc.color, null);
+
+        ctx.font = `800 10.5px ${FONT_STACK}`;
+        ctx.fillStyle = kc.color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(kc.kicker, kx + 16, curY + 18);
+
+        ctx.font = `800 17px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.fillText(truncateText(ctx, kc.title, gridW - 135), kx + 16, curY + 46);
+
+        ctx.font = `900 22px ${FONT_STACK}`;
+        ctx.fillStyle = kc.color;
+        ctx.textAlign = 'right';
+        ctx.fillText(kc.value, kx + gridW - 14, curY + 46);
+
+        ctx.font = `600 11px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textMuted;
+        ctx.textAlign = 'left';
+        ctx.fillText(truncateText(ctx, kc.sub, gridW - 28), kx + 16, curY + 72);
+      });
+      curY += tileH + gap;
+    }
+
+    const listCardH = hasSummary ? 268 : 0;
+    const listGap = hasSummary ? gap : 0;
+    const footerH = hasFooter ? 28 : 0;
+    const footerGap = hasFooter ? 12 : 0;
+
+    const bodyH = Math.max(420, logicalH - curY - listGap - listCardH - footerGap - footerH - pad);
+    drawScopePanels(
+      ctx, pad, curY, contentW, bodyH,
+      scope, 'stack', true,
+      hcResult, mapResult, coalSnap, hcSubtitle, mapText, pal, isDark
+    );
+    curY += bodyH + listGap;
+
+    // Sıralı Parti / Aday Kartı
+    if (hasSummary) {
+      fillRoundRect(ctx, pad, curY, contentW, listCardH, 14, pal.cardBg, pal.cardBorder, 1);
+      ctx.font = `800 13px ${FONT_STACK}`;
+      ctx.fillStyle = pal.textPrimary;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isPres ? 'Aday Sıralaması & Oy Oranları' : 'TBMM Sandalye & Oy Sıralaması (İlk 8)', pad + 18, curY + 22);
+
+      const shown = items.slice(0, 8);
+      const colW = Math.floor((contentW - 36 - 14) / 2);
+      const rowH = 44;
+      shown.forEach((ent, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const rx = pad + 18 + col * (colW + 14);
+        const ry = curY + 42 + row * (rowH + 8);
+        fillRoundRect(ctx, rx, ry, colW, rowH, 9, pal.subBg, pal.subBorder, 1);
+
+        ctx.fillStyle = ent.color;
+        ctx.beginPath();
+        ctx.arc(rx + 14, ry + rowH / 2, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = `800 12.5px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.textAlign = 'left';
+        ctx.fillText(truncateText(ctx, `${idx + 1}. ${ent.short}`, colW - 135), rx + 26, ry + rowH / 2);
+
+        ctx.font = `900 13px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.textAlign = 'right';
+        const valStr = isPres ? `%${formatTrPct(ent.pct, 2)}` : `${ent.seats} MV · %${formatTrPct(ent.pct, 1)}`;
+        ctx.fillText(valStr, rx + colW - 12, ry + rowH / 2);
+      });
+      curY += listCardH + footerGap;
+    }
+
+    if (hasFooter) {
+      ctx.font = `600 11px ${FONT_STACK}`;
+      ctx.fillStyle = pal.textMuted;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`Türkiye Seçim Simülasyonu · Hikaye 9:16 (${logicalW * scale}×${logicalH * scale} px)`, pad, logicalH - pad - footerH / 2);
+      ctx.textAlign = 'right';
+      ctx.fillText(dateStr, logicalW - pad, logicalH - pad - footerH / 2);
+    }
+  }
+
+  async function renderExportCanvas(opts = {}) {
+    const seq = opts.skipPreviewUpdate ? exportState.renderSeq : ++exportState.renderSeq;
     const sim = typeof state !== 'undefined' ? state.sim : null;
     if (!sim) {
       throw new Error('Önce simülasyonu çalıştırın.');
     }
 
-    exportState.isRendering = true;
-    const statusEl = document.getElementById('exportPreviewStatus');
-    if (statusEl) statusEl.textContent = 'Önizleme hazırlanıyor...';
-
-    const { hcSvg, mapSvg } = prepareFreshSnapshots(sim);
-    const isDark = exportState.theme === 'dark';
+    const templateId = opts.templateOverride || exportState.template || 'classic';
+    const tplCfg = STYLE_TEMPLATES[templateId] || STYLE_TEMPLATES.classic;
+    const scope = opts.scopeOverride || exportState.scope;
+    const layout = opts.layoutOverride || exportState.layout;
+    const presetId = opts.presetOverride || exportState.preset;
+    const scale = opts.scaleOverride !== undefined ? (opts.scaleOverride === 1 ? 1 : 2) : (exportState.scale === 1 ? 1 : 2);
+    const themeVal = opts.themeOverride || tplCfg.forceTheme || exportState.theme;
+    const isDark = themeVal === 'dark';
     const pal = getPalette(isDark);
-    const scope = exportState.scope;
-    const layout = exportState.layout;
-    const presetCfg = DIMENSION_PRESETS[exportState.preset] || DIMENSION_PRESETS.auto;
+
+    if (!opts.skipPreviewUpdate) {
+      exportState.isRendering = true;
+      const statusEl = document.getElementById('exportPreviewStatus');
+      if (statusEl) statusEl.textContent = 'Önizleme hazırlanıyor...';
+      const metaPngEl = document.getElementById('exportMetaPngSize');
+      const metaPdfEl = document.getElementById('exportMetaPdfSize');
+      if (metaPngEl) metaPngEl.textContent = '...';
+      if (metaPdfEl) metaPdfEl.textContent = '...';
+    }
+
+    const { hcSvg, mapSvg } = prepareFreshSnapshots(sim, {
+      needHc: scope !== 'map',
+      needMap: scope !== 'parliament',
+    });
+
+    const presetCfg = DIMENSION_PRESETS[presetId] || DIMENSION_PRESETS.auto;
     const isFixedPreset = Number.isFinite(presetCfg.w) && Number.isFinite(presetCfg.h);
 
-    // Boyut ve boşluk belirleme (mantıksal piksel -> scale ile çarpılır)
-    const hasSummary = exportState.showSummary;
-    const hasFooter = exportState.showFooter;
+    let logicalW = 1440;
+    let logicalH = 820;
+    let bodyH = 480;
+
+    const hasSummary = opts.showSummaryOverride !== undefined ? Boolean(opts.showSummaryOverride) : exportState.showSummary;
+    const hasFooter = opts.showFooterOverride !== undefined ? Boolean(opts.showFooterOverride) : exportState.showFooter;
     const isPresMapOnly = scope === 'map' && state.electionView === 'presidential';
     const isCompactH = isFixedPreset && presetCfg.h <= 760;
     const isTall = isFixedPreset && presetCfg.h >= 1600;
@@ -936,11 +1701,15 @@
       : 0;
     const summaryGap = hasSummary ? gap : 0;
 
-    let logicalW = 1440;
-    let logicalH = 820;
-    let bodyH = 480;
-
-    if (isFixedPreset) {
+    if (templateId !== 'classic') {
+      if (isFixedPreset) {
+        logicalW = presetCfg.w;
+        logicalH = presetCfg.h;
+      } else if (tplCfg.defaultSize) {
+        logicalW = tplCfg.defaultSize.w;
+        logicalH = tplCfg.defaultSize.h;
+      }
+    } else if (isFixedPreset) {
       logicalW = presetCfg.w;
       logicalH = presetCfg.h;
       bodyH = Math.max(
@@ -1003,151 +1772,166 @@
 
     if (tasks.length > 0) {
       await Promise.all(tasks);
-      if (seq !== exportState.renderSeq) return null;
+      if (!opts.skipPreviewUpdate && seq !== exportState.renderSeq) return null;
     }
 
-    const scale = exportState.scale === 1 ? 1 : 2;
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(logicalW * scale);
     canvas.height = Math.round(logicalH * scale);
     const ctx = canvas.getContext('2d');
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
-    drawBackground(ctx, logicalW, logicalH, pal, isDark);
-
-    // Başlık alanı
-    const contentW = logicalW - pad * 2;
     const titleText = (exportState.title || getDefaultTitle()).trim() || getDefaultTitle();
     const systemText = getActiveSystemLabel();
     const mapText = getMapModeLabel();
-
     const dateStr = formatTrDate(new Date());
-    ctx.font = `700 ${isCompactH ? 10.5 : 11.5}px ${FONT_STACK}`;
-    const pillW = Math.max(142, ctx.measureText(dateStr).width + 24);
-    const badgeSize = isCompactH ? 38 : isTall ? 48 : 44;
-    const badgeY = pad + Math.round((headerH - 8 - badgeSize) / 2);
-    const titleX = pad + badgeSize + 14;
-    const maxTitleW = Math.max(160, contentW - badgeSize - 14 - pillW - 18);
-
-    // Sol üst TR rozeti
-    fillRoundRect(ctx, pad, badgeY, badgeSize, badgeSize, 11, isDark ? '#f8fafc' : '#0f172a', null);
-    ctx.font = `900 ${isCompactH ? 14 : isTall ? 18 : 16}px ${FONT_STACK}`;
-    ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('TR', pad + badgeSize / 2, badgeY + badgeSize / 2 + 1);
-
-    const titleSize = isCompactH ? 20 : isTall ? 26 : logicalW < 1040 ? 21 : 24;
-    ctx.font = `900 ${titleSize}px ${FONT_STACK}`;
-    ctx.fillStyle = pal.textPrimary;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(truncateText(ctx, titleText, maxTitleW), titleX, badgeY + Math.round(badgeSize * 0.52));
-
-    ctx.font = `600 ${isCompactH ? 11.5 : 12.5}px ${FONT_STACK}`;
-    ctx.fillStyle = pal.textMuted;
-    const subParts = ['Türkiye Seçim Simülasyonu', systemText];
-    if (scope !== 'parliament') subParts.push(mapText);
-    ctx.fillText(truncateText(ctx, subParts.join('  ·  '), maxTitleW), titleX, badgeY + badgeSize - 3);
-
-    // Sağ üst tarih rozeti
-    const pillH = isCompactH ? 26 : 30;
-    const pillY = pad + Math.round((headerH - 8 - pillH) / 2);
-    fillRoundRect(ctx, logicalW - pad - pillW, pillY, pillW, pillH, 8, pal.cardBg, pal.cardBorder, 1);
-    ctx.font = `700 ${isCompactH ? 10.5 : 11.5}px ${FONT_STACK}`;
-    ctx.fillStyle = pal.textSecondary;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(dateStr, logicalW - pad - pillW / 2, pillY + pillH / 2 + 0.5);
-
-    // Başlık altı ince çizgi
-    const headerBottom = pad + headerH - 8;
-    ctx.strokeStyle = pal.divider;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pad, headerBottom);
-    ctx.lineTo(logicalW - pad, headerBottom);
-    ctx.stroke();
-
-    // Ana görsel paneller
-    let curY = pad + headerH + gap;
     const coalSnap = getCoalitionSnapshot(sim);
     const entities = getParliamentEntities(sim);
-
     const hcSubtitle = state.parliamentDiagramMode === 'alliance' && sim.allianceStats?.length
       ? 'İttifak Bazlı · 600 MV'
       : 'Parti Bazlı · 600 MV';
 
-    if (scope === 'both') {
-      if (layout === 'stack') {
-        const stackAvail = Math.max(200, bodyH - gap);
-        const hcRatio = isFixedPreset ? 0.48 : (390 / 870);
-        const hcH = Math.round(stackAvail * hcRatio);
-        const mapH = stackAvail - hcH;
+    const stateSnap = {
+      pal, isDark, scope, layout, titleText, systemText, mapText, dateStr,
+      sim, entities, coalSnap, hcSubtitle, hcResult, mapResult, hasSummary, hasFooter, scale,
+    };
+
+    if (templateId === 'headline') {
+      drawHeadlineTemplateCanvas(ctx, logicalW, logicalH, stateSnap);
+    } else if (templateId === 'tvStudio') {
+      drawTvStudioTemplateCanvas(ctx, logicalW, logicalH, stateSnap);
+    } else if (templateId === 'socialSquare') {
+      drawSocialSquareTemplateCanvas(ctx, logicalW, logicalH, stateSnap);
+    } else if (templateId === 'story') {
+      drawStoryTemplateCanvas(ctx, logicalW, logicalH, stateSnap);
+    } else {
+      drawBackground(ctx, logicalW, logicalH, pal, isDark);
+
+      const contentW = logicalW - pad * 2;
+      ctx.font = `700 ${isCompactH ? 10.5 : 11.5}px ${FONT_STACK}`;
+      const pillW = Math.max(142, ctx.measureText(dateStr).width + 24);
+      const badgeSize = isCompactH ? 38 : isTall ? 48 : 44;
+      const badgeY = pad + Math.round((headerH - 8 - badgeSize) / 2);
+      const titleX = pad + badgeSize + 14;
+      const maxTitleW = Math.max(160, contentW - badgeSize - 14 - pillW - 18);
+
+      // Sol üst TR rozeti
+      fillRoundRect(ctx, pad, badgeY, badgeSize, badgeSize, 11, isDark ? '#f8fafc' : '#0f172a', null);
+      ctx.font = `900 ${isCompactH ? 14 : isTall ? 18 : 16}px ${FONT_STACK}`;
+      ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('TR', pad + badgeSize / 2, badgeY + badgeSize / 2 + 1);
+
+      const titleSize = isCompactH ? 20 : isTall ? 26 : logicalW < 1040 ? 21 : 24;
+      ctx.font = `900 ${titleSize}px ${FONT_STACK}`;
+      ctx.fillStyle = pal.textPrimary;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(truncateText(ctx, titleText, maxTitleW), titleX, badgeY + Math.round(badgeSize * 0.52));
+
+      ctx.font = `600 ${isCompactH ? 11.5 : 12.5}px ${FONT_STACK}`;
+      ctx.fillStyle = pal.textMuted;
+      const subParts = ['Türkiye Seçim Simülasyonu', systemText];
+      if (scope !== 'parliament') subParts.push(mapText);
+      ctx.fillText(truncateText(ctx, subParts.join('  ·  '), maxTitleW), titleX, badgeY + badgeSize - 3);
+
+      // Sağ üst tarih rozeti
+      const pillH = isCompactH ? 26 : 30;
+      const pillY = pad + Math.round((headerH - 8 - pillH) / 2);
+      fillRoundRect(ctx, logicalW - pad - pillW, pillY, pillW, pillH, 8, pal.cardBg, pal.cardBorder, 1);
+      ctx.font = `700 ${isCompactH ? 10.5 : 11.5}px ${FONT_STACK}`;
+      ctx.fillStyle = pal.textSecondary;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(dateStr, logicalW - pad - pillW / 2, pillY + pillH / 2 + 0.5);
+
+      // Başlık altı ince çizgi
+      const headerBottom = pad + headerH - 8;
+      ctx.strokeStyle = pal.divider;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pad, headerBottom);
+      ctx.lineTo(logicalW - pad, headerBottom);
+      ctx.stroke();
+
+      // Ana görsel paneller
+      let curY = pad + headerH + gap;
+      if (scope === 'both') {
+        if (layout === 'stack') {
+          const stackAvail = Math.max(200, bodyH - gap);
+          const hcRatio = isFixedPreset ? 0.48 : (390 / 870);
+          const hcH = Math.round(stackAvail * hcRatio);
+          const mapH = stackAvail - hcH;
+          drawPanelCard(
+            ctx, pad, curY, contentW, hcH,
+            'TBMM Parlamento Diyagramı',
+            coalSnap && coalSnap.groups.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon Aktif` : hcSubtitle,
+            hcResult?.img, hcResult?.vb, pal, isDark
+          );
+          curY += hcH + gap;
+          drawPanelCard(
+            ctx, pad, curY, contentW, mapH,
+            'Türkiye Seçim Haritası',
+            mapText,
+            mapResult?.img, mapResult?.vb, pal, isDark
+          );
+          curY += mapH + gap;
+        } else {
+          const leftW = Math.round((contentW - gap) * 0.44);
+          const rightW = contentW - gap - leftW;
+          drawPanelCard(
+            ctx, pad, curY, leftW, bodyH,
+            'TBMM Parlamento Diyagramı',
+            coalSnap && coalSnap.groups.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon` : hcSubtitle,
+            hcResult?.img, hcResult?.vb, pal, isDark
+          );
+          drawPanelCard(
+            ctx, pad + leftW + gap, curY, rightW, bodyH,
+            'Türkiye Seçim Haritası',
+            mapText,
+            mapResult?.img, mapResult?.vb, pal, isDark
+          );
+          curY += bodyH + gap;
+        }
+      } else if (scope === 'parliament') {
         drawPanelCard(
-          ctx, pad, curY, contentW, hcH,
+          ctx, pad, curY, contentW, bodyH,
           'TBMM Parlamento Diyagramı',
           coalSnap && coalSnap.groups.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon Aktif` : hcSubtitle,
           hcResult?.img, hcResult?.vb, pal, isDark
         );
-        curY += hcH + gap;
-        drawPanelCard(
-          ctx, pad, curY, contentW, mapH,
-          'Türkiye Seçim Haritası',
-          mapText,
-          mapResult?.img, mapResult?.vb, pal, isDark
-        );
-        curY += mapH + gap;
+        curY += bodyH + gap;
       } else {
-        const leftW = Math.round((contentW - gap) * 0.44);
-        const rightW = contentW - gap - leftW;
         drawPanelCard(
-          ctx, pad, curY, leftW, bodyH,
-          'TBMM Parlamento Diyagramı',
-          coalSnap && coalSnap.groups.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon` : hcSubtitle,
-          hcResult?.img, hcResult?.vb, pal, isDark
-        );
-        drawPanelCard(
-          ctx, pad + leftW + gap, curY, rightW, bodyH,
-          'Türkiye Seçim Haritası',
+          ctx, pad, curY, contentW, bodyH,
+          state.electionView === 'presidential' ? 'Cumhurbaşkanlığı Seçim Haritası' : 'Türkiye Seçim Haritası',
           mapText,
           mapResult?.img, mapResult?.vb, pal, isDark
         );
         curY += bodyH + gap;
       }
-    } else if (scope === 'parliament') {
-      drawPanelCard(
-        ctx, pad, curY, contentW, bodyH,
-        'TBMM Parlamento Diyagramı',
-        coalSnap && coalSnap.groups.some((g) => g.selected?.length > 0) ? `${hcSubtitle} · Koalisyon Aktif` : hcSubtitle,
-        hcResult?.img, hcResult?.vb, pal, isDark
-      );
-      curY += bodyH + gap;
-    } else {
-      drawPanelCard(
-        ctx, pad, curY, contentW, bodyH,
-        state.electionView === 'presidential' ? 'Cumhurbaşkanlığı Seçim Haritası' : 'Türkiye Seçim Haritası',
-        mapText,
-        mapResult?.img, mapResult?.vb, pal, isDark
-      );
-      curY += bodyH + gap;
+
+      // Özet şeridi
+      if (hasSummary) {
+        drawSummaryStrip(ctx, pad, curY, contentW, summaryH, sim, entities, coalSnap, pal, isDark);
+        curY += summaryH + footerGap;
+      }
+
+      // Alt bilgi
+      if (hasFooter) {
+        ctx.font = `600 10.5px ${FONT_STACK}`;
+        ctx.fillStyle = pal.textMuted;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`Kaynak: Türkiye Seçim Simülasyonu · ${systemText} · ${canvas.width}×${canvas.height} px`, pad, curY + footerH / 2);
+        ctx.textAlign = 'right';
+        ctx.fillText(presetCfg.id !== 'auto' ? `${presetCfg.label} · ${dateStr}` : dateStr, logicalW - pad, curY + footerH / 2);
+      }
     }
 
-    // Özet şeridi
-    if (hasSummary) {
-      drawSummaryStrip(ctx, pad, curY, contentW, summaryH, sim, entities, coalSnap, pal, isDark);
-      curY += summaryH + footerGap;
-    }
-
-    // Alt bilgi
-    if (hasFooter) {
-      ctx.font = `600 10.5px ${FONT_STACK}`;
-      ctx.fillStyle = pal.textMuted;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`Kaynak: Türkiye Seçim Simülasyonu · ${systemText} · ${canvas.width}×${canvas.height} px`, pad, curY + footerH / 2);
-      ctx.textAlign = 'right';
-      ctx.fillText(presetCfg.id !== 'auto' ? `${presetCfg.label} · ${dateStr}` : dateStr, logicalW - pad, curY + footerH / 2);
+    if (opts.skipPreviewUpdate) {
+      return canvas;
     }
 
     exportState.lastCanvas = canvas;
@@ -1158,6 +1942,7 @@
       logicalH,
       landscape: logicalW >= logicalH,
       preset: presetCfg.id,
+      template: tplCfg.id,
       pdfBgRgb: pal.pdfBgRgb,
     };
 
@@ -1171,14 +1956,63 @@
       pCtx.drawImage(canvas, 0, 0);
     }
 
+    const metaDimsEl = document.getElementById('exportMetaDims');
+    const statusEl = document.getElementById('exportPreviewStatus');
+    if (metaDimsEl) {
+      const orientLbl = exportState.lastMeta.landscape ? 'Yatay' : 'Dikey';
+      metaDimsEl.textContent = `${canvas.width} × ${canvas.height} px (${scale}x · ${orientLbl})`;
+    }
     if (statusEl) {
       const ratioLabel = exportState.lastMeta.preset === 'auto'
         ? (exportState.lastMeta.landscape ? 'Yatay' : 'Dikey')
         : presetCfg.label;
-      statusEl.textContent = `Hazır · ${ratioLabel} · ${canvas.width}×${canvas.height} px`;
+      const tplLabel = tplCfg.id !== 'classic' ? `${tplCfg.label} · ` : '';
+      statusEl.textContent = `Hazır · ${tplLabel}${ratioLabel} · ${canvas.width}×${canvas.height} px`;
     }
+    scheduleExportSizeEstimate(canvas, exportState.lastMeta, seq);
     exportState.isRendering = false;
     return canvas;
+  }
+
+  function formatExportFileSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '—';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) {
+      const kb = n / 1024;
+      return `${(kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace('.', ','))} KB`;
+    }
+    return `${(n / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+  }
+
+  function scheduleExportSizeEstimate(canvas, meta, seq) {
+    if (!canvas || typeof canvas.toBlob !== 'function') return;
+    const metaPngEl = document.getElementById('exportMetaPngSize');
+    const metaPdfEl = document.getElementById('exportMetaPdfSize');
+    if (!metaPngEl && !metaPdfEl) return;
+
+    const pdfPageLabel = meta && meta.landscape ? 'A4 Yatay' : 'A4 Dikey';
+    // İlk boyamanın bloklanmaması için bir sonraki karede asenkron hesapla
+    setTimeout(() => {
+      if (seq !== exportState.renderSeq) return;
+
+      canvas.toBlob((pngBlob) => {
+        if (seq !== exportState.renderSeq) return;
+        const el = document.getElementById('exportMetaPngSize');
+        if (el) el.textContent = pngBlob ? formatExportFileSize(pngBlob.size) : '—';
+      }, 'image/png');
+
+      canvas.toBlob((jpgBlob) => {
+        if (seq !== exportState.renderSeq) return;
+        const el = document.getElementById('exportMetaPdfSize');
+        // PDF 1.4 sarmalayıcı başlık/xref/content stream yaklaşık 620 bayt ekler
+        if (el) {
+          el.textContent = jpgBlob
+            ? `~${formatExportFileSize(jpgBlob.size + 620)} (${pdfPageLabel})`
+            : '—';
+        }
+      }, 'image/jpeg', 0.94);
+    }, 0);
   }
 
   function triggerDownloadBlob(blob, filename) {
@@ -1303,6 +2137,20 @@
   }
 
   function syncModalButtonsUI() {
+    document.querySelectorAll('[data-export-template]').forEach((btn) => {
+      const active = btn.getAttribute('data-export-template') === exportState.template;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.className = active
+        ? 'export-template-btn px-2.5 py-1 rounded-md font-bold bg-indigo-600 text-white shadow-xs transition cursor-pointer'
+        : 'export-template-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer';
+    });
+
+    const tplHintEl = document.getElementById('exportTemplateHint');
+    if (tplHintEl) {
+      const tplCfg = STYLE_TEMPLATES[exportState.template] || STYLE_TEMPLATES.classic;
+      tplHintEl.textContent = tplCfg.hint || '';
+    }
+
     document.querySelectorAll('[data-export-scope]').forEach((btn) => {
       const active = btn.getAttribute('data-export-scope') === exportState.scope;
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -1395,20 +2243,263 @@
     }
   }
 
+  async function writePngCanvasToClipboard(canvasPromise) {
+    if (typeof window !== 'undefined' && typeof window.focus === 'function') {
+      try { window.focus(); } catch {}
+    }
+    const canClipboard = typeof navigator !== 'undefined'
+      && navigator.clipboard
+      && typeof navigator.clipboard.write === 'function'
+      && typeof ClipboardItem !== 'undefined';
+    if (!canClipboard) return { copied: false, canvas: await canvasPromise };
+
+    let resolvedCanvas = null;
+    const getCanvas = async () => {
+      if (!resolvedCanvas) resolvedCanvas = await canvasPromise;
+      return resolvedCanvas;
+    };
+
+    try {
+      const lazyItem = new ClipboardItem({
+        'image/png': getCanvas().then((c) => new Promise((resolve, reject) => {
+          if (!c) {
+            reject(new Error('Görsel oluşturulamadı.'));
+            return;
+          }
+          c.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Görsel verisi oluşturulamadı.'))), 'image/png');
+        })),
+      });
+      await navigator.clipboard.write([lazyItem]);
+      return { copied: true, canvas: await getCanvas() };
+    } catch (firstErr) {
+      if (firstErr?.name !== 'NotAllowedError') {
+        try {
+          const canvas = await getCanvas();
+          if (canvas) {
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+            if (blob) {
+              if (typeof window.focus === 'function') {
+                try { window.focus(); } catch {}
+              }
+              await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+              return { copied: true, canvas };
+            }
+          }
+        } catch {
+          // pano fallback'e düş
+        }
+      }
+      return { copied: false, canvas: await getCanvas() };
+    }
+  }
+
   async function copyPngToClipboard() {
     try {
-      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
-        if (typeof showToast === 'function') showToast('Tarayıcı panoya görsel kopyalamayı desteklemiyor; PNG İndir kullanabilirsiniz.');
+      const { copied, canvas } = await writePngCanvasToClipboard(renderExportCanvas());
+      if (!canvas) return;
+      if (copied) {
+        if (typeof showToast === 'function') showToast('Görsel panoya kopyalandı.');
         return;
       }
-      const canvas = await renderExportCanvas();
-      if (!canvas) return;
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('Görsel verisi oluşturulamadı.');
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      if (typeof showToast === 'function') showToast('Görsel panoya kopyalandı.');
+      const fn = buildSlugFilename('png');
+      triggerDownloadBlob(blob, fn);
+      if (typeof showToast === 'function') showToast('Pano izni veya odak bulunamadığı için PNG indirildi.');
     } catch (err) {
-      if (typeof showToast === 'function') showToast('Panoya kopyalama izin vermedi; PNG İndir seçeneğini kullanabilirsiniz.');
+      if (typeof showToast === 'function') showToast('Görsel kopyalanamadı; PNG İndir seçeneğini kullanabilirsiniz.');
+    }
+  }
+
+  function buildQuickSlugFilename(kind, ext) {
+    const rawTitle = (exportState.title || 'turkiye-secim-simulasyonu')
+      .toLowerCase()
+      .replace(/ğ/g, 'g')
+      .replace(/ü/g, 'u')
+      .replace(/ş/g, 's')
+      .replace(/ı/g, 'i')
+      .replace(/ö/g, 'o')
+      .replace(/ç/g, 'c')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 52);
+    const kindTag = kind === 'parliament' ? 'parlamento' : 'harita';
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+    return `${rawTitle || 'secim-simulasyonu'}-${kindTag}-${stamp}.${ext}`;
+  }
+
+  const _quickBtnTimers = new WeakMap();
+  function flashQuickExportButton(btnEl, tempText) {
+    if (!btnEl) return;
+    const lbl = btnEl.querySelector('.export-quick-label') || btnEl;
+    if (!btnEl.dataset.origQuickLabel) {
+      btnEl.dataset.origQuickLabel = lbl.textContent || '';
+    }
+    const prevTimer = _quickBtnTimers.get(btnEl);
+    if (prevTimer) clearTimeout(prevTimer);
+    lbl.textContent = tempText;
+    const t = setTimeout(() => {
+      lbl.textContent = btnEl.dataset.origQuickLabel || '';
+      _quickBtnTimers.delete(btnEl);
+    }, 1600);
+    _quickBtnTimers.set(btnEl, t);
+  }
+
+  function setExportStatusNote(text) {
+    const statusEl = document.getElementById('exportPreviewStatus');
+    if (statusEl) statusEl.textContent = text;
+  }
+
+  async function renderQuickSingleCanvas(kind) {
+    const sim = typeof state !== 'undefined' ? state.sim : null;
+    if (!sim) throw new Error('Önce simülasyonu çalıştırın.');
+    const isDark = exportState.theme === 'dark';
+    const scale = exportState.scale === 1 ? 1 : 2;
+    const isHc = kind === 'parliament';
+    const { img, vb } = await getSingleAssetRaster(kind, isDark, sim);
+    if (!img || !vb || vb.w <= 0 || vb.h <= 0) {
+      throw new Error(isHc ? 'Parlamento diyagramı çizilemedi.' : 'Harita görseli çizilemedi.');
+    }
+
+    const pad = isHc ? 34 : 26;
+    const targetLogicalW = isHc ? 1200 : 1440;
+    const innerW = targetLogicalW - pad * 2;
+    const innerH = Math.max(120, Math.round(innerW * (vb.h / vb.w)));
+    const logicalH = innerH + pad * 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(targetLogicalW * scale);
+    canvas.height = Math.round(logicalH * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+    ctx.fillStyle = isDark ? '#0b1222' : '#ffffff';
+    ctx.fillRect(0, 0, targetLogicalW, logicalH);
+    ctx.drawImage(img, pad, pad, innerW, innerH);
+    return canvas;
+  }
+
+  async function quickCopySingle(kind, btnEl) {
+    const label = kind === 'parliament' ? 'Parlamento diyagramı' : 'Harita';
+    if (btnEl?.dataset?.exportCopying === '1') return;
+    if (btnEl) {
+      btnEl.dataset.exportCopying = '1';
+      btnEl.setAttribute('aria-busy', 'true');
+    }
+    try {
+      const { copied, canvas } = await writePngCanvasToClipboard(renderQuickSingleCanvas(kind));
+      if (!canvas) throw new Error('Görsel oluşturulamadı.');
+      if (copied) {
+        const msg = `${label} panoya kopyalandı (${canvas.width}×${canvas.height} px).`;
+        setExportStatusNote(msg);
+        flashQuickExportButton(btnEl, 'Kopyalandı ✓');
+        if (typeof showToast === 'function') showToast(msg);
+      } else {
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('PNG dosyası oluşturulamadı.');
+        const fn = buildQuickSlugFilename(kind, 'png');
+        triggerDownloadBlob(blob, fn);
+        const msg = `Pano odak/izni olmadığından ${label} PNG indirildi (${canvas.width}×${canvas.height} px).`;
+        setExportStatusNote(msg);
+        flashQuickExportButton(btnEl, 'İndirildi ✓');
+        if (typeof showToast === 'function') showToast(msg);
+      }
+    } catch (err) {
+      const msg = 'Panoya kopyalama izin vermedi; PNG İndir seçeneğini kullanabilirsiniz.';
+      setExportStatusNote(msg);
+      if (typeof showToast === 'function') showToast(msg);
+    } finally {
+      if (btnEl) {
+        delete btnEl.dataset.exportCopying;
+        btnEl.removeAttribute('aria-busy');
+      }
+    }
+  }
+
+  async function quickDownloadSinglePng(kind, btnEl) {
+    const label = kind === 'parliament' ? 'Parlamento diyagramı' : 'Harita';
+    try {
+      if (btnEl) btnEl.disabled = true;
+      const canvas = await renderQuickSingleCanvas(kind);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('PNG dosyası oluşturulamadı.');
+      const fn = buildQuickSlugFilename(kind, 'png');
+      triggerDownloadBlob(blob, fn);
+      const msg = `${label} PNG indirildi (${canvas.width}×${canvas.height} px).`;
+      setExportStatusNote(msg);
+      flashQuickExportButton(btnEl, 'İndirildi ✓');
+      if (typeof showToast === 'function') showToast(`${label} PNG indirildi: ${fn}`);
+    } catch (err) {
+      const msg = `PNG dışa aktarma hatası: ${err?.message || err}`;
+      setExportStatusNote(msg);
+      if (typeof showToast === 'function') showToast(msg);
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  function quickDownloadSingleSvg(kind, btnEl) {
+    const label = kind === 'parliament' ? 'Parlamento diyagramı' : 'Harita';
+    try {
+      const sim = typeof state !== 'undefined' ? state.sim : null;
+      if (!sim) throw new Error('Önce simülasyonu çalıştırın.');
+      const isHc = kind === 'parliament';
+      const isDark = exportState.theme === 'dark';
+      const { hcSvg, mapSvg } = prepareFreshSnapshots(sim, {
+        needHc: isHc,
+        needMap: !isHc,
+      });
+      const svgEl = isHc ? hcSvg : mapSvg;
+      if (!svgEl) {
+        throw new Error(isHc ? 'Parlamento diyagramı bulunamadı.' : 'Harita görseli bulunamadı.');
+      }
+      const { markup } = serializeSvgWithStyles(svgEl, { isDark, isHemicycle: isHc });
+      const blob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
+      const fn = buildQuickSlugFilename(kind, 'svg');
+      triggerDownloadBlob(blob, fn);
+      setExportStatusNote(`${label} SVG indirildi.`);
+      flashQuickExportButton(btnEl, 'İndirildi ✓');
+      if (typeof showToast === 'function') showToast(`${label} SVG indirildi: ${fn}`);
+    } catch (err) {
+      const msg = `SVG dışa aktarma hatası: ${err?.message || err}`;
+      setExportStatusNote(msg);
+      if (typeof showToast === 'function') showToast(msg);
+    }
+  }
+
+  async function quickDownloadTemplatePng(tplId, btnEl) {
+    const tplCfg = STYLE_TEMPLATES[tplId];
+    if (!tplCfg) return;
+    try {
+      if (btnEl) btnEl.disabled = true;
+      const canvas = await renderExportCanvas({
+        templateOverride: tplId,
+        presetOverride: tplCfg.defaultPreset || 'auto',
+        themeOverride: tplCfg.forceTheme || exportState.theme,
+        scaleOverride: 2,
+        showSummaryOverride: true,
+        showFooterOverride: true,
+        skipPreviewUpdate: true,
+      });
+      if (!canvas) throw new Error('Şablon görseli oluşturulamadı.');
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('PNG dosyası oluşturulamadı.');
+      const fn = buildSlugFilename('png', {
+        template: tplId,
+        preset: tplCfg.defaultPreset || 'auto',
+      });
+      triggerDownloadBlob(blob, fn);
+      const msg = `${tplCfg.label} (2× HD · ${canvas.width}×${canvas.height} px) indirildi.`;
+      setExportStatusNote(msg);
+      flashQuickExportButton(btnEl, 'İndirildi ✓');
+      if (typeof showToast === 'function') showToast(`${tplCfg.label} PNG indirildi: ${fn}`);
+    } catch (err) {
+      const msg = `Şablon dışa aktarma hatası: ${err?.message || err}`;
+      setExportStatusNote(msg);
+      if (typeof showToast === 'function') showToast(msg);
+    } finally {
+      if (btnEl) btnEl.disabled = false;
     }
   }
 
@@ -1513,6 +2604,27 @@
       if (e.target === modal) closeExportModal();
     });
 
+    document.querySelectorAll('[data-export-template]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.getAttribute('data-export-template');
+        if (!next || !STYLE_TEMPLATES[next]) return;
+        exportState.template = next;
+        const tplCfg = STYLE_TEMPLATES[next];
+        if (tplCfg.defaultPreset) {
+          exportState.preset = tplCfg.defaultPreset;
+          const pCfg = DIMENSION_PRESETS[tplCfg.defaultPreset];
+          if (exportState.scope === 'both' && pCfg?.defaultLayout) {
+            exportState.layout = pCfg.defaultLayout;
+          }
+        }
+        if (tplCfg.forceTheme) {
+          exportState.theme = tplCfg.forceTheme;
+        }
+        syncModalButtonsUI();
+        refreshPreviewSafe();
+      });
+    });
+
     document.querySelectorAll('[data-export-scope]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const next = btn.getAttribute('data-export-scope');
@@ -1593,6 +2705,26 @@
     document.getElementById('exportDownloadPngBtn')?.addEventListener('click', downloadPng);
     document.getElementById('exportDownloadPdfBtn')?.addEventListener('click', downloadPdf);
     document.getElementById('exportCopyBtn')?.addEventListener('click', copyPngToClipboard);
+
+    modal.querySelectorAll('[data-quick-kind][data-quick-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.getAttribute('data-quick-kind');
+        const action = btn.getAttribute('data-quick-action');
+        if (kind !== 'map' && kind !== 'parliament') return;
+        if (action === 'copy') quickCopySingle(kind, btn);
+        else if (action === 'png') quickDownloadSinglePng(kind, btn);
+        else if (action === 'svg') quickDownloadSingleSvg(kind, btn);
+      });
+    });
+
+    modal.querySelectorAll('[data-quick-template]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tplId = btn.getAttribute('data-quick-template');
+        if (tplId && STYLE_TEMPLATES[tplId]) {
+          quickDownloadTemplatePng(tplId, btn);
+        }
+      });
+    });
   }
 
   window.openExportModal = openExportModal;

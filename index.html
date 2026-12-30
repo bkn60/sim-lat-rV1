@@ -153,64 +153,85 @@
           <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-sky-600 shrink-0"></span><span>1. Yumuşak &amp; Keskin Geçiş Karışımı (Swing Mashup)</span></div>
           <p class="leading-relaxed">
             <span class="font-semibold">Yumuşak Geçiş (Kayıp-Paylaşım):</span> Düşen partiler <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">hedef / baz</code> oranında geriler; bıraktıkları oy havuzu (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Lᵢ</code>) artan partilere ulusal artış paylarıyla eklenir.
-            <span class="font-semibold">Keskin Geçiş (Katsayılı):</span> Artan ve düşen tüm partiler her il ve ilçede <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">hedef / baz</code> katsayısıyla çarpılır (örn. 25→50 için 2×, 20→15 için 0,75×), satır toplamı 100'e ve iller/ilçeler üst birim hedefine IPF ile dengelenir.
-            Slider (varsayılan <span class="font-semibold">50/50</span>) iki sistemin sonuçlarını karıştırır; her oy katmanında partiler arası ve gruplar arası için ayrı ayarlanır. <span class="font-semibold">Dirichlet belirsizliği</span> katmanların birleşik sonucu üzerinden çalıştırılır.
+            <span class="font-semibold">Keskin Geçiş (Katsayılı):</span> Tüm partiler her il ve ilçede <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">hedef / baz</code> katsayısıyla çarpılır (bazı <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">0</code> olup hedefi pozitif olan partiler hedef ağırlığıyla girer) ve satır toplamı <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">100</code>'e oranlanır.
+            Karışımdan önce aktif olan Yumuşak ve Keskin bileşenlerin her biri üst birim hedefine IPF ile dengelenir (il: <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">45 iter</code>, ilçe: <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">35 iter · 0,002</code> tolerans); slider (varsayılan <span class="font-semibold">50/50</span>) her katmanda <span class="font-semibold">partiler, gruplar, kümeler ve bölmeler</span> için ayrı ayarlanır. <span class="font-semibold">Dirichlet belirsizliği</span> katmanların birleşik sonucu üzerinden çalışır.
           </p>
         </div>
 
         <div class="ui-inner-card p-3.5 space-y-1.5">
           <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span><span>2. Dirichlet Belirsizlik &amp; IPF (RAS) Dengeleme</span></div>
           <p class="leading-relaxed">
-            Ulusal, 81 il ve 973 ilçe bazlı belirsizlik katsayıları <span class="font-semibold">0–100</span> ölçeğinde çalışır: <span class="font-semibold">0</span> hiçbir değişim yapmaz, ara değerler <span class="font-semibold">Dirichlet</span> dağılımıyla giderek artan sürprizler üretir, <span class="font-semibold">100</span> ise tüm önsel oranları yok sayarak simpleks üzerinde tam tekdüze <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Dir(1,…,1)</code> mutlak rastgelelik uygular. İl ve ilçe belirsizliği katmanların birleşik sonucuna <span class="font-semibold">iki aşamada</span> uygulanır: (1) <span class="font-semibold">ittifaklar arası</span> (ittifaklar ve ittifaksız partiler; ittifak yoksa doğrudan partiler) paylar oynatılır, (2) her ittifakın <span class="font-semibold">içinde</span> ittifak toplamı sabit kalarak partilerin paylaşımı oynatılır; böylece bir ilde şanslı çıkan ittifakın ortakları birlikte yükselir. <span class="font-semibold">IPF</span> aktifse her aşamadan sonra 81 ilin seçmen ağırlıklı ortalaması ulusal hedefe kilitlenir; ilçeler her zaman il sonucuna dengelenir.
+            Ulusal, 81 il ve 973 ilçe belirsizliği <span class="font-semibold">0–100</span> ölçeğindedir: <span class="font-semibold">0</span> değişim yapmaz, ara değerler <span class="font-semibold">Dirichlet</span> dağılımıyla sürpriz üretir, <span class="font-semibold">100</span> tekdüze <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Dir(1,…,1)</code> uygular (ulusalda %0 aktif partiler de pay alabilir; il/ilçe/ittifak içinde %0 partiler dışarıda kalır).
+            İl ve ilçe belirsizliği <span class="font-semibold">iki aşamalıdır</span>: (1) <span class="font-semibold">ittifaklar arası</span> (ittifaklar ve tekil partiler), (2) ittifak toplamı sabit kalarak <span class="font-semibold">ittifak içi</span>.
+            <span class="font-semibold">IPF</span> anahtarı il belirsizliğinin her iki aşaması ile Bölge &amp; Demografi kaydırmaları sonrası 81 ilin ulusal hedefe kilitlenmesini (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">45 iter · 0,002</code> tolerans) kontrol eder; geçiş bileşenleri, her ilçe katmanı ve ilçe belirsizliği/yeniden dengeleme adımları (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">35 iter · 0,002</code>) her zaman üst birim hedefine IPF ile dengelenir.
           </p>
         </div>
 
         <div class="ui-inner-card p-3.5 space-y-1.5">
           <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-700 shrink-0"></span><span>3. D'Hondt &amp; Milli Bakiye (1.–3. Aşamalar)</span></div>
           <p class="leading-relaxed">
-            Milli Bakiye modunda: (1) 600 MV ülke geneli D'Hondt hedefi bulunur, (2) İl kotası (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Qᵢ</code>) ile direkt vekiller ve il birincisine korumalı garanti verilir, (3) Hedefi aşan partilerden eksiltme yapılırken önce <span class="font-semibold">3 MV</span>, sonra <span class="font-semibold">2 MV</span>, ardından diğer bölgelerde en düşük kota marjıyla eksiltme uygulanır.
+            Vekil hesabı <span class="font-semibold">87 seçim çevresinde</span> (İstanbul 3, Ankara 3, İzmir 2, Bursa 2 + 77 il) yapılır.
+            Milli Bakiye modunda: (1) barajı aşan partiler/ittifaklar için 600 MV ülke geneli D'Hondt hedefi bulunur, (2) seçim çevresi kotası (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Qᵢ</code>) ile direkt vekiller ve çevre birincisine korumalı 1. sıra garantisi verilir, (3) hedefi aşanlardan önce <span class="font-semibold">3 MV</span>, sonra <span class="font-semibold">2 MV</span>, ardından diğer çevrelerde en düşük kota marjıyla eksiltme yapılır.
+            <span class="font-semibold">Korumalı birincilik istisnası (overhang):</span> Birincilik garantisi nedeniyle eksiltmeyle ülke hedefine indirilemeyen fazla koltuk oluşursa, fazlalık direkt toplamının üzerinde olan birimlerden son eklenen koltuklar geri alınarak dengelenir.
           </p>
         </div>
 
         <div class="ui-inner-card p-3.5 space-y-1.5">
-          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-700 shrink-0"></span><span>4. &amp; 5. Aşama: Kademeli Optimal İl Dağıtımı (SPFA)</span></div>
+          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-700 shrink-0"></span><span>4. Milli Bakiye 4. Aşama: Kademeli Dağıtım</span></div>
           <p class="leading-relaxed">
-            <span class="font-semibold">4. Aşama (Bakiye Vekillerinin İllere Optimal Dağıtımı):</span> Ülke hedefine ulaşamayan partilerin kalan hakları (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">bₚ = Fₚ - D'ₚ</code>), önce <span class="font-semibold">2 MV</span>, sonra <span class="font-semibold">3 MV</span>, en son diğer illere SPFA ile toplam <span class="font-semibold">Kota Yakınlığı</span> (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Σ Rᵢ,ₚ / Qᵢ</code>) maksimize edilerek kademeli dağıtılır.
+            <span class="font-semibold">Tekil / Makro Dağıtım (SPFA):</span> Ülke hedefine ulaşamayan birimlerin kalan hakları (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">bₚ = Fₚ - D'ₚ</code>), önce <span class="font-semibold">2 MV</span>, sonra <span class="font-semibold">3 MV</span>, en son diğer seçim çevrelerine SPFA (minimum maliyetli maksimum akış) ile toplam <span class="font-semibold">Kota Yakınlığı</span> (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Σ Rᵢ,ₚ / Qᵢ</code>) maksimize edilerek dağıtılır; aynı çevrede 2. bakiye koltuk yüksek ceza ile caydırılır.
+            <span class="font-semibold">İttifak İçi Atama (2018):</span> Çok partili ittifak havuzlarında önce ittifak içi D'Hondt, kota/eksiltme ve gerekirse ittifak içi overhang dengelemesi (4B) çalışır; ardından boş ittifak kontenjanları (4C) <span class="font-semibold">2 MV → 3 MV → Diğerleri</span> sırası ve <span class="font-semibold">ittifak kota yakınlığı azalan</span> düzeniyle gezilip yerel olarak kotaya en yakın uygun partiye verilir (uç durumlar için 2. geçiş yedek atama yapılır).
           </p>
         </div>
 
         <div class="ui-inner-card p-3.5 md:col-span-2 xl:col-span-4 space-y-1.5">
-          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-teal-600 shrink-0"></span><span>5. Oy Dağıtım Grupları (2 Aşamalı Kayıp-Paylaşım Dağıtımı)</span></div>
+          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-teal-600 shrink-0"></span><span>5. Oy Dağıtım Grupları, Katmanlar, Kümeler &amp; Bölmeler</span></div>
           <p class="leading-relaxed">
-            Oy Dağıtım Grupları, ittifaklardan farklı olarak <span class="font-semibold">seçim sistemini (baraj veya vekil havuzunu) değil</span>, ulusal hedeflerin 81 ile nasıl dağıtılacağını belirler. (1) Önce gruplar ve grupsuz tekil partiler arasında aynı <span class="font-semibold">Kayıp-Paylaşım Swing</span> prosedürü uygulanır: düşen gruplar <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">hedef / baz</code> oranında küçülür, ilde bıraktıkları toplam oy artan gruplara ulusal artış paylarıyla eklenir (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">Gᵢ,g</code>). (2) Partiler de gruplardan bağımsız olarak tüm partiler arasında aynı prosedürle hesaplanır. (3) Son olarak her ilde ve ilçede bir grubun partilerinin oyları, grubun o bölgedeki oyuna uyacak şekilde oranlanır ve parti hedeflerine IPF ile dengelenir. Gruplar arası ve partiler arası hesap için Yumuşak ↔ Keskin oranları ayrı ayarlanır.
-                      <span class="block mt-1.5"><span class="font-semibold">Oy katmanları:</span> İstenildiği kadar katman eklenebilir. Her katmanın kendi oy grupları (diğer katmanlardan bağımsız) ve kendi geçiş oranları vardır; her katman il ve ilçelerde ayrı, belirsizliksiz hesaplanır. Katman sonuçları ağırlıklarına göre (otomatik olarak %100'e oranlanır) birleştirilir, belirsizlik ve son IPF dengelemesi bu birleşik sonuca uygulanır. İlçelerde her katman il sonucunu hedef alır.</span>
-                      <span class="block mt-1.5"><span class="font-semibold">Baz / Yeni üyelik:</span> Bir parti önceki seçimde bir taban grubunda, bu seçimde başka bir grupta olabilir. 1. aşamada grubun <span class="font-semibold">bazı</span> Baz üyelerinin önceki seçim oylarından, <span class="font-semibold">hedefi</span> Yeni üyelerinin simülasyon oylarından hesaplanır; partilerin bölge oyları ise partiler arası hesaptan gelir ve grubun bölge oyuna uyacak şekilde oranlanır. Bazda bir grupta olup yenide grupsuz kalan partinin baz oyunun yarısı eski grubunda, yarısı kendi tekil grubunda sayılır; bazda grupsuz olup yenide bir gruba giren partinin baz oyu ise gruplar arası hesapta kendi başına (hedefi 0) sayılır ve oyları yeni grubunun hedefine katılır. Bir grubun Baz tarafına eklenen pasif partinin 2023 oyu Diğer'den ayrılarak grubunun bazına sayılır; bu seçimde hedefi yoktur (Diğer'in hedefi bölünmez — Diğer'in yeni oyunu gruplara Diğer'i bölerek verilir). Pasif parti de birden fazla grubun bazına payla bölünebilir. Grup aşaması çalışan katmanlarda her pasif partinin gruplara verilmeyen payı kendi tekil biriminde sayılır; Diğer'in grupsuz yeni oyu Diğer kalıntısı ile pasif partilerin tekilleri arasında bazlarına göre bölünür (oy parti sonucunda yine Diğer'dedir). Yeni tarafa eklenen pasif parti pasifken hesaba katılmaz; aktifleştirildiğinde o grubun yeni üyesi olur. </span>
-                      <span class="block mt-1.5"><span class="font-semibold">Kümeler (3 aşamalı hesap):</span> Gruplar katman başına en fazla 3 kümede toplanabilir. Bir kümede en az 2 grup varsa önce kümeler (ve kümeye konmayan her grup ya da grupsuz parti kendi başına) arasında Kayıp-Paylaşım geçişi uygulanır; ardından kümenin grupları, gruplar arası hesaptan kümenin bölge oyuna oranlanıp grup hedeflerine IPF ile dengelenir; son olarak grup içinde partiler. Kümeler arası Yumuşak ↔ Keskin oranı ayrı ayarlanır. </span>
-                      <span class="block mt-1.5"><span class="font-semibold">Bölmeler (4 aşamalı hesap):</span> Her kümede bir Bölme 1 bulunur ve en fazla 2 bölme daha eklenebilir. Bir kümede gruplu birden fazla bölme varsa kümeler arası aşamadan sonra kümenin oyu bölmeler arasında dağıtılır (bölmeler arası hesap kümenin bölge oyuna oranlanıp bölme hedeflerine IPF ile dengelenir), ardından bölmenin grupları ve son olarak grup içinde partiler. Bölmeler arası Yumuşak ↔ Keskin oranı ayrı ayarlanır. </span>
-                      <span class="block mt-1.5"><span class="font-semibold">Grup bazlarının il / ilçe dağılımı:</span> Birden fazla gruba bölünen bir partinin bölge baz oyu, Cumhurbaşkanlığı dağıtımındaki gibi dağıtılır: kümelere (kümesizler tek küme), sonra bölmelere, sonra gruplara. Her seviyede partinin ana birimi (ittifakının ve kendisinin birimdeki oranı en yüksek olan) kalan payı alır; diğer birimler, baş partilerinin (birimdeki en büyük parti ya da ittifakın en büyük partisi) bölgedeki gücüne göre pay alır: 100·k<sub>baş</sub>·w / (k<sub>baş</sub>·w + k<sub>parti</sub>·(100 − w)). Sonra il grup bazları ülke geneline, ilçe grup bazları da ilin grup bazlarına IPF ile dengelenir. </span>
-                      <span class="block mt-1.5"><span class="font-semibold">Yönlü Yumuşak geçiş:</span> Kümeler ve bölmeler sıralarına göre Sol / Merkez / Sağ konumundadır (kümesizler Merkez kümenin Merkez bölmesi). Kümeler arası ve bölmeler arası Yumuşak geçiş, en fazla 9 birimlik bu zincirde komşudan komşuya işler: ülke genelinde her kenardaki akış soldaki birimlerin baz − hedef farklarının toplamıdır; her bölgede birim, eldeki oyunun (bazı + gelen) ülke genelindeki çıkış oranını komşusuna aktarır. Zincir birimlerinin oyu gruplarına gruplar arası hesaptan dağıtılır. Keskin geçiş ve gruplar / partiler arası Yumuşak geçiş değişmez. Gruba eklenmemiş pasif partiler de grup seviyesinde kendi tekillerindedir; parti seviyesinde Diğer'de kalır.</span>
-                      <span class="block mt-1.5"><span class="font-semibold">Oluşturulan partiler:</span> Tabanı kaynak partilerden türetilir: kaynağa verilen pay kadar puan, o kaynağın ülke geneli hesap oyunun aynı oranı olarak her il ve ilçede yeni partiye yazılır (katılım düzeltmesinden sonra). Kaynakların bazından düşülmez; satır %100'e dengelenir (yeni partiler dahil herkes aynı oranda küçülür). Bu dengeleme yalnızca parti seviyesindedir: kümeler, bölmeler ve gruplar arası hesap yeni partiler yokmuş gibi bazlarla yapılır. 2023 değeri 0, hedefi 0'dan başlar; oy gruplarına kaynaklarının yeni taraftaki üyeliğine göre otomatik ve parçalı girer (kaynağın yeni tarafta grubu yoksa o kısım kaynağın tekil biriminde sayılır; pasif kaynakta da kendi tekili).</span>
-                      <span class="block mt-1.5"><span class="font-semibold">Bölerek üyelik:</span> Bir parti birden fazla gruba payla (baz ve yeni ayrı) bölünebilir. Partinin baz ve hedef oyu her il ve ilçede aynı oranla parçalara ayrılır; her parça kendi grubunda bir üye gibi hesaplanır ve sonuçta partide birleşir. Yeni paylar %100'den azsa kalan pay partinin tekil grubunda kalır (bazda pay kalmadıysa tekil grup kalan yeni payın yarısı kadar baz alır, grup baz payları orantılı küçülür); %100'ü aşarsa %100'e oranlanır. Ayarlar başlıktaki <span class="font-semibold">Model Ayarları</span> ekranındadır.</span>
+            Oy Dağıtım Grupları, ittifaklardan farklı olarak <span class="font-semibold">seçim sistemini değil</span>, ulusal hedeflerin 81 il ve 973 ilçeye nasıl dağıtılacağını belirler. Çok üyeli grup, bölünmüş/değiştirilmiş baz, pasif/OL/TB baz ataması, aktif küme veya birleşmiş hedef parti içeren bir katmanda hiyerarşik hesap devreye girer (aksi halde tek aşamalı parti geçişi çalışır): (1) gruplar ve grupsuz tekil birimler arası geçiş, (2) gruplardan bağımsız partiler arası geçiş, (3) grup içi üyelerin grup bölge oyuna oranlanıp üst birim parti hedeflerine IPF ile dengelenmesi. Partiler, gruplar, kümeler ve bölmeler arası Yumuşak ↔ Keskin oranları ayrı ayarlanır.
+            <span class="block mt-1.5"><span class="font-semibold">Oy katmanları:</span> İstenildiği kadar katman eklenebilir (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">ağırlık = 0</code> olan katmanlar atlanır). Her aktif katman kendi bağımsız oy grupları ve geçiş oranlarıyla hem illerde hem ilçelerde belirsizliksiz hesaplanır; sonuçlar ağırlıklarına göre (otomatik %100'e oranlanarak) birleştirilir ve belirsizlik/IPF bu birleşik sonuca uygulanır. İlçelerde her katman il sonucunu hedef alır (bölünmüş partilerin ildeki parça payları korunur).</span>
+            <span class="block mt-1.5"><span class="font-semibold">Baz / Yeni üyelik &amp; bölerek üyelik:</span> Bir parti önceki seçimde (Baz) bir grupta, bu seçimde (Yeni) başka bir grupta olabilir veya her iki tarafta birden fazla gruba payla bölünebilir (yeni paylar %100'ü aşarsa %100'e oranlanır). Bölünmüş parti partiler arası hesapta tek parça hesaplanıp her bölgede aynı oranla parçalara ayrılır ve sonunda tekrar partide toplanır. Kalan grupsuz yeni pay (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">rₙ</code>) varsa tekil birimin baz payı en az <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">max(r_baz, rₙ / 2)</code> olur (grup baz payları gerekirse orantılı küçülür; bazda tamamen grupta, yenide tamamen grupsuz kalan partide baz %50-%50 bölünür). Yenide tamamen gruplarda olup bazda (kısmen/tamamen) grupsuz kalan özel olmayan partinin baz kalıntısı <span class="font-semibold">hedefi 0 olan kalıntı biriminde</span> (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">(baz)</code>) sayılır. Grup/küme/bölme seviyesinde yalnızca pasif partiler değil, <span class="font-semibold">Ulusal Ortak Liste (OL)</span> ve <span class="font-semibold">Taban Birleştirme (TB)</span> ortakları da birleştirme öncesi bazlarını korur; gruplara verilmeyen payları kendi tekil birimlerinde (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">pasif / OL / TB</code>) kalır ve ana partinin (veya Diğer'in) grupsuz yeni oyu kendi kalıntısı ile bağlı tekil birimler arasında bazlarına göre bölünür. Yeni tarafa eklenen pasif parti pasifken hesaba katılmaz; aktifleştirildiğinde yeni üye olur.</span>
+            <span class="block mt-1.5"><span class="font-semibold">Kümeler (3 aşamalı) &amp; Bölmeler (4 aşamalı):</span> Gruplar katman başına en fazla <span class="font-semibold">3 kümede</span>, her küme en fazla <span class="font-semibold">3 bölmede</span> toplanabilir. Bölmeler aşaması yalnızca en az bir kümede <span class="font-semibold">2 veya daha fazla dolu bölme</span> varsa çalışır; sıra kümeler → bölmeler → gruplar → partiler şeklindedir. Kümeler sırasına göre (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">1: Sol · 2: Sol/Sağ · 3: Sol/Merkez/Sağ</code>), bölmeler sırasına göre (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">1: Merkez · 2: Sol/Sağ · 3: Sol/Merkez/Sağ</code>) dizilir; kümesiz gruplar <span class="font-semibold">Merkez · Merkez</span> konumundadır (orada gerçek bir bölme varsa ona katılır, yoksa gizli Merkez birimi olur). En fazla 9 birimlik bu yönlü zincirde ülke kenar akışı soldaki birimlerin <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">baz − hedef</code> toplamıdır; her bölgede birim eldeki oyunun ülke çıkış oranını komşusuna aktarır. Zincir IPF ile dengelenip içindeki gruplara uydurulur; küme ve bölmenin <span class="font-semibold">Yumuşak</span> satırı bu grupların toplamından, <span class="font-semibold">Keskin</span> satırı ise her seviyenin kendi Katsayılı hesabından üretilir.</span>
+            <span class="block mt-1.5"><span class="font-semibold">Grup bazlarının il / ilçe dağılımı:</span> Birden fazla gruba bölünen partinin bölge baz oyu küme → bölme → grup sırasıyla dağıtılır. Her seviyede partinin ana birimi (ittifakı ve kendisi toplamında payı en yüksek olan; partinin kendi oyu çift ağırlıkla sayılır) kalan payı alır; diğer birimler, birimdeki en büyük ittifak/parti bloğu içindeki en güçlü başka parti (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">baş parti</code>, yoksa düz oran) üzerinden <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">100·k_baş·w / (k_baş·w + k_parti·(100 − w))</code> ile hesaplanır. Ana birimin payı ulusal payının <span class="font-semibold">%10'unun</span> (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">w_ana / 10</code>) altına düşerse bu minimum taban sabitlenir ve diğerleri kalan paya oranlanır; ardından etkilenen grup bazları satır toplamları korunarak üst hedefe IPF (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">60 iter · 0,0001</code>) ile dengelenir.</span>
+            <span class="block mt-1.5"><span class="font-semibold">Oluşturulan partiler:</span> Katılım düzeltmesinden sonra kaynak partilerin ülke hesap oyunun belirtilen payı puan olarak her il ve ilçede yeni partiye yazılır; kaynaklardan düşülmez, parti seviyesinde satır %100'e küçültülerek dengelenir (kümeler/bölmeler/gruplar arası hesap eklenme öncesi bazlarla yapılır). 2023 değeri ve varsayılan hedefi 0'dır; oy gruplarına kaynaklarının yeni taraftaki üyeliğine göre otomatik ve parçalı girer (kaynağın grupsuz payı kaynağın tekil birimine yazılır; oluşturulan parti bir Ulusal Ortak Liste ortağıysa otomatik grup eklemesi yapılmaz). Ayarlar başlıktaki <span class="font-semibold">Model Ayarları</span> ekranındadır.</span>
+          </p>
+        </div>
+
+        <div class="ui-inner-card p-3.5 md:col-span-2 xl:col-span-2 space-y-1.5">
+          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-600 shrink-0"></span><span>6. İttifak, Taban Birleştirme &amp; Ortak Liste</span></div>
+          <p class="leading-relaxed">
+            <span class="font-semibold">Sadece Baraj (2023 Yasası):</span> İttifakın Türkiye toplamı barajı (varsayılan %7) aşarsa tüm ortaklar barajı geçer; ancak <span class="font-semibold">87 seçim çevresinde</span> vekil hesabı her partinin kendi oyuyla ayrı yapılır.
+          </p>
+          <p class="leading-relaxed">
+            <span class="font-semibold">İttifak Bazlı Vekil (2018 Yasası / Ortak Havuz):</span> İttifak oyları hem barajda hem vekil dağıtımında tek blok sayılır. <span class="font-semibold">D'Hondt</span> modunda önce blokların vekil sayısı bulunur, sonra ittifak içi D'Hondt ile dağıtılır. <span class="font-semibold">Milli Bakiye</span> modunda önce ittifaklar tek blokmuş gibi 600 MV hedefi ve açık kontenjan çevreleri çıkarılır, sonra 4B–4C ittifak içi dağılım uygulanır.
+          </p>
+          <p class="leading-relaxed">
+            <span class="font-semibold">Taban Birleştirme &amp; Ortak Liste:</span> <span class="font-semibold">Ulusal Taban Birleştirme</span>, pasif ortağın bazını simülasyon öncesinde hedef aktif partiye katar. <span class="font-semibold">Ulusal Ortak Liste</span>, aynı ittifaktaki ortakların bazlarını ana partiye birleştirir (ortakların hedef/simülasyon oyları ana partide toplanır) ve kazanılan koltukları kota ve 600 MV ölçekli katsayılarla ortaklara dağıtır (<span class="font-semibold">Ayrı / Birleşik</span> görünümü). <span class="font-semibold">Bölgesel Taban Birleştirme</span> (ittifak şartı olmadan aktif partiler) ve <span class="font-semibold">Bölgesel Ortak Liste</span> (aynı ittifaktaki aktif partiler) normal IPF dengelenmiş simülasyon sonrasında yalnızca seçilen seçim çevrelerinde oyları ana partide toplar (diğer bölgeler yeniden dengelenmez, aynı çevrede çakışmaz); bölgesel ortak listede koltuklar manuel sıra/kontenjan listesine göre dağıtılır, bölgesel taban birleştirmede kontenjan verilmez.
+          </p>
+        </div>
+
+        <div class="ui-inner-card p-3.5 md:col-span-2 xl:col-span-2 space-y-1.5">
+          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-600 shrink-0"></span><span>7. Katılım ve Bölge &amp; Demografi Kuralları</span></div>
+          <p class="leading-relaxed">
+            <span class="font-semibold">Ana Katılım Ayarı:</span> Parti bazlı katılım çarpanları ve 2023'te oy kullanmayan seçmenin sandığa katılım oranı uygulanarak bölge seçmen/oy bazları güncellenir. Bu işlem özel parti bazlarından ve oy geçişinden <span class="font-semibold">önce</span> çalışır.
+          </p>
+          <p class="leading-relaxed">
+            <span class="font-semibold">Bölge &amp; Demografi — Katılım Kuralları:</span> <span class="font-semibold">Bölge × Demografi Kademesi</span> (Metropol, Şehir, Küçük Şehir, Karma, Kırsal), tekil il veya tekil ilçe için eklemeli <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">%p</code> katılım farkları uygulanır. Ardından ikili arama (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">bisection · 54 iter</code>) ile sınırlı eklemeli kaydırma (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">0–100</code> aralığında) yapılarak ülke geneli katılım oranı ana katılım ayarının verdiği hedefe dengelenir ve il değerleri ilçelerin seçmen ağırlıklı toplamından yeniden üretilir; tüm katılım dengelemeleri özel parti ve seçim sonucu hesabından <span class="font-semibold">önce</span> tamamlanır.
+          </p>
+          <p class="leading-relaxed">
+            <span class="font-semibold">Bölge &amp; Demografi — Parti ve CB Oy Kuralları:</span> Aktif olduğunda önce belirsizliksiz ilçe sonuçları üretilir, kurallar ilçelere uygulanıp ham il ortalamaları alınır; ardından (IPF açıksa) iller ulusal hedefe, ilçeler de (varsa ilçe belirsizliğiyle birlikte) her zaman dengeleme sonrası il sonucuna yeniden IPF ile dengelenir. Cumhurbaşkanlığı (<span class="font-semibold">CB</span>) kuralları 1. tur geçerli aday oylarına uygulanıp ülke geneli hedefe (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">45 iter · 0,001</code>) ve il sonucuna (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">35 iter · 0,002</code>) dengelenir ve güncellenen oy sayıları üzerinden 2. tura otomatik yansır.
           </p>
         </div>
 
         <div class="ui-inner-card p-3.5 md:col-span-2 xl:col-span-4 space-y-1.5">
-          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-600 shrink-0"></span><span>6. İttifak Sistemi: Sadece Baraj (2023) vs. İttifak Bazlı Vekil Hesabı (2018 / Ortak Havuz)</span></div>
+          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-violet-600 shrink-0"></span><span>8. Cumhurbaşkanlığı Seçimi Modeli (1. Tur &amp; 2. Tur · Katsayılı Dağıtım · IPF)</span></div>
           <p class="leading-relaxed">
-            <span class="font-semibold">Sadece Baraj (2023 Yasası):</span> İttifakın Türkiye geneli oy toplamı seçilen barajı (varsayılan %7) aşarsa ittifaktaki tüm ortaklar barajı geçmiş sayılır; ancak illerde milletvekili hesabı her partinin kendi oyuyla ayrı ayrı yapılır.
+            <span class="font-semibold">Ülke Geneli &amp; Aday Ataması:</span> 1. turda bölgesel birleştirme/ortak liste öncesi meclis parti oyları kullanılır ve belirlenen yüzdelerle adayların ulusal hedefleri bulunur. Her adayın en fazla bir ana (direkt) partisi olabilir veya aday partisiz olabilir; <span class="font-semibold">her partinin tek bir adayı</span> vardır. Direkt adayı olmayan partilere önce ittifak ortaklarının direkt adayları içinden, yoksa tüm adaylar içinden en çok oy verdiği aday <span class="font-semibold">dolaylı aday</span> olarak atanır.
           </p>
           <p class="leading-relaxed">
-            <span class="font-semibold">İttifak Bazlı Vekil (2018 Yasası / Ortak Havuz):</span> İttifak oyları hem barajda hem de vekil dağıtımında tek blok gibi birleştirilir. <span class="font-semibold">D'Hondt</span> modunda her ilde önce ittifakların ve tekil partilerin toplam vekil sayısı bulunur, ardından ittifakın kazandığı koltuklar ortaklara kendi il oylarıyla D'Hondt ile paylaştırılır. <span class="font-semibold">Milli Bakiye</span> modunda ise iki katmanlı hesap işler: (1) Önce ittifaklar tek parti gibi varsayılarak 600 MV ülke hedefleri, illerdeki direkt vekiller ve ittifaklara düşen boş bakiye kontenjanı illeri bulunur; (2) Ardından ittifak içi D'Hondt ile her partinin kendi ülke kontenjanı ve il direkt vekilleri hesaplanır (fazla direkt vekil varsa ittifak içinde eksiltilip o ilde ittifak kontenjanı açılır); (3) Son aşamada ittifakların boş kontenjanı bulunan illeri <span class="font-semibold">2 MV → 3 MV → Diğerleri</span> sırasıyla ve <span class="font-semibold">ittifakın kota yakınlığı en yüksekten küçüğe doğru</span> tek tek gezilir; sırası gelen ilde diğer illere bakılmaksızın o ittifakta bakiye hakkı kalan partilerden o ildeki kotaya en yakın olana vekil verilir.
-          </p>
-        </div>
-
-        <div class="ui-inner-card p-3.5 md:col-span-2 xl:col-span-4 space-y-1.5">
-          <div class="font-bold text-slate-900 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-violet-600 shrink-0"></span><span>7. Cumhurbaşkanlığı Seçimi Modeli (Direkt/Dolaylı Aday · Katsayılı İl/İlçe Dağıtımı · IPF)</span></div>
-          <p class="leading-relaxed">
-            <span class="font-semibold">Ülke Geneli &amp; Aday Ataması:</span> Her partinin çıkan ülke geneli oyu, belirlenen yüzdelerle düz biçimde adaylara dağıtılarak adayların ulusal hedefleri bulunur. Her adayın en fazla bir ana (direkt) partisi olabilir veya aday partisiz olabilir; ancak <span class="font-semibold">her partinin mutlaka tek bir adayı</span> bulunur. Direkt adayı olmayan partilere önce <span class="font-semibold">ittifak ortaklarının direkt adayları</span> içinden en çok oy verdiği aday, yoksa tüm adaylar içinde en çok oy verdiği aday <span class="font-semibold">dolaylı aday</span> olarak atanır.
+            <span class="font-semibold">1. Tur İl / İlçe Dağıtımı &amp; IPF:</span> Kaynak parti <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">p</code>'den direkt partili diğer aday <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">c</code>'ye (ana partisi <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">q</code>) giden pay, yerel/ulusal güç katsayılarıyla (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">kₚ = Vᵢ,ₚ/Nₚ</code>, <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">k_q = Vᵢ,q/N_q</code>) <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">100·(k_q·w) / (k_q·w + kₚ·(100−w))</code> formülüyle hesaplanır; partisiz adaylar ve <span class="font-semibold">Hiçbiri</span> düz oran <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">w</code> alır. Kendi adayında kalan pay ulusal oranın <span class="font-semibold">%10'unun</span> (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">w_kendi / 10</code>) altına düşerse sabitlenir ve kalan paylar 100'e dengelenir. Parti kısmı (adaylar + Hiçbiri) MV geçerli oyu ağırlığıyla 81 ilde ulusal hedefe (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">45 iter · 0,001</code> tolerans), 973 ilçede il CB sonucuna (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">35 iter · 0,002</code> tolerans) <span class="font-semibold">IPF (RAS)</span> ile dengelenir; ardından mecliste oy kullanmayan seçmeni dağıtan <span class="font-semibold">Katılmayanlar</span> satırı üstüne eklenir.
           </p>
           <p class="leading-relaxed">
-            <span class="font-semibold">İl / İlçe Katsayılı Dağıtım &amp; %10 Minimum Taban:</span> Bir bölgede kaynak parti <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">p</code>'nin oylarından direkt partili diğer bir aday <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">c</code>'ye (ana partisi <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">q</code>) gidecek pay, yerel/ulusal güç katsayıları (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">kₚ = Vᵢ,ₚ/Nₚ</code>, <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">k_q = Vᵢ,q/N_q</code>) ile <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">100 · (k_q · w) / (k_q · w + kₚ · (100−w))</code> formülüyle hesaplanır; partisiz adaylara düz oran <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">w</code> gider (Hiçbiri sütunu da partisiz aday gibi düz oranla uygulanır). Kaynak partinin kendi (direkt veya dolaylı) adayında kalan pay, ulusal oranın <span class="font-semibold">%10'unun</span> (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">w_kendi / 10</code>) altına düşerse bu minimum taban sabitlenip diğer paylar toplamı 100 olacak biçimde dengelenir. Son adımda 81 il sonuçları ulusal hedeflere, 973 ilçe sonuçları ise il CB sonuçlarına <span class="font-semibold">IPF (RAS)</span> ile dengelenir. <span class="font-semibold">2. Tur Paneli:</span> İlk turdaki ilk iki aday için (1. turda %50 geçilse bile olası senaryo olarak) her 1. tur adayının seçmeni ve 1. tura katılmayanlar (sandığa gitmeyenler + 1. turda Hiçbiri diyenler) her il ve ilçede oy sayısı üzerinden iki finaliste ya da Hiçbiri'ne dağıtılır; seçimin hangi turda kazanıldığı ayrıca belirtilir. <span class="font-semibold">Hiçbiri &amp; Katılmayanlar:</span> Hiçbiri diyen seçmen sandığa gitmez; Katılmayanlar satırı meclis simülasyonunda oy kullanmayan seçmeni dağıtır. Geçersiz oy oranı meclistekiyle aynı kabul edilir.
+            <span class="font-semibold">2. Tur Paneli:</span> İlk turdaki ilk iki finalist için (1. turda %50 geçilse de olası senaryo olarak) her 1. tur adayının seçmeni ve 1. tura katılmayanlar (sandığa gitmeyenler + 1. turda Hiçbiri diyenler) iki finaliste veya Hiçbiri'ne dağıtılır. Finalistlerin yerel göreli gücü (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">k_A = loc_A / N_A</code>, <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">k_B = loc_B / N_B</code>) ile katılan kısım (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">100 − Hiçbiri</code>) <code class="px-1 bg-slate-100 rounded font-mono text-[11px]">(k_A·w_A) / (k_A·w_A + k_B·w_B)</code> oranıyla paylaştırılır, ana finalist için <span class="font-semibold">%10 minimum taban koruması</span> uygulanır ve 81 il ulusal 2. tur hedefine (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">45 iter · 0,001</code>), 973 ilçe il 2. tur sonucuna (<code class="px-1 bg-slate-100 rounded font-mono text-[11px]">35 iter · 0,002</code>) <span class="font-semibold">IPF (RAS)</span> ile dengelenir. <span class="font-semibold">Hiçbiri</span> diyen seçmen sandığa gitmez; geçersiz oy oranı meclistekiyle aynı kabul edilir.
           </p>
         </div>
       </div>
@@ -218,7 +239,7 @@
   </header>
 
   <!-- Bildirim Şeridi (alert yerine kullanılır) -->
-  <div id="toastBanner" class="hidden fixed bottom-4 left-4 right-4 sm:left-auto z-50 sm:max-w-sm bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700"></div>
+  <div id="toastBanner" class="hidden fixed bottom-4 left-4 right-4 sm:left-auto z-[60] sm:max-w-sm bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700"></div>
 
   <!-- ===================================================================== -->
   <!-- 2. ANA İÇERİK IZGARA DÜZENİ                                           -->
@@ -232,12 +253,13 @@
     </div>
 
     <!-- MOBİL BÖLÜM SEÇİCİ (Sonuçlar / Ayarlar) -->
-    <div id="mobileSimTabBar" class="lg:hidden flex items-center justify-between gap-2 ui-card p-1.5">
-      <div class="grid grid-cols-2 gap-1 flex-1 text-xs font-bold" role="tablist" aria-label="Simülasyon görünümü">
-        <button type="button" data-mobile-pane-switch="results" aria-pressed="true" class="mobile-pane-btn px-3 py-1.5 rounded-[9px] bg-slate-900 text-white shadow-xs transition text-center">
+    <div id="mobileSimTabBar" class="lg:hidden flex items-center justify-between gap-2 ui-card p-1">
+      <div class="mobile-tab-track relative grid grid-cols-2 flex-1 text-xs font-bold" role="tablist" aria-label="Simülasyon görünümü">
+        <span class="mobile-tab-indicator" aria-hidden="true"></span>
+        <button type="button" role="tab" data-mobile-pane-switch="results" aria-selected="true" aria-pressed="true" class="mobile-pane-btn px-3 py-1.5 rounded-[9px] text-center whitespace-nowrap">
           Sonuçlar &amp; Harita
         </button>
-        <button type="button" data-mobile-pane-switch="controls" aria-pressed="false" class="mobile-pane-btn px-3 py-1.5 rounded-[9px] text-slate-600 hover:bg-slate-100 transition text-center">
+        <button type="button" role="tab" data-mobile-pane-switch="controls" aria-selected="false" aria-pressed="false" class="mobile-pane-btn px-3 py-1.5 rounded-[9px] text-center whitespace-nowrap">
           Ayarlar &amp; Partiler
         </button>
       </div>
@@ -374,8 +396,19 @@
               1. Turda Seçilme Eşiği: <strong class="text-slate-700">%50,01</strong> · Geçilmezse ilk 2 aday 2. tura kalır
             </p>
           </div>
-          <div id="presRoundStatusBadge" class="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-slate-50 text-slate-800 border border-slate-200/90 tabular-nums">
-            —
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <div id="presRoundStatusBadge" class="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-slate-50 text-slate-800 border border-slate-200/90 tabular-nums">
+              —
+            </div>
+            <button
+              id="openPresCompareTopBtn"
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-[10px] bg-white/90 hover:bg-slate-900 hover:text-white border border-slate-200/90 text-[11px] font-bold text-slate-800 shadow-xs transition cursor-pointer"
+              title="Cumhurbaşkanlığı adaylarını oy oranları ve il/ilçe dağılımlarıyla yan yana karşılaştır"
+            >
+              <span>⇄</span>
+              <span>Karşılaştır</span>
+            </button>
           </div>
         </div>
 
@@ -597,8 +630,14 @@
             81 ilin geçerli oy ağırlıklı toplamına göre fiilen çıkan Türkiye geneli oy dağılımı
           </p>
         </div>
-        <div id="nationalVoteTotalBadge" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-50 text-slate-700 border border-slate-200/90 tabular-nums">
-          —
+        <div class="flex flex-wrap items-center gap-2">
+          <div id="nationalVoteSortSwitchWrap" class="ui-segmented inline-flex text-[10.5px] font-bold" title="Ülke geneli kart ve tablo sıralama ölçütü">
+            <button type="button" data-sim-table-sort="vote" aria-pressed="false" class="sim-table-sort-btn px-2 py-0.5 rounded-[6px] transition">Oy</button>
+            <button type="button" data-sim-table-sort="seats" aria-pressed="true" class="sim-table-sort-btn px-2 py-0.5 rounded-[6px] transition">MV</button>
+          </div>
+          <div id="nationalVoteTotalBadge" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-50 text-slate-700 border border-slate-200/90 tabular-nums">
+            —
+          </div>
         </div>
       </div>
 
@@ -1034,14 +1073,17 @@
               <div class="space-y-2 pt-2 mt-2 border-t border-slate-200/70">
                 <div class="space-y-1.5">
                   <span class="block text-[10px] text-slate-600 leading-snug">
-                    Bölge/kademe, il veya ilçe bazında oy ve katılım kuralları ekleyin.
+                    Bölge/kademe, il veya ilçe bazında TBMM, CB ve katılım kuralları ekleyin.
                   </span>
-                  <div class="flex items-center justify-end gap-1">
+                  <div class="flex flex-wrap items-center justify-end gap-1">
                     <button id="simSwingResetBtn" type="button" class="px-2 py-1 rounded-md text-[10px] font-semibold bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200/90 transition">
                       Temizle
                     </button>
                     <button id="addSimSwingRuleBtn" type="button" class="px-2 py-1 rounded-lg text-[10.5px] font-bold bg-rose-600 hover:bg-rose-700 text-white transition shrink-0 shadow-xs">
-                      + Oy Kuralı
+                      + Oy
+                    </button>
+                    <button id="addSimCbRuleBtn" type="button" class="px-2 py-1 rounded-lg text-[10.5px] font-bold bg-violet-600 hover:bg-violet-700 text-white transition shrink-0 shadow-xs" title="Cumhurbaşkanlığı adayı için bölge/demografi kuralı ekle">
+                      + CB
                     </button>
                     <button id="addSimTurnoutRuleBtn" type="button" class="px-2 py-1 rounded-lg text-[10.5px] font-bold bg-sky-600 hover:bg-sky-700 text-white transition shrink-0 shadow-xs">
                       + Katılım
@@ -1467,8 +1509,8 @@
                 <!-- Tablo Görünümü: Parti / İttifak ve Sıralama: Oy / MV -->
                 <div id="sidePanelEntitySwitchWrap" class="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[10.5px]">
                   <div id="sidePanelSortSwitchWrap" class="ui-segmented inline-flex text-[10px] font-bold" title="Sıralama ölçütü">
-                    <button type="button" data-sim-table-sort="vote" aria-pressed="true" class="sim-table-sort-btn px-2 py-0.5 rounded-[6px] transition">Oy</button>
-                    <button type="button" data-sim-table-sort="seats" aria-pressed="false" class="sim-table-sort-btn px-2 py-0.5 rounded-[6px] transition">MV</button>
+                    <button type="button" data-sim-table-sort="vote" aria-pressed="false" class="sim-table-sort-btn px-2 py-0.5 rounded-[6px] transition">Oy</button>
+                    <button type="button" data-sim-table-sort="seats" aria-pressed="true" class="sim-table-sort-btn px-2 py-0.5 rounded-[6px] transition">MV</button>
                   </div>
                   <div class="ui-segmented inline-flex text-[10.5px] font-bold ml-auto">
                     <button type="button" data-sim-table-entity="party" class="sim-table-entity-btn px-2.5 py-0.5 rounded-[7px] transition">Parti</button>
@@ -1550,8 +1592,8 @@
                 <div class="inline-flex items-center gap-1 text-[10.5px]">
                   <span class="text-slate-500 font-semibold">Dağılım</span>
                   <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
-                    <button type="button" data-map-scale-curve="soft" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition" title="Düşük ve orta değerleri öne çıkarır">Yumuşak</button>
-                    <button type="button" data-map-scale-curve="linear" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-bold bg-slate-900 text-white transition" title="Eşit aralıklı doğrusal geçiş">Doğrusal</button>
+                    <button type="button" data-map-scale-curve="soft" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-bold bg-slate-900 text-white transition" title="Düşük ve orta değerleri öne çıkarır">Yumuşak</button>
+                    <button type="button" data-map-scale-curve="linear" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition" title="Eşit aralıklı doğrusal geçiş">Doğrusal</button>
                     <button type="button" data-map-scale-curve="strong" class="map-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition" title="Yüksek değerlerde kontrastı artırır">Keskin</button>
                   </div>
                 </div>
@@ -1824,7 +1866,7 @@
           </div>
         </div>
         <p class="text-[10.5px] text-slate-600 leading-snug">
-          Her katman birbirinden bağımsız <strong>oy dağıtım grupları</strong> ve kendi <strong>Yumuşak ↔ Keskin</strong> geçiş ayarlarıyla ayrı hesaplanır. Katman sonuçları <strong>ağırlıklarına göre</strong> (otomatik olarak %100'e oranlanır) birleştirilir; il ve ilçe <strong>belirsizliği</strong> ile son <strong>IPF</strong> dengelemesi bu birleşik sonuca, <strong>ittifaklar arası → ittifak içi</strong> olmak üzere uygulanır.
+          Her katman birbirinden bağımsız <strong>oy dağıtım grupları</strong> ve kendi <strong>Yumuşak ↔ Keskin</strong> geçiş ayarlarıyla (partiler, gruplar, kümeler ve bölmeler için ayrı) belirsizliksiz hesaplanır; ağırlığı sıfır olan katmanlar atlanır. Katman sonuçları <strong>ağırlıklarına göre</strong> (otomatik %100'e oranlanır) birleştirilir; il ve ilçe <strong>belirsizliği</strong> bu birleşik sonuca <strong>ittifaklar arası → ittifak içi</strong> uygulanır (IPF açıksa iller ulusal hedefe; ilçeler il sonucuna kilitlenir).
         </p>
         <div id="voteLayersSummary" class="flex flex-wrap gap-1"></div>
       </div>
@@ -1852,11 +1894,12 @@
   <!-- Mobil Yapışkan Simüle Et ve Sekme Çubuğu (< lg) -->
   <div id="mobileStickySimBar" class="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.08)]">
     <div class="max-w-[1600px] mx-auto px-2.5 py-2 flex items-center justify-between gap-2">
-      <div class="inline-flex ui-segmented p-0.5 text-[11px] font-bold shrink-0">
-        <button type="button" data-mobile-pane-switch="results" aria-pressed="true" class="mobile-pane-btn px-2.5 py-1.5 rounded-[7px] bg-slate-900 text-white transition">
+      <div class="mobile-tab-track relative inline-grid grid-cols-2 ui-segmented p-0.5 text-[11px] font-bold shrink-0" role="tablist" aria-label="Simülasyon görünümü">
+        <span class="mobile-tab-indicator" aria-hidden="true"></span>
+        <button type="button" role="tab" data-mobile-pane-switch="results" aria-selected="true" aria-pressed="true" class="mobile-pane-btn px-2.5 py-1.5 rounded-[7px] text-center whitespace-nowrap">
           Sonuçlar
         </button>
-        <button type="button" data-mobile-pane-switch="controls" aria-pressed="false" class="mobile-pane-btn px-2.5 py-1.5 rounded-[7px] text-slate-600 transition">
+        <button type="button" role="tab" data-mobile-pane-switch="controls" aria-selected="false" aria-pressed="false" class="mobile-pane-btn px-2.5 py-1.5 rounded-[7px] text-center whitespace-nowrap">
           Ayarlar
         </button>
       </div>
@@ -2075,9 +2118,11 @@
           </p>
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <div class="inline-flex ui-segmented text-[11px]" role="group" aria-label="Karşılaştırma türü">
+          <div class="inline-flex flex-wrap ui-segmented text-[11px]" role="group" aria-label="Karşılaştırma türü">
             <button type="button" data-pc-entity="party" aria-pressed="true" class="pc-entity-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer">Partiler</button>
             <button type="button" data-pc-entity="alliance" aria-pressed="false" class="pc-entity-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">İttifaklar</button>
+            <button type="button" data-pc-entity="pres1" aria-pressed="false" class="pc-entity-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">CB 1. Tur</button>
+            <button type="button" data-pc-entity="pres2" aria-pressed="false" class="pc-entity-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">CB 2. Tur</button>
           </div>
           <button
             id="pcCloseBtn"
@@ -2091,8 +2136,8 @@
 
       <div class="p-4 overflow-y-auto custom-scroll space-y-4 text-xs">
         <div id="pcEmptyState" class="hidden ui-inner-card p-6 text-center space-y-1.5">
-          <div class="text-sm font-extrabold text-slate-800">Karşılaştırma için yeterli ittifak bulunamadı</div>
-          <p class="text-[11.5px] text-slate-500 max-w-md mx-auto">
+          <div id="pcEmptyStateTitle" class="text-sm font-extrabold text-slate-800">Karşılaştırma için yeterli ittifak bulunamadı</div>
+          <p id="pcEmptyStateDesc" class="text-[11.5px] text-slate-500 max-w-md mx-auto">
             İttifakları yan yana karşılaştırabilmek için sol paneldeki ittifak ayarlarından en az iki ittifak (veya bir ittifak ve dışındaki partileri) tanımlayın.
           </p>
         </div>
@@ -2179,8 +2224,8 @@
                   <div class="inline-flex items-center gap-1 text-[10.5px]">
                     <span class="text-slate-500 font-semibold shrink-0">Dağılım</span>
                     <div class="inline-flex ui-segmented text-[10.5px]" role="group" aria-label="Renk geçiş eğrisi">
-                      <button type="button" data-pc-scale-curve="soft" aria-pressed="false" class="pc-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Düşük ve orta farkları öne çıkarır">Yumuşak</button>
-                      <button type="button" data-pc-scale-curve="linear" aria-pressed="true" class="pc-scale-curve-btn px-1.5 py-0.5 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer" title="Eşit aralıklı doğrusal geçiş">Doğrusal</button>
+                      <button type="button" data-pc-scale-curve="soft" aria-pressed="true" class="pc-scale-curve-btn px-1.5 py-0.5 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer" title="Düşük ve orta farkları öne çıkarır">Yumuşak</button>
+                      <button type="button" data-pc-scale-curve="linear" aria-pressed="false" class="pc-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Eşit aralıklı doğrusal geçiş">Doğrusal</button>
                       <button type="button" data-pc-scale-curve="strong" aria-pressed="false" class="pc-scale-curve-btn px-1.5 py-0.5 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Yüksek farklarda kontrastı artırır">Keskin</button>
                     </div>
                   </div>
@@ -2314,6 +2359,18 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/70">
+            <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide shrink-0">Şablon</span>
+            <div class="flex flex-wrap items-center gap-1 ui-segmented text-[11px] max-w-full" role="group" aria-label="Özel görsel tasarım şablonları">
+              <button type="button" data-export-template="classic" aria-pressed="true" class="export-template-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer" title="Klasik parlamento ve harita özet raporu">Standart Rapor</button>
+              <button type="button" data-export-template="headline" aria-pressed="false" class="export-template-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Lider KPI manşet kartı + ilk 6 sıra + parlamento ve harita (16:9)">Haber Manşet</button>
+              <button type="button" data-export-template="tvStudio" aria-pressed="false" class="export-template-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Koyu TV stüdyo yayın çerçevesi ve alt bilgi bandı">TV Stüdyo</button>
+              <button type="button" data-export-template="socialSquare" aria-pressed="false" class="export-template-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Sosyal medya kare poster düzeni (1080×1080 · 2× HD)">Sosyal Kare 1:1</button>
+              <button type="button" data-export-template="story" aria-pressed="false" class="export-template-btn px-2.5 py-1 rounded-md font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer" title="Dikey hikaye özet posteri (1080×1920 · 2× HD)">Hikaye 9:16</button>
+            </div>
+            <span id="exportTemplateHint" class="text-[10.5px] font-semibold text-indigo-600 ml-auto hidden sm:inline"></span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/70">
             <span class="text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide shrink-0">Boyut</span>
             <div class="flex flex-wrap items-center gap-1 ui-segmented text-[11px] max-w-full" role="group" aria-label="Hazır boyut şablonları">
               <button type="button" data-export-preset="auto" aria-pressed="true" class="export-preset-btn px-2.5 py-1 rounded-md font-bold bg-slate-900 text-white shadow-xs transition cursor-pointer" title="Seçili içeriğe göre en uygun oran">Otomatik</button>
@@ -2350,9 +2407,181 @@
           </div>
         </div>
 
+        <!-- Hızlı Kısayollar (Sadece Harita & Sadece Parlamento Diyagramı) -->
+        <div
+          id="exportQuickShortcutsBar"
+          class="ui-strip px-3 py-2 flex flex-wrap items-center justify-between gap-2.5"
+          aria-label="Harita ve parlamento diyagramı hızlı dışa aktarma kısayolları"
+        >
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide mr-0.5 shrink-0">
+              <svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+                <line x1="8" y1="2" x2="8" y2="18"></line>
+                <line x1="16" y1="6" x2="16" y2="22"></line>
+              </svg>
+              <span>Harita</span>
+            </span>
+            <button
+              id="exportQuickCopyMapBtn"
+              type="button"
+              data-quick-kind="map"
+              data-quick-action="copy"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-800 border border-slate-200/90 transition cursor-pointer"
+              title="Sadece haritayı panoya PNG olarak kopyala"
+            >
+              <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span class="export-quick-label">Kopyala</span>
+            </button>
+            <button
+              id="exportQuickPngMapBtn"
+              type="button"
+              data-quick-kind="map"
+              data-quick-action="png"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition cursor-pointer"
+              title="Sadece haritayı PNG olarak indir"
+            >
+              <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span class="export-quick-label">PNG İndir</span>
+            </button>
+            <button
+              id="exportQuickSvgMapBtn"
+              type="button"
+              data-quick-kind="map"
+              data-quick-action="svg"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200/80 transition cursor-pointer"
+              title="Sadece haritayı vektörel SVG olarak indir"
+            >
+              <span class="export-quick-label">SVG İndir</span>
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 text-[10.5px] font-extrabold text-slate-600 uppercase tracking-wide mr-0.5 shrink-0">
+              <svg class="w-3.5 h-3.5 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 18a9 9 0 0 1 18 0"></path>
+                <path d="M7 18a5 5 0 0 1 10 0"></path>
+                <line x1="2" y1="18" x2="22" y2="18"></line>
+              </svg>
+              <span>Parlamento Diyagramı</span>
+            </span>
+            <button
+              id="exportQuickCopyHcBtn"
+              type="button"
+              data-quick-kind="parliament"
+              data-quick-action="copy"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-800 border border-slate-200/90 transition cursor-pointer"
+              title="Sadece parlamento diyagramını panoya PNG olarak kopyala"
+            >
+              <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span class="export-quick-label">Kopyala</span>
+            </button>
+            <button
+              id="exportQuickPngHcBtn"
+              type="button"
+              data-quick-kind="parliament"
+              data-quick-action="png"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition cursor-pointer"
+              title="Sadece parlamento diyagramını PNG olarak indir"
+            >
+              <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span class="export-quick-label">PNG İndir</span>
+            </button>
+            <button
+              id="exportQuickSvgHcBtn"
+              type="button"
+              data-quick-kind="parliament"
+              data-quick-action="svg"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200/80 transition cursor-pointer"
+              title="Sadece parlamento diyagramını vektörel SVG olarak indir"
+            >
+              <span class="export-quick-label">SVG İndir</span>
+            </button>
+          </div>
+
+          <div class="w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+            <span class="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold text-indigo-700 uppercase tracking-wide shrink-0">
+              <svg class="w-3.5 h-3.5 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                <line x1="3" y1="9" x2="21" y2="9"></line>
+                <line x1="9" y1="21" x2="9" y2="9"></line>
+              </svg>
+              <span>Tek Tuşla Şablon PNG (2× HD)</span>
+            </span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-quick-template="headline"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition cursor-pointer"
+                title="Tek tuşla 2× HD Haber Manşet PNG indir (2560×1440)"
+              >
+                <span class="export-quick-label">Haber Manşet PNG</span>
+              </button>
+              <button
+                type="button"
+                data-quick-template="tvStudio"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition cursor-pointer"
+                title="Tek tuşla 2× HD Koyu TV Stüdyo PNG indir (2880×1640)"
+              >
+                <span class="export-quick-label">TV Stüdyo PNG</span>
+              </button>
+              <button
+                type="button"
+                data-quick-template="socialSquare"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200/80 transition cursor-pointer"
+                title="Tek tuşla 2× HD Sosyal Kare 1:1 PNG indir (2160×2160)"
+              >
+                <span class="export-quick-label">Sosyal Kare 1:1 PNG</span>
+              </button>
+              <button
+                type="button"
+                data-quick-template="story"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200/80 transition cursor-pointer"
+                title="Tek tuşla 2× HD Hikaye 9:16 PNG indir (2160×3840)"
+              >
+                <span class="export-quick-label">Hikaye 9:16 PNG</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- Canlı Önizleme -->
-        <div class="export-preview-stage rounded-xl border border-slate-200/90 p-3 flex items-center justify-center min-h-[260px] max-h-[54vh] overflow-auto custom-scroll">
-          <canvas id="exportPreviewCanvas" class="max-w-full max-h-[48vh] w-auto h-auto rounded-lg shadow-lg border border-slate-300/60"></canvas>
+        <div class="export-preview-stage rounded-xl border border-slate-200/90 p-3 flex flex-col items-center justify-center gap-2.5 min-h-[260px] max-h-[56vh] overflow-auto custom-scroll">
+          <canvas id="exportPreviewCanvas" class="max-w-full max-h-[43vh] w-auto h-auto rounded-lg shadow-lg border border-slate-300/60"></canvas>
+          <div
+            id="exportPreviewMetaBar"
+            class="w-full max-w-2xl flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-1.5 rounded-lg bg-white/90 border border-slate-200/90 shadow-xs text-[10.5px] font-semibold text-slate-600 tabular-nums"
+            aria-live="polite"
+          >
+            <span class="inline-flex items-center gap-1 whitespace-nowrap">
+              <span class="text-slate-400">Boyut:</span>
+              <strong id="exportMetaDims" class="text-slate-900 font-extrabold">—</strong>
+            </span>
+            <span class="text-slate-300 select-none" aria-hidden="true">|</span>
+            <span class="inline-flex items-center gap-1 whitespace-nowrap">
+              <span class="text-slate-400">PNG:</span>
+              <strong id="exportMetaPngSize" class="text-slate-900 font-extrabold">—</strong>
+            </span>
+            <span class="text-slate-300 select-none" aria-hidden="true">|</span>
+            <span class="inline-flex items-center gap-1 whitespace-nowrap">
+              <span class="text-slate-400">PDF:</span>
+              <strong id="exportMetaPdfSize" class="text-indigo-700 font-extrabold">—</strong>
+            </span>
+          </div>
         </div>
       </div>
 

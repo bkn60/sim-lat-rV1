@@ -426,6 +426,7 @@ function activateParty(partyId) {
   if (!party || isPartyActive(partyId)) return;
 
   state.activePartyIds = getActivePartyIds().concat([partyId]);
+  if (typeof appendPartyToInputOrder === 'function') appendPartyToInputOrder(partyId);
   const newEffBase = computeEffectiveNationalBase();
   const baseVal = Math.max(0.01, Number((newEffBase[partyId] ?? party.base ?? 0.01).toFixed(2)));
 
@@ -489,6 +490,7 @@ function createCustomParty() {
     sources: {},
   };
   state.customParties.push(cp);
+  if (typeof appendPartyToInputOrder === 'function') appendPartyToInputOrder(id);
   state.targetVotes[id] = 0; // hedef 0'dan başlar
   if (!state.presTransfers[id]) state.presTransfers[id] = {}; // CB aktarımı boş
   state.addPartyDrawerOpen = true;
@@ -573,6 +575,7 @@ function deleteCustomParty(id) {
   if (!cp) return;
   restoreNationalJointPartnersOnMainRemoval(id);
   state.customParties = getCustomParties().filter((c) => c.id !== id);
+  if (typeof removePartyFromInputOrder === 'function') removePartyFromInputOrder(id);
   syncCustomPartyRegistry();
   const prevTarget = Math.max(0, Number(state.targetVotes[id]) || 0);
   delete state.targetVotes[id];
@@ -603,6 +606,7 @@ function deactivateParty(partyId) {
   restoreNationalJointPartnersOnMainRemoval(partyId);
   const prevTarget = Math.max(0, Number(state.targetVotes[partyId]) || 0);
   state.activePartyIds = getActivePartyIds().filter((id) => id !== partyId);
+  if (typeof removePartyFromInputOrder === 'function') removePartyFromInputOrder(partyId);
   state.targetVotes[partyId] = 0;
   state.targetVotes.diger = Number(((Number(state.targetVotes.diger) || 0) + prevTarget).toFixed(2));
 
@@ -622,6 +626,7 @@ function deactivateParty(partyId) {
 
 function resetActivePartiesToDefault() {
   state.activePartyIds = [...DEFAULT_ACTIVE_PARTY_IDS];
+  state.partyInputOrder = [];
   state.targetVotes = { ...PRESETS.base2023 };
   sanitizePresidentialCandidatesForActiveParties();
   sanitizeBaseMergesAndJointLists();
@@ -1655,8 +1660,8 @@ function applyPreset(presetName) {
     state.mapWinnerStyle = 'default';
     state.mapAllianceStyle = 'default';
     state.presMapWinnerStyle = 'default';
-    state.mapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
-    state.presMapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'linear' };
+    state.mapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'soft' };
+    state.presMapIntensityScale = { mode: 'auto', min: null, max: null, curve: 'soft' };
     state.nextAllianceSeq = 1;
     state.baseMerges = {};
     state.baseMergeUiTab = 'national';
@@ -1883,6 +1888,13 @@ function updateSimStatusUI(opts = null) {
   }
 }
 
+const appViewScrollY = {
+  simulation: 0,
+  modelSettings: 0,
+  monteCarlo: 0,
+  electionNight: 0,
+};
+
 /**
  * Dörtlü ekran geçişi: 'simulation' | 'modelSettings' | 'monteCarlo' | 'electionNight'
  */
@@ -1894,6 +1906,15 @@ function setAppView(viewName) {
     viewName === 'electionNight'
       ? viewName
       : 'simulation';
+  const changed = prevMode !== mode;
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
+  if (changed && typeof window !== 'undefined' && typeof window.scrollY === 'number') {
+    appViewScrollY[prevMode] = window.scrollY;
+    if (isMobile && prevMode === 'simulation') {
+      const activePane = state.mobileSimPane === 'controls' ? 'controls' : 'results';
+      mobilePaneScrollY[activePane] = window.scrollY;
+    }
+  }
   if (prevMode === 'electionNight' && mode !== 'electionNight' && typeof onLeaveElectionNightView === 'function') {
     onLeaveElectionNightView();
   }
@@ -1956,29 +1977,144 @@ function setAppView(viewName) {
     if (typeof syncDigerRemainder === 'function') syncDigerRemainder();
     onEnterElectionNightView();
   }
-  window.scrollTo({ top: 0 });
+
+  if (changed && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    const activePane = state.mobileSimPane === 'controls' ? 'controls' : 'results';
+    const targetScrollY =
+      isMobile && mode === 'simulation'
+        ? (mobilePaneScrollY[activePane] ?? appViewScrollY.simulation ?? 0)
+        : (appViewScrollY[mode] || 0);
+    window.scrollTo({ top: targetScrollY, behavior: 'auto' });
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (state.appView !== mode) return;
+        if (Math.abs((window.scrollY || 0) - targetScrollY) > 2) {
+          window.scrollTo({ top: targetScrollY, behavior: 'auto' });
+        }
+      });
+    }
+  }
 }
 
 function setModelSettingsView(open) {
   setAppView(open ? 'modelSettings' : 'simulation');
 }
 
-function setMobileSimPane(pane = 'results') {
-  const next = pane === 'controls' ? 'controls' : 'results';
-  state.mobileSimPane = next;
-  document.documentElement.dataset.mobileSimPane = next;
+let mobilePaneLeaveTimer = null;
+let mobilePaneEnterTimer = null;
+let mobilePaneEnterRaf = null;
+let mobilePaneTransitionSeq = 0;
+const mobilePaneScrollY = { results: 0, controls: 0 };
+
+function prefersReducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function clearMobilePaneTransitionTimers() {
+  if (mobilePaneLeaveTimer) {
+    clearTimeout(mobilePaneLeaveTimer);
+    mobilePaneLeaveTimer = null;
+  }
+  if (mobilePaneEnterTimer) {
+    clearTimeout(mobilePaneEnterTimer);
+    mobilePaneEnterTimer = null;
+  }
+  if (mobilePaneEnterRaf && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(mobilePaneEnterRaf);
+    mobilePaneEnterRaf = null;
+  }
+}
+
+function syncMobilePaneButtons(next) {
   document.querySelectorAll('[data-mobile-pane-switch]').forEach((btn) => {
     const active = btn.getAttribute('data-mobile-pane-switch') === next;
-    const inBar = Boolean(btn.closest('#mobileStickySimBar'));
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    btn.className = inBar
-      ? (active
-          ? 'mobile-pane-btn px-2.5 py-1.5 rounded-[7px] bg-slate-900 text-white transition'
-          : 'mobile-pane-btn px-2.5 py-1.5 rounded-[7px] text-slate-600 transition')
-      : (active
-          ? 'mobile-pane-btn px-3 py-1.5 rounded-[9px] bg-slate-900 text-white shadow-xs transition text-center'
-          : 'mobile-pane-btn px-3 py-1.5 rounded-[9px] text-slate-600 hover:bg-slate-100 transition text-center');
   });
+}
+
+function setMobileSimPane(pane = 'results', opts = {}) {
+  const next = pane === 'controls' ? 'controls' : 'results';
+  const prev = state.mobileSimPane === 'controls' ? 'controls' : 'results';
+  const { animate = false, scrollBehavior = 'preserve' } = opts || {};
+  const root = document.documentElement;
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
+  const changed = next !== prev;
+
+  const visiblePane = root.dataset.mobileSimPane === 'controls' ? 'controls' : 'results';
+  if (isMobile && !mobilePaneLeaveTimer && visiblePane === prev && changed && typeof window.scrollY === 'number') {
+    mobilePaneScrollY[visiblePane] = window.scrollY;
+  }
+
+  state.mobileSimPane = next;
+  root.dataset.mobileTabActive = next;
+  syncMobilePaneButtons(next);
+
+  const shouldAnimate = Boolean(animate && changed && isMobile && !prefersReducedMotion());
+  const seq = ++mobilePaneTransitionSeq;
+  clearMobilePaneTransitionTimers();
+
+  const targetScrollY =
+    scrollBehavior === 'top'
+      ? 0
+      : scrollBehavior === 'preserve'
+        ? (mobilePaneScrollY[next] || 0)
+        : null;
+
+  if (!shouldAnimate) {
+    delete root.dataset.mobilePaneLeaving;
+    delete root.dataset.mobilePaneEntering;
+    root.dataset.mobileSimPane = next;
+    if (isMobile && targetScrollY !== null && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: targetScrollY, behavior: 'auto' });
+    }
+    return;
+  }
+
+  // Çıkış animasyonu sırasında kullanıcı hâlâ görünür olan sekmeye dönerse doğrudan geri getir
+  if (visiblePane === next) {
+    delete root.dataset.mobilePaneLeaving;
+    mobilePaneEnterRaf = requestAnimationFrame(() => {
+      if (seq !== mobilePaneTransitionSeq) return;
+      mobilePaneEnterRaf = null;
+      root.dataset.mobilePaneEntering = next === 'controls' ? 'from-right' : 'from-left';
+      mobilePaneEnterTimer = setTimeout(() => {
+        if (seq !== mobilePaneTransitionSeq) return;
+        mobilePaneEnterTimer = null;
+        delete root.dataset.mobilePaneEntering;
+      }, 270);
+    });
+    return;
+  }
+
+  delete root.dataset.mobilePaneEntering;
+  root.dataset.mobilePaneLeaving = next === 'controls' ? 'to-controls' : 'to-results';
+
+  mobilePaneLeaveTimer = setTimeout(() => {
+    if (seq !== mobilePaneTransitionSeq) return;
+    mobilePaneLeaveTimer = null;
+    delete root.dataset.mobilePaneLeaving;
+    root.dataset.mobileSimPane = next;
+
+    if (targetScrollY !== null && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: targetScrollY, behavior: 'auto' });
+    }
+
+    mobilePaneEnterRaf = requestAnimationFrame(() => {
+      if (seq !== mobilePaneTransitionSeq) return;
+      mobilePaneEnterRaf = null;
+      root.dataset.mobilePaneEntering = next === 'controls' ? 'from-right' : 'from-left';
+      mobilePaneEnterTimer = setTimeout(() => {
+        if (seq !== mobilePaneTransitionSeq) return;
+        mobilePaneEnterTimer = null;
+        delete root.dataset.mobilePaneEntering;
+      }, 270);
+    });
+  }, 105);
 }
 
 /** Sonuç yokken haritayı veri göstermeden çiz (iller gri, ilçe katmanları gizli). */
@@ -2031,8 +2167,7 @@ function runSimulationAndRender() {
   computeAndRenderResults();
   updateSimStatusUI();
   if (typeof window !== 'undefined' && window.innerWidth < 1024 && state.mobileSimPane === 'controls') {
-    setMobileSimPane('results');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setMobileSimPane('results', { animate: true, scrollBehavior: 'top' });
   }
 }
 
@@ -2618,7 +2753,7 @@ function bindAllEvents() {
     const isPres = state.electionView === 'presidential';
     const key = isPres ? 'presMapIntensityScale' : 'mapIntensityScale';
     if (!state[key] || typeof state[key] !== 'object') {
-      state[key] = { mode: 'auto', min: null, max: null, curve: 'linear' };
+      state[key] = { mode: 'auto', min: null, max: null, curve: 'soft' };
     }
     return state[key];
   };
@@ -2700,7 +2835,7 @@ function bindAllEvents() {
     cfg.mode = 'auto';
     cfg.min = null;
     cfg.max = null;
-    cfg.curve = 'linear';
+    cfg.curve = 'soft';
     refreshMainMapScaleUI();
   });
 
@@ -3052,11 +3187,23 @@ function bindAllEvents() {
   document.querySelectorAll('[data-mobile-pane-switch]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = btn.getAttribute('data-mobile-pane-switch') || 'results';
-      setMobileSimPane(next);
-      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (state.mobileSimPane === next) {
+        if (typeof window !== 'undefined' && window.innerWidth < 1024 && window.scrollY > 12) {
+          window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        }
+        return;
       }
+      setMobileSimPane(next, { animate: true, scrollBehavior: 'preserve' });
     });
+  });
+
+  window.addEventListener('resize', () => {
+    if (window.innerWidth >= 1024) {
+      mobilePaneTransitionSeq += 1;
+      clearMobilePaneTransitionTimers();
+      delete document.documentElement.dataset.mobilePaneLeaving;
+      delete document.documentElement.dataset.mobilePaneEntering;
+    }
   });
 
   // Bölge & Demografi Stüdyosu ve D'Hondt Koltuk Yarışları (bağımsız daraltılabilir bölümler)
@@ -3090,11 +3237,13 @@ function bindAllEvents() {
   const addSwingRule = (kind = 'party') => {
     state.simSwingStudioOpen = true;
     const isTurnout = kind === 'turnout';
+    const isCb = kind === 'cb';
     const activeParties = typeof getActiveParties === 'function' ? getActiveParties() : PARTIES;
     const njlPartnerMap =
       typeof getNationalJointListActivePartnerMap === 'function' ? getNationalJointListActivePartnerMap() : {};
     const eligible = activeParties.filter((p) => !njlPartnerMap[p.id]);
     const defaultParty = (eligible.find((p) => p.id !== 'diger') || eligible[0])?.id || 'chp';
+    const defaultCand = Array.isArray(state.presCandidates) && state.presCandidates[0] ? state.presCandidates[0].id : null;
     const nextSeq = Math.max(1, Number(state.nextSimSwingRuleSeq) || 1);
     const id = `sr_${nextSeq}`;
     state.nextSimSwingRuleSeq = nextSeq + 1;
@@ -3103,8 +3252,9 @@ function bindAllEvents() {
       ...cur,
       {
         id,
-        kind: isTurnout ? 'turnout' : 'party',
+        kind: isTurnout ? 'turnout' : isCb ? 'cb' : 'party',
         partyId: defaultParty,
+        candidateId: defaultCand,
         scope: 'regionDemo',
         regions: ['Marmara'],
         tiers: ['metropol', 'sehir', 'kucukSehir', 'karma', 'kirsal'],
@@ -3123,11 +3273,13 @@ function bindAllEvents() {
     if (listEl) listEl.scrollTop = listEl.scrollHeight;
   };
   document.getElementById('addSimSwingRuleBtn')?.addEventListener('click', () => addSwingRule('party'));
+  document.getElementById('addSimCbRuleBtn')?.addEventListener('click', () => addSwingRule('cb'));
   document.getElementById('addSimTurnoutRuleBtn')?.addEventListener('click', () => addSwingRule('turnout'));
   document.getElementById('simSwingApplyBtn')?.addEventListener('click', () => {
     state.simSwingStudioOpen = true;
     runSimulationAndRender();
-    showToast('Bölge ve demografi kuralları 973 ilçeden TBMM sonuçlarına uygulandı.');
+    const hasCb = Array.isArray(state.simSwingRules) && state.simSwingRules.some((r) => r && r.enabled !== false && r.kind === 'cb');
+    showToast(hasCb ? 'Bölge ve demografi kuralları TBMM ve CB sonuçlarına dengelenerek uygulandı.' : 'Bölge ve demografi kuralları 973 ilçeden TBMM sonuçlarına uygulandı.');
   });
 
   // İlçe Demografi Kategorileri (Metropol / Şehir / Küçük Şehir / Karma / Kırsal) modal etkileşimleri
@@ -3356,6 +3508,11 @@ function bindAllEvents() {
   document.getElementById('openPartyCompareTopBtn')?.addEventListener('click', () => {
     if (typeof openPartyCompareModal === 'function') openPartyCompareModal(null, 'party');
   });
+  document.getElementById('openPresCompareTopBtn')?.addEventListener('click', () => {
+    if (typeof openPartyCompareModal === 'function') {
+      openPartyCompareModal(null, state.presRoundView === 2 ? 'pres2' : 'pres1');
+    }
+  });
   document.getElementById('openPartyCompareDiagramBtn')?.addEventListener('click', () => {
     if (typeof openPartyCompareModal === 'function') {
       openPartyCompareModal(null, state.parliamentDiagramMode === 'alliance' ? 'alliance' : 'party');
@@ -3363,7 +3520,11 @@ function bindAllEvents() {
   });
   document.getElementById('openPartyCompareMapBtn')?.addEventListener('click', () => {
     if (typeof openPartyCompareModal === 'function') {
-      openPartyCompareModal(null, state.mapMode === 'alliance' ? 'alliance' : 'party');
+      if (state.electionView === 'presidential') {
+        openPartyCompareModal(null, state.presRoundView === 2 ? 'pres2' : 'pres1');
+      } else {
+        openPartyCompareModal(null, state.mapMode === 'alliance' ? 'alliance' : 'party');
+      }
     }
   });
   document.getElementById('openExportModalBtn')?.addEventListener('click', () => {
@@ -3395,6 +3556,14 @@ function bindAllEvents() {
       if (partySel) {
         const rid = partySel.getAttribute('data-sr-party');
         if (updateRuleById(rid, (r) => ({ ...r, partyId: partySel.value }))) {
+          markSimDirty();
+        }
+        return;
+      }
+      const candSel = e.target.closest('[data-sr-cand]');
+      if (candSel) {
+        const rid = candSel.getAttribute('data-sr-cand');
+        if (updateRuleById(rid, (r) => ({ ...r, candidateId: candSel.value }))) {
           markSimDirty();
         }
         return;
@@ -3659,14 +3828,19 @@ function bindAllEvents() {
       const kindBtn = e.target.closest('[data-sr-kind]');
       if (kindBtn) {
         const rid = kindBtn.getAttribute('data-sr-kind');
-        const nextKind = kindBtn.getAttribute('data-kind-mode') === 'turnout' ? 'turnout' : 'party';
+        const rawKind = kindBtn.getAttribute('data-kind-mode');
+        const nextKind = rawKind === 'turnout' ? 'turnout' : rawKind === 'cb' ? 'cb' : 'party';
         if (updateRuleById(rid, (r) => {
-          const curKind = r.kind === 'turnout' ? 'turnout' : 'party';
+          const curKind = r.kind === 'turnout' ? 'turnout' : r.kind === 'cb' ? 'cb' : 'party';
           if (curKind === nextKind) return r;
-          const clampedDelta = nextKind === 'party'
-            ? Math.max(-15, Math.min(15, Number(r.delta) || 0))
-            : Math.max(-25, Math.min(25, Number(r.delta) || 0));
-          return { ...r, kind: nextKind, delta: clampedDelta };
+          const clampedDelta = nextKind === 'turnout'
+            ? Math.max(-25, Math.min(25, Number(r.delta) || 0))
+            : Math.max(-15, Math.min(15, Number(r.delta) || 0));
+          const cands = Array.isArray(state.presCandidates) ? state.presCandidates : [];
+          const nextCandId = nextKind === 'cb'
+            ? (cands.some((c) => c.id === r.candidateId) ? r.candidateId : (cands[0]?.id || r.candidateId || null))
+            : r.candidateId;
+          return { ...r, kind: nextKind, candidateId: nextCandId, delta: clampedDelta };
         })) {
           markSimDirty();
         }
@@ -3928,6 +4102,7 @@ function bindAllEvents() {
       const nextSort = btn.getAttribute('data-sim-table-sort') === 'seats' ? 'seats' : 'vote';
       if (state.tableSortBy === nextSort) return;
       state.tableSortBy = nextSort;
+      renderSummaryCards();
       renderMapSideResultsPanel();
     });
   });
@@ -4198,7 +4373,7 @@ function safeBoot() {
     document.getElementById('simulationViewBtn')?.addEventListener('click', () => setAppView('simulation'));
     document.getElementById('monteCarloViewBtn')?.addEventListener('click', () => setAppView('monteCarlo'));
     document.getElementById('electionNightViewBtn')?.addEventListener('click', () => setAppView('electionNight'));
-    setMobileSimPane(state.mobileSimPane || 'results');
+    setMobileSimPane(state.mobileSimPane || 'results', { animate: false, scrollBehavior: 'none' });
     setAppView('simulation');
   } catch (err) {
     console.error('Simülasyon başlatma hatası:', err);

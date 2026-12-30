@@ -8,6 +8,8 @@ const MC_GLOBAL_RUN_STATE = {
   running: false,
   controller: null,
   lastResults: null,
+  runHistory: [],
+  nextRunId: 1,
 };
 
 function generateMcSeeds(baseSeed, numRuns) {
@@ -324,6 +326,18 @@ async function runMonteCarloSimulation(options = {}) {
 
   const elapsedMs = performance.now() - t0;
   const results = finalizeMcResults(masterAcc, setup, elapsedMs, baseSeed);
+  const runId = MC_GLOBAL_RUN_STATE.nextRunId++;
+  const completedAt = Date.now();
+  results.meta.runId = runId;
+  results.meta.completedAt = completedAt;
+  const archived = { ...results, _acc: undefined };
+  if (!Array.isArray(MC_GLOBAL_RUN_STATE.runHistory)) {
+    MC_GLOBAL_RUN_STATE.runHistory = [];
+  }
+  MC_GLOBAL_RUN_STATE.runHistory.push(archived);
+  if (MC_GLOBAL_RUN_STATE.runHistory.length > 8) {
+    MC_GLOBAL_RUN_STATE.runHistory = MC_GLOBAL_RUN_STATE.runHistory.slice(-8);
+  }
   MC_GLOBAL_RUN_STATE.lastResults = results;
   return results;
 }

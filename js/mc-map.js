@@ -221,12 +221,40 @@ function initMcMapSvg() {
     .translateExtent([
       [-60, -60],
       [1500, 700],
-    ])
-    .on('zoom', (event) => {
+    ]);
+
+  if (typeof window.configureSmoothMapZoom === 'function') {
+    window.configureSmoothMapZoom(svg, rootG, zoomBehavior);
+  } else {
+    zoomBehavior.on('zoom', (event) => {
       rootG.attr('transform', event.transform);
     });
+    svg.call(zoomBehavior).on('dblclick.zoom', null);
+  }
 
-  svg.call(zoomBehavior).on('dblclick.zoom', null);
+  if (typeof window.attachMapTouchLongPressTooltips === 'function') {
+    window.attachMapTouchLongPressTooltips(svg.node(), {
+      onLongPressTarget: (ev, target) => {
+        const distEl = target.closest('[data-dist-gidx]');
+        if (distEl) {
+          const gIdx = Number(distEl.getAttribute('data-dist-gidx'));
+          if (Number.isFinite(gIdx) && gIdx >= 0) {
+            showMcDistrictTooltip(ev, gIdx);
+            return true;
+          }
+        }
+        const provEl = target.closest('[data-prov-idx]');
+        if (provEl) {
+          const pIdx = Number(provEl.getAttribute('data-prov-idx'));
+          if (Number.isFinite(pIdx) && pIdx >= 0) {
+            showMcProvinceTooltip(ev, pIdx);
+            return true;
+          }
+        }
+        return false;
+      },
+    });
+  }
 
   mcMapRuntime.svg = svg;
   mcMapRuntime.rootG = rootG;
@@ -552,6 +580,9 @@ function handleMcMapDistrictClick(globalIdx) {
 }
 
 function showMcProvinceTooltip(event, provIdx) {
+  if (event && event.type === 'mouseenter' && !event._fromLongPress && typeof window.isTouchTooltipBlocked === 'function' && window.isTouchTooltipBlocked()) {
+    return;
+  }
   const results = MC_GLOBAL_RUN_STATE.lastResults;
   const tooltipEl = document.getElementById('mapTooltip');
   if (!tooltipEl || !results || !results.provinces[provIdx]) return;
@@ -670,6 +701,9 @@ function showMcProvinceTooltip(event, provIdx) {
 }
 
 function showMcDistrictTooltip(event, globalIdx) {
+  if (event && event.type === 'mouseenter' && !event._fromLongPress && typeof window.isTouchTooltipBlocked === 'function' && window.isTouchTooltipBlocked()) {
+    return;
+  }
   const results = MC_GLOBAL_RUN_STATE.lastResults;
   const tooltipEl = document.getElementById('mapTooltip');
   if (!tooltipEl || !results || !results.districts || !results.districts[globalIdx]) return;
@@ -1238,6 +1272,9 @@ function renderMcMapSidePanel(results) {
       ? renderMcSortSwitch(natSideSortBy, 'data-mc-nat-side-sort', true)
       : '';
 
+    const mcNatSideSnap = typeof captureRankSnapshot === 'function'
+      ? captureRankSnapshot(panel, 'mcNatSide', `mcSide:nat:${isAllNat ? 'all' : 'pty'}`, '#mcNatSideBody')
+      : null;
     panel.innerHTML = `
       <div class="space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
@@ -1273,11 +1310,11 @@ function renderMcMapSidePanel(results) {
                 <th class="py-1.5 px-1.5 text-center">≥301</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-100">
+            <tbody id="mcNatSideBody" class="divide-y divide-slate-100">
               ${natRows.map(({ meta, st, eIdx }) => {
                 const tip = typeof getMcEntityTooltip === 'function' ? getMcEntityTooltip(results, meta) : meta.short;
                 return `
-                  <tr data-mc-side-reg-entity="${eIdx}" title="${mcEsc(tip)}" class="cursor-pointer ${eIdx === activeNatEntityIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                  <tr data-rank-id="${mcEsc(meta.id || meta.short)}" data-mc-side-reg-entity="${eIdx}" title="${mcEsc(tip)}" class="rank-flip-item cursor-pointer ${eIdx === activeNatEntityIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
                     <td class="py-1.5 px-2 font-bold text-slate-900">
                       <span class="inline-flex items-center gap-1">
                         <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
@@ -1301,6 +1338,8 @@ function renderMcMapSidePanel(results) {
         </p>
       </div>
     `;
+
+    if (typeof playRankSnapshot === 'function') playRankSnapshot(mcNatSideSnap);
 
     panel.querySelectorAll('[data-mc-side-reg-entity]').forEach((tr) => {
       tr.addEventListener('click', () => {
@@ -1348,7 +1387,7 @@ function renderMcMapSidePanel(results) {
   const selJlP2M = !isAllModeReg && typeof mcBuildActiveJlP2M === 'function'
     ? mcBuildActiveJlP2M(regEv.entities, regEv.stats, sel.jlMainByParty, true)
     : {};
-  const regSideSortBy = mcUiState.regSideSortBy === 'seats' ? 'seats' : 'vote';
+  const regSideSortBy = mcUiState.regSideSortBy === 'vote' ? 'vote' : 'seats';
   const selEntitiesRawBase = regEv.stats
     .map((st, eIdx) => ({ meta: regEv.entities[eIdx], st, firstProb: regEv.firstVoteProb[eIdx] || 0 }))
     .filter((x) => x.meta && x.st && ((x.st.voteStats?.max || 0) > 0.05 || (x.st.probAtLeast1 || 0) > 0.05));
@@ -1503,6 +1542,9 @@ function renderMcMapSidePanel(results) {
     ? renderMcSortSwitch(regSideSortBy, 'data-mc-reg-side-sort', true)
     : '';
 
+  const mcRegSideSnap = typeof captureRankSnapshot === 'function'
+    ? captureRankSnapshot(panel, 'mcRegSide', `mcSide:reg:${isConst ? 'c' : 'p'}:${sel.id ?? sel.idx}:${isAllModeReg ? 'all' : 'pty'}`, '#mcRegSideBody')
+    : null;
   panel.innerHTML = `
     <div class="space-y-3">
       <div class="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100">
@@ -1567,11 +1609,11 @@ function renderMcMapSidePanel(results) {
               <th class="py-1.5 px-1.5 text-center">≥3 MV</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-100">
+          <tbody id="mcRegSideBody" class="divide-y divide-slate-100">
             ${selEntities.map(({ meta, st, firstProb }) => {
               const tip = typeof getMcEntityTooltip === 'function' ? getMcEntityTooltip(results, meta) : meta.short;
               return `
-                <tr data-mc-side-reg-entity="${meta.idx}" title="${mcEsc(tip)}" class="cursor-pointer ${meta.idx === activeRegEntityIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
+                <tr data-rank-id="${mcEsc(meta.id || meta.short)}" data-mc-side-reg-entity="${meta.idx}" title="${mcEsc(tip)}" class="rank-flip-item cursor-pointer ${meta.idx === activeRegEntityIdx ? 'bg-indigo-50/80' : 'hover:bg-slate-50'}">
                   <td class="py-1.5 px-2 font-bold text-slate-900">
                     <span class="inline-flex items-center gap-1">
                       <span class="w-2 h-2 rounded-full" style="background:${mcEsc(meta.color)}"></span>
@@ -1592,6 +1634,8 @@ function renderMcMapSidePanel(results) {
       </div>
     </div>
   `;
+
+  if (typeof playRankSnapshot === 'function') playRankSnapshot(mcRegSideSnap);
 
   document.getElementById('mcSideUnzoomBtn')?.addEventListener('click', () => resetMcMapZoom(true));
   document.getElementById('mcSideZoomProvBtn')?.addEventListener('click', (e) => {
@@ -2516,7 +2560,7 @@ function updateMcMapPanel(shouldZoom = false) {
   const slot = document.getElementById('mcMapSectionSlot');
   if (!slot) return;
   const results = MC_GLOBAL_RUN_STATE.lastResults;
-  if (!results) {
+  if (!results || mcUiState.activeTab === 'compare') {
     slot.classList.add('hidden');
     return;
   }

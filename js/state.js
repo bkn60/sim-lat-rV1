@@ -51,7 +51,7 @@ const state = {
   presRunoffOpen: false,      // CB 2. tur dağıtım matrisi isteğe bağlı açılır/kapanır
   presMapMode: 'winner',      // 'winner' | 'candidate' | 'region' | 'turnout'
   presMapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity' (CB Kazanan alt görünümleri)
-  presMapIntensityScale: { mode: 'auto', min: null, max: null, curve: 'linear' }, // CB yoğunluk haritaları özel skala ayarları
+  presMapIntensityScale: { mode: 'auto', min: null, max: null, curve: 'soft' }, // CB yoğunluk haritaları özel skala ayarları
   presMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
   presDistMapMode: 'winner',  // 'winner' | 'candidate'
   presDistMapCandId: INITIAL_PRES_DATA.candidates[0]?.id || 'cand_1',
@@ -117,7 +117,7 @@ const state = {
   mapMode: 'winner',      // 'winner' | 'flipped' | 'party' | 'partyDelta' | 'alliance' | 'region' | 'turnout' | 'parliament'
   mapWinnerStyle: 'default', // 'default' | 'solid' | 'intensity' (Kazanan modu alt görünümleri)
   mapAllianceStyle: 'default', // 'default' | 'solid' | 'intensity' (İttifak kazanan modu alt görünümleri)
-  mapIntensityScale: { mode: 'auto', min: null, max: null, curve: 'linear' }, // TBMM yoğunluk haritaları özel skala ayarları
+  mapIntensityScale: { mode: 'auto', min: null, max: null, curve: 'soft' }, // TBMM yoğunluk haritaları özel skala ayarları
   mapPartyId: 'akp',      // Tek parti / oy değişimi ana haritada seçili parti
   mapAllianceFocusId: 'all', // 'all' (kazanan ittifak/blok) | ittifak id'si
   mapRegionFocus: 'all',  // 'all' | coğrafi bölge adı (Bölgesel Bakış odak filtresi)
@@ -129,7 +129,8 @@ const state = {
   tableSearch: '',
   tableFilter: 'all',
   tableEntityMode: 'party', // 'party' | 'alliance'
-  tableSortBy: 'vote', // 'vote' | 'seats'
+  tableSortBy: 'seats', // 'vote' | 'seats'
+  partyInputOrder: [], // Sol panel oy giriş sırası ('diger' her zaman en altta)
   parliamentDiagramMode: 'party', // 'party' | 'alliance' (TBMM yarım daire diyagramı)
   parliamentDiagramOrderMode: 'seats', // 'seats' (koltuk sayısına göre) | 'custom' (özel sol->sağ parti sırası)
   parliamentDiagramPartyOrder: [], // Özel sıralamada parti id listesi (soldan sağa)
